@@ -149,11 +149,13 @@ CMakeSettings.json
 /MemoryCard/
 
 # Game media, BIOS dumps and memory-card images.
-*.iso
-*.chd
-*.cso
-*.zso
-*.cue
+*.[iI][sS][oO]
+*.[cC][hH][dD]
+*.[cC][sS][oO]
+*.[zZ][sS][oO]
+*.[cC][uU][eE]
+*.[iI][mM][gG]
+*.[pP][sS]2
 *.m3u
 *.mcd
 *.mcr
