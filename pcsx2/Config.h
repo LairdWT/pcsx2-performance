@@ -677,7 +677,8 @@ struct Pcsx2Config
 	{
 		BITFIELD32()
 		bool
-			ExtraMemory : 1;
+			ExtraMemory : 1,
+			EnhancedHardware : 1;
 		BITFIELD_END
 
 		RecompilerOptions Recompiler;
@@ -842,10 +843,15 @@ struct Pcsx2Config
 					EnableAudioCapture : 1,
 					EnableAudioCaptureParameters : 1,
 					OrganizeSnapshotsByGame : 1,
-					OrganizeVideoCaptureByGame : 1;
+					OrganizeVideoCaptureByGame : 1,
+					HWOrderedAlphaTest : 1,
+					HWAdaptiveTextureCache : 1,
+					HWDirectDisplayField : 1;
 			};
 		};
 
+		// Derived from the effective guest hardware profile.
+		bool GuestTexturePort = false;
 		int VsyncQueueSize = 2;
 
 		float FramerateNTSC = DEFAULT_FRAME_RATE_NTSC;
@@ -1133,7 +1139,8 @@ struct Pcsx2Config
 	struct SpeedhackOptions
 	{
 		static constexpr s8 MIN_EE_CYCLE_RATE = -3;
-		static constexpr s8 MAX_EE_CYCLE_RATE = 3;
+		static constexpr s8 MAX_LEGACY_EE_CYCLE_RATE = 3;
+		static constexpr s8 MAX_EE_CYCLE_RATE = 6;
 		static constexpr u8 MAX_EE_CYCLE_SKIP = 3;
 
 		BITFIELD32()
@@ -1143,11 +1150,29 @@ struct Pcsx2Config
 			WaitLoop : 1, // enables constant loop detection and fast-forwarding
 			vuFlagHack : 1, // microVU specific flag hack
 			vuThread : 1, // Enable Threaded VU1
-			vu1Instant : 1; // Enable Instant VU1 (Without MTVU only)
+			vu1Instant : 1, // Enable Instant VU1 (Without MTVU only)
+			FastGraphicsDMA : 1;
 		BITFIELD_END
 
-		s8 EECycleRate; // EE cycle rate selector (1.0, 1.5, 2.0)
+		s8 EECycleRate; // Legacy selectors -3..3; enhanced selectors 4..6 are integer multipliers.
 		u8 EECycleSkip; // EE Cycle skip factor (0, 1, 2, or 3)
+		u8 VU0ClockRate; // Follow EE, 100%, 200%, 300%, 500%.
+		u8 VU1ClockRate; // 100%, 200%, 300%, 500%.
+		u8 IOPClockRate; // 0..3 selects 100%, 200%, 300% or 500%.
+		u8 DiscReadRate; // 1x, 2x, 4x, 8x, cached, 16x, 32x, 128x, uncapped (serialized order).
+		u8 DiscSeekRate; // Same selectors for head movement and rotational latency.
+		// Per-game preference for future DelayThread calls in recognized disc workers.
+		static constexpr std::array<u32, 5> DISC_WORKER_DELAYS_US = {5000, 3000, 1000, 500, 100};
+		static constexpr u8 DEFAULT_DISC_WORKER_DELAY = 2;
+		u8 DiscWorkerDelay;
+		static constexpr u8 DISC_RATE_CACHED = 4; // Use the earliest optical event only for a resident sector.
+		static constexpr u8 DISC_RATE_128X = 7;
+		static constexpr u8 DISC_RATE_UNCAPPED = 8;
+		static constexpr u8 DISC_RATE_MAX = DISC_RATE_UNCAPPED;
+		static constexpr u32 ProcessorClockMultiplier(u8 rate) { return rate == 3 ? 5u : 1u + rate; }
+
+		// Bus transfer time only. Round partial beats up to the next EE cycle.
+		u32 GraphicsDmaCycles(u32 cycles) const { return FastGraphicsDMA ? (cycles + 1u) / 2u : cycles; }
 
 		SpeedhackOptions();
 		void LoadSave(SettingsWrapper& conf);
@@ -1376,7 +1401,8 @@ struct Pcsx2Config
 
 		HostFs : 1,
 
-		WarnAboutUnsafeSettings : 1;
+		WarnAboutUnsafeSettings : 1,
+		CdvdBackgroundPrecache : 1;
 	BITFIELD_END
 
 	CpuOptions Cpu;

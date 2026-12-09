@@ -180,7 +180,7 @@ const char* GSUtil::GetPerfMonCounterName(GSPerfMon::counter_t counter, bool hw)
 {
 	if (hw)
 	{
-		static constexpr const char* names_hw[GSPerfMon::CounterLastHW] = {
+		static constexpr const char* names_hw[] = {
 			"Prim",
 			"Draw",
 			"DrawCalls",
@@ -190,8 +190,15 @@ const char* GSUtil::GetPerfMonCounterName(GSPerfMon::counter_t counter, bool hw)
 			"TextureCopies",
 			"TextureUploads",
 			"Barriers",
-			"RenderPasses"
+			"RenderPasses",
+			"TextureCopiesROV",
+			"DrawCallsROV",
+			"BarriersROV",
+			"RetainedTextureHits",
+			"PrivateTextureBinds",
+			"PrivateIndexImageUploads"
 		};
+		static_assert(std::size(names_hw) == GSPerfMon::CounterLastHW);
 		return counter < std::size(names_hw) ? names_hw[counter] : "";
 	}
 	else

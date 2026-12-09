@@ -282,6 +282,13 @@ static fpuRegisters& fpuRegs = _cpuRegistersPack.fpuRegs;
 
 extern bool eeEventTestIsActive;
 
+struct EEBlockTiming
+{
+	u32 elapsed;
+	u32 remainder;
+};
+
+EEBlockTiming ScaleEEBlockCycles(u32 fixed_cycles, s8 rate);
 void intUpdateCPUCycles();
 void intEventTest();
 void intSetBranch();

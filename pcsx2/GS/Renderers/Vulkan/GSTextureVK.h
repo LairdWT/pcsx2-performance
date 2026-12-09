@@ -49,6 +49,7 @@ public:
 	PCSX2_FORCE_INLINE Layout GetLayout() const { return m_layout; }
 	bool IsShaderWriteMode() const override { return GetLayout() == Layout::ReadWriteImage; }
 
+	PCSX2_FORCE_INLINE VmaAllocation GetAllocation() const { return m_allocation; }
 	PCSX2_FORCE_INLINE VkFormat GetVkFormat() const { return m_vk_format; }
 
 	VkImageLayout GetVkLayout() const;
@@ -143,5 +144,6 @@ private:
 	u64 m_copy_fence_counter = 0;
 	u32 m_buffer_size = 0;
 
-	bool m_needs_cache_invalidate = false;
+	VkDeviceSize m_invalidate_begin = VK_WHOLE_SIZE;
+	VkDeviceSize m_invalidate_end = 0;
 };

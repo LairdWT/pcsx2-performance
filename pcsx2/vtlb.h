@@ -150,6 +150,7 @@ extern bool vtlb_ramWrite(u32 mem, const DataType& value);
 
 // NOTE: Does not call MMIO handlers.
 extern int vtlb_memSafeCmpBytes(u32 mem, const void* src, u32 size);
+extern bool vtlb_IsDirectMapped(u32 address);
 extern bool vtlb_memSafeReadBytes(u32 mem, void* dst, u32 size);
 extern bool vtlb_memSafeWriteBytes(u32 mem, const void* src, u32 size);
 

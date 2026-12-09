@@ -201,6 +201,9 @@ extern CDVD_SourceType CDVDsys_GetSourceType();
 extern void CDVDsys_ClearFiles();
 
 extern bool DoCDVDopen(Error* error);
+extern void CDVDSetImageReadProfiling(bool enabled);
+extern bool CDVDIsImageSectorCached(u32 sector);
+extern void CDVDStartBackgroundPrecache();
 extern bool DoCDVDprecache(ProgressCallback* progress, Error* error);
 extern void DoCDVDclose();
 extern s32 DoCDVDreadSector(u8* buffer, u32 lsn, int mode);

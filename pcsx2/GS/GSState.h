@@ -122,6 +122,8 @@ private:
 	void GIFRegHandlerTRXREG(const GIFReg* RESTRICT r);
 	void GIFRegHandlerTRXDIR(const GIFReg* RESTRICT r);
 	void GIFRegHandlerHWREG(const GIFReg* RESTRICT r);
+	void GIFRegHandlerPrivateTextureControl(const GIFReg* RESTRICT r);
+	void GIFRegHandlerPrivateTextureData(const GIFReg* RESTRICT r);
 
 	template <bool auto_flush>
 	void SetPrimHandlers();
@@ -306,6 +308,29 @@ public:
 	GIFPath m_path[4] = {};
 	const GIFRegPRIM* PRIM = nullptr;
 	GSPrivRegSet* m_regs = nullptr;
+	struct PrivateIndexedTexture
+	{
+		static constexpr u32 WIDTH = 256;
+		static constexpr u32 HEIGHT = 384;
+		static constexpr u32 BYTE_SIZE = WIDTH * HEIGHT;
+		static constexpr u32 SAMPLE_HEIGHT = 512;
+		alignas(64) std::array<u8, WIDTH * SAMPLE_HEIGHT> indices;
+		bool full_view = false;
+		u32 UploadSize() const { return full_view ? WIDTH * SAMPLE_HEIGHT : BYTE_SIZE; }
+		void FinishUpload();
+		u32 written = 0;
+		u32 contexts = 0;
+	};
+
+	void DiscardPrivateTexture();
+	std::shared_ptr<const PrivateIndexedTexture> GetBoundPrivateTexture(const GIFRegTEX0& tex0) const;
+	u64 GetPrivateTextureGeneration() const { return m_private_texture_generation; }
+
+private:
+	std::shared_ptr<PrivateIndexedTexture> m_private_texture;
+	u64 m_private_texture_generation = 0;
+
+public:
 	GSLocalMemory m_mem;
 	GSDrawingEnvironment m_env = {};
 	GSDrawingEnvironment m_prev_env = {};
@@ -347,7 +372,7 @@ public:
 
 	void IncDraw();
 
-	static constexpr u32 STATE_VERSION = 9;
+	static constexpr u32 STATE_VERSION = 11;
 
 #define PRIM_REG_MASK 0x7FF
 #define MIPTBP_REG_MASK ((1ULL << 60) - 1ULL)

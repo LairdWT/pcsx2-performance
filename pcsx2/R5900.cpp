@@ -57,8 +57,46 @@ const int kMaxArgs = 16;
 uptr g_argPtrs[kMaxArgs];
 #define DEBUG_LAUNCHARG 0 // show lots of helpful console messages as the launch arguments are passed to the game
 
+EEBlockTiming ScaleEEBlockCycles(u32 fixed_cycles, s8 rate)
+{
+	// Both EE cores count instruction cost in eighths of an EE cycle.
+	if (rate >= 4 && rate <= Pcsx2Config::SpeedhackOptions::MAX_EE_CYCLE_RATE)
+	{
+		const u32 divisor = 8u * static_cast<u32>(rate);
+		// A short dispatch still consumes one tick. Its cost has already been charged.
+		if (fixed_cycles < divisor)
+			return {1, 0};
+		return {fixed_cycles / divisor, fixed_cycles % divisor};
+	}
+
+	u32 elapsed = fixed_cycles >> 3;
+	if (fixed_cycles > 40)
+	{
+		switch (rate)
+		{
+			case -3:
+			case -2:
+				elapsed = ((5 + (-2 * (rate + 1))) * fixed_cycles) >> 5;
+				break;
+			case -1:
+				elapsed = (fixed_cycles <= 80 || fixed_cycles > 168 ? 5 : 7) * fixed_cycles / 32;
+				break;
+			case 1:
+				elapsed = static_cast<u32>(elapsed / 1.3f);
+				break;
+			case 2:
+			case 3:
+				elapsed = fixed_cycles >> (2 + rate);
+				break;
+		}
+	}
+	const u32 mask = (rate == 2 || rate == 3) ? (1u << (rate + 2)) - 1 : 7;
+	return {std::max(elapsed, 1u), fixed_cycles & mask};
+}
+
 void cpuReset()
 {
+	DmaProfile::Reset();
 	std::memset(&cpuRegs, 0, sizeof(cpuRegs));
 	std::memset(&fpuRegs, 0, sizeof(fpuRegs));
 	std::memset(&tlb, 0, sizeof(tlb));
@@ -253,6 +291,8 @@ static PCSX2_FORCE_INLINE void TESTINT(u8 n, void (*callback)())
 
 	if (CHECK_INSTANTDMAHACK || cpuTestCycle(cpuRegs.sCycle[n], cpuRegs.eCycle[n]))
 	{
+		if (DmaProfile::enabled && n <= DMAC_MFIFO_GIF)
+			DmaProfile::Dispatch(n);
 		cpuClearInt(n);
 		callback();
 	}
@@ -527,11 +567,18 @@ PCSX2_FORCE_INLINE void CPU_INT(EE_EventType n, s32 ecycle)
 	// This causes a huge uplift in performance for ONI FMV's.
 	if (ecycle < 4 && !(cpuRegs.dmastall & (1 << n)) && eeRunInterruptScan != INT_NOT_RUNNING)
 	{
-		eeRunInterruptScan = INT_REQ_LOOP;
-		cpuRegs.interrupt |= 1 << n;
-		cpuRegs.sCycle[n] = cpuRegs.cycle;
-		cpuRegs.eCycle[n] = 0;
-		return;
+		// A doubled graphics bus can bring a deferred transfer under this threshold.
+		// Keep its positive delay so it cannot retire in the same interrupt scan.
+		const bool timed_graphics = ecycle > 0 && EmuConfig.Speedhacks.FastGraphicsDMA &&
+			(n == DMAC_VIF1 || n == DMAC_GIF || n == DMAC_MFIFO_VIF || n == DMAC_MFIFO_GIF);
+		if (!timed_graphics)
+		{
+			eeRunInterruptScan = INT_REQ_LOOP;
+			cpuRegs.interrupt |= 1 << n;
+			cpuRegs.sCycle[n] = cpuRegs.cycle;
+			cpuRegs.eCycle[n] = 0;
+			return;
+		}
 	}
 
 	// EE events happen 8 cycles in the future instead of whatever was requested.

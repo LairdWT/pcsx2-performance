@@ -119,6 +119,8 @@ struct psxRegisters {
 };
 
 alignas(16) extern psxRegisters psxRegs;
+// Retired instruction clocks pending the next IOP peripheral tick.
+extern u32 iopClockPhase;
 
 #ifndef _PC_
 

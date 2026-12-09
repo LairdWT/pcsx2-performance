@@ -153,6 +153,9 @@ namespace VMManager
 static constexpr u32 SETTINGS_VERSION = 1;
 
 static std::unique_ptr<INISettingsInterface> s_game_settings_interface;
+static std::optional<VMManager::Internal::GuestHardwareSettings> s_state_hardware;
+static VMManager::Internal::GuestHardwareSettings s_configured_hardware;
+
 static std::unique_ptr<INISettingsInterface> s_input_settings_interface;
 
 static bool s_log_block_system_console = false;
@@ -630,6 +633,64 @@ void VMManager::SetDefaultSettings(
 	}
 }
 
+static void ApplyGuestHardware(const VMManager::Internal::GuestHardwareSettings& hardware)
+{
+	EmuConfig.Cpu.EnhancedHardware = hardware.enhanced;
+	EmuConfig.GS.GuestTexturePort = hardware.enhanced;
+	EmuConfig.Cpu.ExtraMemory = hardware.extra_memory;
+	EmuConfig.Speedhacks.EECycleRate = hardware.ee_cycle_rate;
+	EmuConfig.Speedhacks.EECycleSkip = hardware.ee_cycle_skip;
+	EmuConfig.Speedhacks.IOPClockRate = hardware.iop_clock_rate;
+	EmuConfig.Speedhacks.VU0ClockRate = hardware.vu0_clock_rate;
+	EmuConfig.Speedhacks.VU1ClockRate = hardware.vu1_clock_rate;
+	EmuConfig.Speedhacks.FastGraphicsDMA = hardware.fast_graphics_dma;
+	EmuConfig.Speedhacks.DiscReadRate = hardware.disc_read_rate;
+	EmuConfig.Speedhacks.DiscSeekRate = hardware.disc_seek_rate;
+}
+
+static void ResolveGuestHardware()
+{
+	EmuConfig.GS.GuestTexturePort = EmuConfig.Cpu.EnhancedHardware;
+	if (!EmuConfig.Cpu.EnhancedHardware)
+	{
+		EmuConfig.Speedhacks.EECycleRate = std::min(EmuConfig.Speedhacks.EECycleRate, Pcsx2Config::SpeedhackOptions::MAX_LEGACY_EE_CYCLE_RATE);
+		EmuConfig.Speedhacks.IOPClockRate = 0;
+		EmuConfig.Speedhacks.VU0ClockRate = 0;
+		EmuConfig.Speedhacks.VU1ClockRate = 0;
+		EmuConfig.Speedhacks.FastGraphicsDMA = false;
+		EmuConfig.Speedhacks.DiscReadRate = 0;
+		EmuConfig.Speedhacks.DiscSeekRate = 0;
+	}
+	s_configured_hardware = {EmuConfig.Cpu.EnhancedHardware, EmuConfig.Cpu.ExtraMemory,
+		EmuConfig.Speedhacks.EECycleRate, EmuConfig.Speedhacks.EECycleSkip, EmuConfig.Speedhacks.IOPClockRate,
+		EmuConfig.Speedhacks.VU0ClockRate, EmuConfig.Speedhacks.VU1ClockRate, EmuConfig.Speedhacks.FastGraphicsDMA,
+		EmuConfig.Speedhacks.DiscReadRate, EmuConfig.Speedhacks.DiscSeekRate};
+	if (s_state_hardware)
+		ApplyGuestHardware(*s_state_hardware);
+}
+
+std::optional<VMManager::Internal::GuestHardwareSettings> VMManager::Internal::ExchangeStateHardware(
+	std::optional<GuestHardwareSettings> hardware)
+{
+	const auto previous = s_state_hardware;
+	s_state_hardware = hardware;
+	if (hardware || previous)
+	{
+		const bool old_texture_port = EmuConfig.GS.GuestTexturePort;
+		ApplyGuestHardware(hardware.value_or(s_configured_hardware));
+		if (old_texture_port != EmuConfig.GS.GuestTexturePort && MTGS::IsOpen())
+			MTGS::ApplySettings();
+		static constexpr const char* disc_rates[] = {"1x", "2x", "4x", "8x", "cached", "16x", "32x", "128x", "uncapped"};
+		Console.WriteLn("Guest hardware from %s: extended RAM %s, EE cycle rate %d, cycle skip %u, VU0/VU1/IOP rate selectors %u/%u/%u, graphics DMA %ux, optical read/seek %s/%s.",
+			hardware ? "save state" : "configured settings", EmuConfig.Cpu.ExtraMemory ? "on" : "off",
+			static_cast<int>(EmuConfig.Speedhacks.EECycleRate), static_cast<unsigned>(EmuConfig.Speedhacks.EECycleSkip),
+			static_cast<unsigned>(EmuConfig.Speedhacks.VU0ClockRate), static_cast<unsigned>(EmuConfig.Speedhacks.VU1ClockRate),
+			static_cast<unsigned>(EmuConfig.Speedhacks.IOPClockRate), EmuConfig.Speedhacks.FastGraphicsDMA ? 2u : 1u,
+			disc_rates[EmuConfig.Speedhacks.DiscReadRate], disc_rates[EmuConfig.Speedhacks.DiscSeekRate]);
+	}
+	return previous;
+}
+
 void VMManager::LoadSettings()
 {
 	// Switch the rounding mode back to the system default for loading settings.
@@ -651,6 +712,7 @@ void VMManager::LoadSettings()
 		WarnAboutUnsafeSettings();
 		ApplyGameFixes();
 	}
+	ResolveGuestHardware();
 }
 
 void VMManager::ReloadInputSources()
@@ -843,6 +905,7 @@ void VMManager::ApplyCoreSettings()
 		LoadCoreSettings(*Host::GetSettingsInterface());
 		WarnAboutUnsafeSettings();
 		ApplyGameFixes();
+		ResolveGuestHardware();
 	}
 
 	CheckForConfigChanges(old_config);
@@ -1467,6 +1530,7 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 
 		s_elf_override = {};
 		s_game_settings_override = {};
+		s_state_hardware.reset();
 		ClearELFInfo();
 		ClearDiscDetails();
 
@@ -1592,6 +1656,9 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 
 	// Figure out which game we're running! This also loads game settings.
 	UpdateDiscDetails(true);
+	CDVDSetImageReadProfiling(EmuConfig.CdvdVerboseReads);
+	if (EmuConfig.CdvdBackgroundPrecache && !EmuConfig.CdvdPrecache)
+		CDVDStartBackgroundPrecache();
 
 	ScopedGuard close_memcards(&FileMcd_EmuClose);
 
@@ -1828,6 +1895,7 @@ void VMManager::Shutdown(bool save_resume_state)
 	SaveSessionTime(s_disc_serial);
 	s_elf_override = {};
 	s_game_settings_override = {};
+	s_state_hardware.reset();
 	ClearELFInfo();
 	CDVDsys_ClearFiles();
 
@@ -2596,6 +2664,9 @@ bool VMManager::ChangeDisc(CDVD_SourceType source, std::string path)
 	cdvd.Tray.cdvdActionSeconds = 1;
 	cdvd.Tray.trayState = CDVD_DISC_OPEN;
 	UpdateDiscDetails(false);
+	CDVDSetImageReadProfiling(EmuConfig.CdvdVerboseReads);
+	if (EmuConfig.CdvdBackgroundPrecache)
+		CDVDStartBackgroundPrecache();
 	return result;
 }
 
@@ -3215,6 +3286,8 @@ void VMManager::CheckForCPUConfigChanges(const Pcsx2Config& old_config)
 	}
 
 	Console.WriteLn("Updating CPU configuration...");
+	if (old_config.Speedhacks.IOPClockRate != EmuConfig.Speedhacks.IOPClockRate)
+		iopClockPhase = 0;
 	FPControlRegister::SetCurrent(EmuConfig.Cpu.FPUFPCR);
 	Internal::ClearCPUExecutionCaches();
 	memBindConditionalHandlers();
@@ -3395,6 +3468,10 @@ void VMManager::CheckForConfigChanges(const Pcsx2Config& old_config)
 	if (HasValidVM())
 	{
 		CheckForCPUConfigChanges(old_config);
+		if (EmuConfig.CdvdVerboseReads != old_config.CdvdVerboseReads)
+		{
+			CDVDSetImageReadProfiling(EmuConfig.CdvdVerboseReads);
+		}
 		CheckForEmulationSpeedConfigChanges(old_config);
 		CheckForPatchConfigChanges(old_config);
 		SPU2::CheckForConfigChanges(old_config);

@@ -78,7 +78,9 @@ void vif1TransferToMemory()
 		}
 	}*/
 
-	g_vif1Cycles += size * 2;
+	if (DmaProfile::enabled)
+		DmaProfile::Payload(dmacRegs.ctrl.MFD == MFD_VIF1 ? DMAC_MFIFO_VIF : DMAC_VIF1, size * 16);
+	g_vif1Cycles += EmuConfig.Speedhacks.GraphicsDmaCycles(size * BIAS);
 	vif1ch.madr += size * 16; // mgs3 scene changes
 	if (vif1.GSLastDownloadSize >= vif1ch.qwc)
 	{
@@ -309,6 +311,8 @@ PCSX2_FORCE_INLINE void vif1Interrupt()
 		const bool isDirectHL = (vif1.cmd & 0x7f) == 0x51;
 		if ((isDirect && !gifUnit.CanDoPath2()) || (isDirectHL && !gifUnit.CanDoPath2HL()))
 		{
+			if (DmaProfile::enabled)
+				DmaProfile::Blocked(DMAC_VIF1, DmaProfile::Block::PathBusy);
 			GUNIT_WARN("vif1Interrupt() - Waiting for Path 2 to be ready");
 			CPU_INT(DMAC_VIF1, 128);
 			if (gifRegs.stat.APATH == 3)
@@ -323,7 +327,8 @@ PCSX2_FORCE_INLINE void vif1Interrupt()
 
 	if (vif1.waitforvu)
 	{
-		//DevCon.Warning("Waiting on VU1");
+		if (DmaProfile::enabled)
+			DmaProfile::Blocked(DMAC_VIF1, DmaProfile::Block::VuBusy);
 		//CPU_INT(DMAC_VIF1, 16);
 		CPU_INT(VIF_VU1_FINISH, std::max(16, cpuGetCycles(VU_MTVU_BUSY)));
 		CPU_SET_DMASTALL(DMAC_VIF1, true);

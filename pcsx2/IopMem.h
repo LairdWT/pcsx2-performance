@@ -20,7 +20,10 @@ extern const uptr* psxMemRLUT;
 template <typename T>
 static PCSX2_FORCE_INLINE T* iopVirtMemW(u32 mem)
 {
-	return (psxMemWLUT[(mem) >> 16] == 0) ? NULL : (T*)(psxMemWLUT[(mem) >> 16] + ((mem) & 0xffff));
+	const uptr base = psxMemWLUT[mem >> 16u];
+	if (base == 0)
+		return nullptr;
+	return reinterpret_cast<T*>(base + (mem & 0xffffu));
 }
 
 // Obtains a read-safe pointer into the IOP's physical memory, with TLB address translation.
@@ -32,36 +35,39 @@ static PCSX2_FORCE_INLINE T* iopVirtMemW(u32 mem)
 template <typename T>
 static PCSX2_FORCE_INLINE const T* iopVirtMemR(u32 mem)
 {
-	mem &= 0x1fffffff;
-	return (psxMemRLUT[mem >> 16] == 0) ? NULL : (const T*)(psxMemRLUT[mem >> 16] + (mem & 0xffff));
+	mem &= 0x1fffffffu;
+	const uptr base = psxMemRLUT[mem >> 16u];
+	if (base == 0)
+		return nullptr;
+	return reinterpret_cast<const T*>(base + (mem & 0xffffu));
 }
 
 // Obtains a pointer to the IOP's physical mapping (bypasses the TLB)
 static PCSX2_FORCE_INLINE u8* iopPhysMem(u32 addr)
 {
-	return &iopMem->Main[addr & (Ps2MemSize::ExposedIopRam - 1)];
+	return &iopMem->Main[addr & (Ps2MemSize::ExposedIopRam - 1u)];
 }
 
-#define psxSs8(mem) iopMem->Sif[(mem) & 0x00ff]
-#define psxSs16(mem) (*(s16*)&iopMem->Sif[(mem) & 0x00ff])
-#define psxSs32(mem) (*(s32*)&iopMem->Sif[(mem) & 0x00ff])
-#define psxSu8(mem) (*(u8*)&iopMem->Sif[(mem) & 0x00ff])
-#define psxSu16(mem) (*(u16*)&iopMem->Sif[(mem) & 0x00ff])
-#define psxSu32(mem) (*(u32*)&iopMem->Sif[(mem) & 0x00ff])
+#define psxSs8(mem) iopMem->Sif[static_cast<u32>(mem) & 0x00ffu]
+#define psxSs16(mem) (*reinterpret_cast<s16*>(&iopMem->Sif[static_cast<u32>(mem) & 0x00ffu]))
+#define psxSs32(mem) (*reinterpret_cast<s32*>(&iopMem->Sif[static_cast<u32>(mem) & 0x00ffu]))
+#define psxSu8(mem) (*reinterpret_cast<u8*>(&iopMem->Sif[static_cast<u32>(mem) & 0x00ffu]))
+#define psxSu16(mem) (*reinterpret_cast<u16*>(&iopMem->Sif[static_cast<u32>(mem) & 0x00ffu]))
+#define psxSu32(mem) (*reinterpret_cast<u32*>(&iopMem->Sif[static_cast<u32>(mem) & 0x00ffu]))
 
-#define psxPs8(mem) iopMem->P[(mem) & 0xffff]
-#define psxPs16(mem) (*(s16*)&iopMem->P[(mem) & 0xffff])
-#define psxPs32(mem) (*(s32*)&iopMem->P[(mem) & 0xffff])
-#define psxPu8(mem) (*(u8*)&iopMem->P[(mem) & 0xffff])
-#define psxPu16(mem) (*(u16*)&iopMem->P[(mem) & 0xffff])
-#define psxPu32(mem) (*(u32*)&iopMem->P[(mem) & 0xffff])
+#define psxPs8(mem) iopMem->P[static_cast<u32>(mem) & 0xffffu]
+#define psxPs16(mem) (*reinterpret_cast<s16*>(&iopMem->P[static_cast<u32>(mem) & 0xffffu]))
+#define psxPs32(mem) (*reinterpret_cast<s32*>(&iopMem->P[static_cast<u32>(mem) & 0xffffu]))
+#define psxPu8(mem) (*reinterpret_cast<u8*>(&iopMem->P[static_cast<u32>(mem) & 0xffffu]))
+#define psxPu16(mem) (*reinterpret_cast<u16*>(&iopMem->P[static_cast<u32>(mem) & 0xffffu]))
+#define psxPu32(mem) (*reinterpret_cast<u32*>(&iopMem->P[static_cast<u32>(mem) & 0xffffu]))
 
-#define psxHs8(mem) iopHw[(mem) & 0xffff]
-#define psxHs16(mem) (*(s16*)&iopHw[(mem) & 0xffff])
-#define psxHs32(mem) (*(s32*)&iopHw[(mem) & 0xffff])
-#define psxHu8(mem) (*(u8*)&iopHw[(mem) & 0xffff])
-#define psxHu16(mem) (*(u16*)&iopHw[(mem) & 0xffff])
-#define psxHu32(mem) (*(u32*)&iopHw[(mem) & 0xffff])
+#define psxHs8(mem) iopHw[static_cast<u32>(mem) & 0xffffu]
+#define psxHs16(mem) (*reinterpret_cast<s16*>(&iopHw[static_cast<u32>(mem) & 0xffffu]))
+#define psxHs32(mem) (*reinterpret_cast<s32*>(&iopHw[static_cast<u32>(mem) & 0xffffu]))
+#define psxHu8(mem) (*reinterpret_cast<u8*>(&iopHw[static_cast<u32>(mem) & 0xffffu]))
+#define psxHu16(mem) (*reinterpret_cast<u16*>(&iopHw[static_cast<u32>(mem) & 0xffffu]))
+#define psxHu32(mem) (*reinterpret_cast<u32*>(&iopHw[static_cast<u32>(mem) & 0xffffu]))
 
 extern void iopMemAlloc();
 extern void iopMemReset();

@@ -512,6 +512,9 @@ static PCSX2_FORCE_INLINE void VSyncStart(u64 sCycle)
 		gsPostVsyncStart(); // MUST be after framelimit; doing so before causes funk with frame times!
 	}
 
+	if (DmaProfile::enabled)
+		DmaProfile::Vsync(g_FrameCount);
+
 	// Poll input after MTGS frame push, just in case it has to stall to catch up.
 	VMManager::Internal::PollInputOnCPUThread();
 

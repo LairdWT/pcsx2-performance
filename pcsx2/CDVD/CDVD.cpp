@@ -19,6 +19,7 @@
 #include "IopDma.h"
 #include "VMManager.h"
 
+#include "common/Timer.h"
 #include "common/BitUtils.h"
 #include "common/Error.h"
 #include "common/FileSystem.h"
@@ -63,6 +64,80 @@ static void CDVDCancelReadAhead()
 	psxRegs.interrupt &= ~(1 << IopEvt_CdvdSectorReady);
 }
 
+// Observational counters for verbose disc reads. The two scheduled event streams overlap.
+static struct
+{
+	u64 sector_ready_cycles;
+	u64 read_irq_cycles;
+	u64 buffer_calls;
+	Common::Timer::Value buffer_ticks;
+	Common::Timer::Value request_ticks;
+	u32 short_seeks;
+	u32 full_seeks;
+	u32 cached_seek_targets;
+	u32 cached_read_targets;
+} s_read_timing = {};
+
+static s32 StartDiscRead(u32 sector, int mode)
+{
+	if (!EmuConfig.CdvdVerboseReads)
+		return DoCDVDreadTrack(sector, mode);
+	const auto begin = Common::Timer::GetCurrentValue();
+	const s32 result = DoCDVDreadTrack(sector, mode);
+	s_read_timing.request_ticks += Common::Timer::GetCurrentValue() - begin;
+	return result;
+}
+
+static void LogDiscReadTiming()
+{
+	Console.WriteLnFmt("CDVD timing: sector_ready_cycles={} read_irq_cycles={} buffer_calls={} host_buffer_ms={:.3f} host_request_ms={:.3f} short_seeks={} full_seeks={} cached_seek_targets={} cached_read_targets={}",
+		s_read_timing.sector_ready_cycles, s_read_timing.read_irq_cycles, s_read_timing.buffer_calls,
+		Common::Timer::ConvertValueToMilliseconds(s_read_timing.buffer_ticks), Common::Timer::ConvertValueToMilliseconds(s_read_timing.request_ticks),
+		s_read_timing.short_seeks, s_read_timing.full_seeks, s_read_timing.cached_seek_targets, s_read_timing.cached_read_targets);
+}
+
+static bool UseEnhancedDiscTiming()
+{
+	return (EmuConfig.Speedhacks.DiscReadRate || EmuConfig.Speedhacks.DiscSeekRate) &&
+		CDVDsys_GetSourceType() == CDVD_SourceType::Iso &&
+		(cdvd.nCommand == N_CD_READ || cdvd.nCommand == N_DVD_READ || cdvd.nCommand == N_CD_SEEK);
+}
+
+bool cdvdIsImageDataRead()
+{
+	return CDVDsys_GetSourceType() == CDVD_SourceType::Iso && (cdvd.nCommand == N_CD_READ || cdvd.nCommand == N_DVD_READ);
+}
+
+static u32 ScaleDiscDelay(u32 cycles, u8 rate)
+{
+	using Speedhacks = Pcsx2Config::SpeedhackOptions;
+	if (rate == Speedhacks::DISC_RATE_UNCAPPED)
+		return 1; // Keep optical completion asynchronous on the IOP event queue.
+	if (rate == Speedhacks::DISC_RATE_128X)
+		return std::max(1u, cycles >> 7);
+	constexpr u8 cached = Speedhacks::DISC_RATE_CACHED;
+	if (rate == cached)
+	{
+		return cycles;
+	}
+	// Selector 4 belongs to cached sectors in existing configurations and states.
+	const u8 shift = rate > cached ? rate - 1 : rate;
+	return shift == 0 ? cycles : std::max(1u, cycles >> shift);
+}
+
+static u32 SectorReadDelay(u32 sector)
+{
+	if (EmuConfig.Speedhacks.DiscReadRate != Pcsx2Config::SpeedhackOptions::DISC_RATE_CACHED)
+	{
+		return cdvd.ReadTime;
+	}
+	if (!UseEnhancedDiscTiming())
+	{
+		return cdvd.ReadTime;
+	}
+	return CDVDIsImageSectorCached(sector) ? 1u : cdvd.ReadTime;
+}
+
 static void CDVDSECTORREADY_INT(u32 eCycle)
 {
 	if (psxRegs.interrupt & (1 << IopEvt_CdvdSectorReady))
@@ -70,7 +145,7 @@ static void CDVDSECTORREADY_INT(u32 eCycle)
 		return;
 	}
 
-	if (EmuConfig.Speedhacks.fastCDVD)
+	if (EmuConfig.Speedhacks.fastCDVD && !UseEnhancedDiscTiming())
 	{
 		if (eCycle < Cdvd_FullSeek_Cycles && eCycle > 1)
 		{
@@ -78,6 +153,8 @@ static void CDVDSECTORREADY_INT(u32 eCycle)
 		}
 	}
 
+	if (EmuConfig.CdvdVerboseReads)
+		s_read_timing.sector_ready_cycles += eCycle;
 	PSX_INT(IopEvt_CdvdSectorReady, eCycle);
 }
 
@@ -85,7 +162,7 @@ static void CDVDREAD_INT(u32 eCycle)
 {
 	// Give it an arbitary FAST value. Good for ~5000kb/s in ULE when copying a file from CDVD to HDD
 	// Keep long seeks out though, as games may try to push dmas while seeking. (Tales of the Abyss)
-	if (EmuConfig.Speedhacks.fastCDVD)
+	if (EmuConfig.Speedhacks.fastCDVD && !UseEnhancedDiscTiming())
 	{
 		if (eCycle < Cdvd_FullSeek_Cycles && eCycle > 1)
 		{
@@ -93,6 +170,8 @@ static void CDVDREAD_INT(u32 eCycle)
 		}
 	}
 
+	if (EmuConfig.CdvdVerboseReads)
+		s_read_timing.read_irq_cycles += eCycle;
 	PSX_INT(IopEvt_CdvdRead, eCycle);
 }
 
@@ -1021,6 +1100,7 @@ static uint cdvdBlockReadTime(CDVD_MODE_TYPE mode) noexcept
 
 void cdvdReset()
 {
+	s_read_timing = {};
 	std::memset(&cdvd, 0, sizeof(cdvd));
 
 	cdvd.DiscType = CDVD_TYPE_NODISC;
@@ -1160,7 +1240,7 @@ bool SaveStateBase::cdvdFreeze()
 
 		if (cdvd.Reading)
 		{
-			cdvd.ReadErr = DoCDVDreadTrack(cdvd.SeekCompleted ? cdvd.CurrentSector : cdvd.SeekToSector, cdvd.ReadMode);
+			cdvd.ReadErr = StartDiscRead(cdvd.SeekCompleted ? cdvd.CurrentSector : cdvd.SeekToSector, cdvd.ReadMode);
 		}
 	}
 
@@ -1356,7 +1436,7 @@ PCSX2_FORCE_INLINE void cdvdActionInterrupt()
 			cdvdUpdateReady(ready_status);
 			cdvd.CurrentSector = cdvd.SeekToSector;
 			cdvdUpdateStatus(CDVD_STATUS_PAUSE);
-			CDVDSECTORREADY_INT(cdvd.ReadTime);
+			CDVDSECTORREADY_INT(SectorReadDelay(cdvd.CurrentSector));
 			break;
 
 		case cdvdAction_Standby:
@@ -1396,7 +1476,8 @@ PCSX2_FORCE_INLINE void cdvdSectorReady()
 
 	if (cdvd.nextSectorsBuffered < 16)
 	{
-		CDVDSECTORREADY_INT(cdvd.ReadTime);
+		const u32 sector = cdvd.SeekCompleted ? cdvd.CurrentSector : cdvd.SeekToSector;
+		CDVDSECTORREADY_INT(SectorReadDelay(sector + cdvd.nextSectorsBuffered));
 	}
 	else if (!cdvd.Reading)
 	{
@@ -1461,11 +1542,17 @@ PCSX2_FORCE_INLINE void cdvdReadInterrupt()
 	{
 		if (cdvd.ReadErr == 0)
 		{
+			const auto begin = EmuConfig.CdvdVerboseReads ? Common::Timer::GetCurrentValue() : 0;
 			while ((cdvd.ReadErr = DoCDVDgetBuffer(&cdr.Transfer[0])), cdvd.ReadErr == -2)
 			{
 				// not finished yet ... block on the read until it finishes.
 				Threading::Sleep(0);
 				Threading::SpinWait();
+			}
+			if (EmuConfig.CdvdVerboseReads)
+			{
+				++s_read_timing.buffer_calls;
+				s_read_timing.buffer_ticks += Common::Timer::GetCurrentValue() - begin;
 			}
 		}
 
@@ -1476,7 +1563,7 @@ PCSX2_FORCE_INLINE void cdvdReadInterrupt()
 			if (cdvd.CurrentRetryCnt <= cdvd.RetryCntMax)
 			{
 				ERROR_LOG("CDVD read err, retrying... (attempt {} of {})", cdvd.CurrentRetryCnt, cdvd.RetryCntMax);
-				cdvd.ReadErr = DoCDVDreadTrack(cdvd.CurrentSector, cdvd.ReadMode);
+				cdvd.ReadErr = StartDiscRead(cdvd.CurrentSector, cdvd.ReadMode);
 				CDVDREAD_INT(cdvd.ReadTime);
 			}
 			else
@@ -1516,10 +1603,9 @@ PCSX2_FORCE_INLINE void cdvdReadInterrupt()
 		}
 
 		cdvd.nextSectorsBuffered--;
-		CDVDSECTORREADY_INT(cdvd.ReadTime);
-
 		cdvd.CurrentSector++;
 		cdvd.SeekToSector++;
+		CDVDSECTORREADY_INT(SectorReadDelay(cdvd.CurrentSector + cdvd.nextSectorsBuffered));
 
 		if (--cdvd.SectorCnt <= 0)
 		{
@@ -1569,7 +1655,7 @@ PCSX2_FORCE_INLINE void cdvdReadInterrupt()
 
 	cdvd.CurrentRetryCnt = 0;
 	cdvd.Reading = 1;
-	cdvd.ReadErr = DoCDVDreadTrack(cdvd.CurrentSector, cdvd.ReadMode);
+	cdvd.ReadErr = StartDiscRead(cdvd.CurrentSector, cdvd.ReadMode);
 	if (cdvd.nextSectorsBuffered)
 	{
 		CDVDREAD_INT((cdvd.BlockSize / 4) * 12);
@@ -1601,7 +1687,18 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 	const int old_rotspeed = cdvd.RotSpeed;
 	cdvd.RotSpeed = cdvdRotationTime(mode);
 
+	const bool enhanced_drive = UseEnhancedDiscTiming();
+	const u8 seek_rate = enhanced_drive ? EmuConfig.Speedhacks.DiscSeekRate : 0;
 	cdvd.ReadTime = cdvdBlockReadTime(mode);
+	if (enhanced_drive)
+		cdvd.ReadTime = ScaleDiscDelay(cdvd.ReadTime, EmuConfig.Speedhacks.DiscReadRate);
+	const u32 read_time = SectorReadDelay(newsector);
+	const bool cached_seek = seek_rate == Pcsx2Config::SpeedhackOptions::DISC_RATE_CACHED && CDVDIsImageSectorCached(newsector);
+	if (EmuConfig.CdvdVerboseReads)
+	{
+		s_read_timing.cached_seek_targets += cached_seek;
+		s_read_timing.cached_read_targets += read_time != cdvd.ReadTime;
+	}
 
 	if (cdvd.Spinning && transition_to_CLV)
 	{
@@ -1617,10 +1714,10 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 	if (!cdvd.Spinning)
 	{
 		CDVD_LOG("CdSpinUp > Simulating CdRom Spinup Time, and seek to sector %d", cdvd.SeekToSector);
-		seektime = PSXCLK / 3; // 333ms delay
+		seektime = (seek_rate == Pcsx2Config::SpeedhackOptions::DISC_RATE_UNCAPPED) ? 1 : PSXCLK / 3;
 		cdvd.Spinning = true;
 		cdvd.nextSectorsBuffered = 0;
-		CDVDSECTORREADY_INT(seektime + cdvd.ReadTime);
+		CDVDSECTORREADY_INT(seektime + read_time);
 	}
 	else if ((tbl_ContigiousSeekDelta[mode] == 0) || (delta >= tbl_ContigiousSeekDelta[mode]))
 	{
@@ -1631,12 +1728,16 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 		{
 			// Full Seek
 			CDVD_LOG("CdSeek Begin > to sector %d, from %d - delta=%d [FULL]", cdvd.SeekToSector, cdvd.CurrentSector, delta);
-			seektime = Cdvd_FullSeek_Cycles;
+			seektime = cached_seek ? 1u : ScaleDiscDelay(Cdvd_FullSeek_Cycles, seek_rate);
+			if (EmuConfig.CdvdVerboseReads)
+				++s_read_timing.full_seeks;
 		}
 		else
 		{
 			CDVD_LOG("CdSeek Begin > to sector %d, from %d - delta=%d [FAST]", cdvd.SeekToSector, cdvd.CurrentSector, delta);
-			seektime = Cdvd_FastSeek_Cycles;
+			seektime = cached_seek ? 1u : ScaleDiscDelay(Cdvd_FastSeek_Cycles, seek_rate);
+			if (EmuConfig.CdvdVerboseReads)
+				++s_read_timing.short_seeks;
 		}
 		isSeeking = true;
 	}
@@ -1694,12 +1795,13 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 		}
 	}
 
-	seektime += drive_speed_change_cycles;
+	if (seek_rate != Pcsx2Config::SpeedhackOptions::DISC_RATE_UNCAPPED)
+		seektime += drive_speed_change_cycles;
 
 	// Only do this on reads, the seek kind of accounts for this and then it reads the sectors after
 	if ((delta || cdvd.Action == cdvdAction_Seek) && !isSeeking && !cdvd.nextSectorsBuffered)
 	{
-		const u32 rotationalLatency = cdvdRotationTime(static_cast<CDVD_MODE_TYPE>(cdvdIsDVD())) / 2; // Half it to average the rotational latency.
+		const u32 rotationalLatency = cached_seek ? 1u : ScaleDiscDelay(cdvdRotationTime(static_cast<CDVD_MODE_TYPE>(cdvdIsDVD())) / 2, seek_rate);
 		//DevCon.Warning("%s rotational latency at sector %d is %d cycles", (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.SeekToSector, rotationalLatency);
 		if (cdvd.Action == cdvdAction_Seek)
 		{
@@ -1708,7 +1810,7 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 		}
 		else
 		{
-			seektime += rotationalLatency + cdvd.ReadTime;
+			seektime += rotationalLatency + read_time;
 			CDVDSECTORREADY_INT(seektime);
 			seektime += (cdvd.BlockSize / 4) * 12;
 		}
@@ -1717,14 +1819,24 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 	{
 		if (!(psxRegs.interrupt & (1 << IopEvt_CdvdSectorReady)))
 		{
-			seektime += cdvd.ReadTime;
+			seektime += read_time;
 			CDVDSECTORREADY_INT(seektime);
 		}
 		seektime += (cdvd.BlockSize / 4) * 12;
 	}
 	else // We're seeking, so kick off the buffering after the seek finishes.
 	{
-		CDVDSECTORREADY_INT(seektime);
+		if (cached_seek && cdvd.nCommand != N_CD_SEEK)
+		{
+			// With mechanical travel removed, the first sector and its DMA still take time.
+			seektime += read_time;
+			CDVDSECTORREADY_INT(seektime);
+			seektime += (cdvd.BlockSize / 4) * 12;
+		}
+		else
+		{
+			CDVDSECTORREADY_INT(seektime);
+		}
 	}
 
 	return seektime;
@@ -2267,6 +2379,7 @@ static void cdvdWrite04(u8 rt)
 
 			if (EmuConfig.CdvdVerboseReads)
 			{
+				LogDiscReadTiming();
 				Console.WriteLn(Color_Gray, "CDRead: Reading Sector %07d (%03d Blocks of Size %d) at Speed=%dx(%s) Spindle=%x",
 					cdvd.SeekToSector, cdvd.SectorCnt, cdvd.BlockSize, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.SpindlCtrl);
 			}
@@ -2276,7 +2389,7 @@ static void cdvdWrite04(u8 rt)
 			// Read-ahead by telling CDVD about the track now.
 			// This helps improve performance on actual from-cd emulation
 			// (ie, not using the hard drive)
-			cdvd.ReadErr = DoCDVDreadTrack(cdvd.SeekToSector, cdvd.ReadMode);
+			cdvd.ReadErr = StartDiscRead(cdvd.SeekToSector, cdvd.ReadMode);
 
 			// Set the reading block flag.  If a seek is pending then Readed will
 			// take priority in the handler anyway.  If the read is contiguous then
@@ -2373,6 +2486,7 @@ static void cdvdWrite04(u8 rt)
 
 			if (EmuConfig.CdvdVerboseReads)
 			{
+				LogDiscReadTiming();
 				Console.WriteLn(Color_Gray, "CdAudioRead: Reading Sector %07d (%03d Blocks of Size %d) at Speed=%dx(%s) Spindle=%x",
 					cdvd.CurrentSector, cdvd.SectorCnt, cdvd.BlockSize, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.SpindlCtrl);
 			}
@@ -2382,7 +2496,7 @@ static void cdvdWrite04(u8 rt)
 			// Read-ahead by telling CDVD about the track now.
 			// This helps improve performance on actual from-cd emulation
 			// (ie, not using the hard drive)
-			cdvd.ReadErr = DoCDVDreadTrack(cdvd.SeekToSector, cdvd.ReadMode);
+			cdvd.ReadErr = StartDiscRead(cdvd.SeekToSector, cdvd.ReadMode);
 
 			// Set the reading block flag.  If a seek is pending then Readed will
 			// take priority in the handler anyway.  If the read is contiguous then
@@ -2482,6 +2596,7 @@ static void cdvdWrite04(u8 rt)
 
 			if (EmuConfig.CdvdVerboseReads)
 			{
+				LogDiscReadTiming();
 				Console.WriteLn(Color_Gray, "DvdRead: Reading Sector %07d (%03d Blocks of Size %d) at Speed=%dx(%s) SpindleCtrl=%x",
 					cdvd.SeekToSector, cdvd.SectorCnt, cdvd.BlockSize, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.SpindlCtrl);
 			}
@@ -2491,7 +2606,7 @@ static void cdvdWrite04(u8 rt)
 			// Read-ahead by telling CDVD about the track now.
 			// This helps improve performance on actual from-cd emulation
 			// (ie, not using the hard drive)
-			cdvd.ReadErr = DoCDVDreadTrack(cdvd.SeekToSector, cdvd.ReadMode);
+			cdvd.ReadErr = StartDiscRead(cdvd.SeekToSector, cdvd.ReadMode);
 
 			// Set the reading block flag.  If a seek is pending then Readed will
 			// take priority in the handler anyway.  If the read is contiguous then

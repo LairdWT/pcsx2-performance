@@ -55,6 +55,25 @@ static bool ISOopen(std::string filename, Error* error)
 	return true;
 }
 
+void CDVDSetImageReadProfiling(bool enabled)
+{
+	if (CDVD == &CDVDapi_Iso && iso.IsOpened())
+	{
+		iso.SetReadProfiling(enabled);
+	}
+}
+
+bool CDVDIsImageSectorCached(u32 sector)
+{
+	return CDVD == &CDVDapi_Iso && iso.IsOpened() && iso.IsSectorCached(sector);
+}
+
+void CDVDStartBackgroundPrecache()
+{
+	if (CDVD == &CDVDapi_Iso && iso.IsOpened())
+		iso.StartBackgroundPrecache();
+}
+
 static bool ISOprecache(ProgressCallback* progress, Error* error)
 {
 	return iso.Precache(progress, error);

@@ -59,7 +59,7 @@ _vifT void vifTransferLoop(u32*& data)
 	}
 }
 
-_vifT static PCSX2_FORCE_INLINE bool vifTransfer(u32* data, int size, bool TTE)
+_vifT static PCSX2_FORCE_INLINE bool vifTransfer(u32* data, int size, bool TTE, bool dma_payload)
 {
 	vifStruct& vifX = GetVifX;
 
@@ -73,10 +73,11 @@ _vifT static PCSX2_FORCE_INLINE bool vifTransfer(u32* data, int size, bool TTE)
 
 	//Make this a minimum of 1 cycle so if it's the end of the packet it doesnt just fall through.
 	//Metal Saga can do this, just to be safe :)
+	const u32 cycles = std::max(1u, (transferred * BIAS) >> 2);
 	if (!idx)
-		g_vif0Cycles += std::max(1, (int)((transferred * BIAS) >> 2));
+		g_vif0Cycles += cycles;
 	else
-		g_vif1Cycles += std::max(1, (int)((transferred * BIAS) >> 2));
+		g_vif1Cycles += dma_payload ? EmuConfig.Speedhacks.GraphicsDmaCycles(cycles) : cycles;
 
 	vifX.irqoffset.value = transferred % 4; // cannot lose the offset
 
@@ -122,9 +123,17 @@ _vifT static PCSX2_FORCE_INLINE bool vifTransfer(u32* data, int size, bool TTE)
 // When TTE is set to 1, MADR and QWC are not updated as part of the transfer.
 bool VIF0transfer(u32* data, int size, bool TTE)
 {
-	return vifTransfer<0>(data, size, TTE);
+	return vifTransfer<0>(data, size, TTE, false);
 }
+void VIF1writeFifo(u32* data)
+{
+	vifTransfer<1>(data, 4, false, false);
+}
+
 bool VIF1transfer(u32* data, int size, bool TTE)
 {
-	return vifTransfer<1>(data, size, TTE);
+	const bool result = vifTransfer<1>(data, size, TTE, !TTE);
+	if (DmaProfile::enabled && !TTE)
+		DmaProfile::Payload(dmacRegs.ctrl.MFD == MFD_VIF1 ? DMAC_MFIFO_VIF : DMAC_VIF1, (size - vif1.vifpacketsize) * 4);
+	return result;
 }

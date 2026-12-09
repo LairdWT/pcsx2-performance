@@ -26,6 +26,9 @@ public:
 		TextureCopiesROV, // Overlaps with regular texture copies.
 		DrawCallsROV, // Overlaps with regular draw calls.
 		BarriersROV, // Overlaps with regular barriers.
+		RetainedTextureHits,
+		PrivateTextureBinds,
+		PrivateIndexImageUploads,
 		CounterLast,
 
 		// Reused counters for HW.
@@ -38,6 +41,8 @@ public:
 
 protected:
 	double m_counters[CounterLast] = {};
+	double m_completed_counters[CounterLast] = {};
+	u32 m_reset_generation = 0;
 	double m_stats[CounterLast] = {};
 	int m_frame = 0;
 	clock_t m_lastframe = 0;
@@ -55,6 +60,8 @@ public:
 
 	void Put(counter_t c, double val) { m_counters[c] += val; }
 	double GetCounter(counter_t c) { return m_counters[c]; }
+	double GetTotalCounter(counter_t c) const { return m_completed_counters[c] + m_counters[c]; }
+	u32 GetResetGeneration() const { return m_reset_generation; }
 	double Get(counter_t c) { return m_stats[c]; }
 	void Update();
 

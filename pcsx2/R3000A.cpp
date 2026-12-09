@@ -33,9 +33,11 @@ static constexpr uint iopWaitCycles = 384; // Keep inline with EE wait cycle max
 bool iopEventTestIsActive = false;
 
 alignas(16) psxRegisters psxRegs;
+u32 iopClockPhase = 0;
 
 void psxReset()
 {
+	iopClockPhase = 0;
 	std::memset(&psxRegs, 0, sizeof(psxRegs));
 
 	psxRegs.pc = 0xbfc00000; // Start in bootstrap

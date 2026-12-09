@@ -18,8 +18,8 @@ extern const std::array<u16*, 0x401> regtable;
 //  SPU2 Memory Indexers
 // --------------------------------------------------------------------------------------
 
-#define spu2Rs16(mmem) (*(s16*)((s8*)spu2regs + ((mmem) & 0x1fff)))
-#define spu2Ru16(mmem) (*(u16*)((s8*)spu2regs + ((mmem) & 0x1fff)))
+#define spu2Rs16(mmem) (*(s16*)((s8*)spu2regs + ((mmem) & 0x1fffu)))
+#define spu2Ru16(mmem) (*(u16*)((s8*)spu2regs + ((mmem) & 0x1fffu)))
 
 struct StereoOut32
 {
@@ -73,7 +73,7 @@ extern void spu2Output(StereoOut32 out);
 
 static PCSX2_FORCE_INLINE s16 SignExtend16(u16 v)
 {
-	return (s16)v;
+	return static_cast<s16>(v);
 }
 
 static PCSX2_FORCE_INLINE s32 clamp_mix(s32 x)
@@ -521,14 +521,14 @@ struct V_Core
 	// returns either '4' or '7'
 	char GetDmaIndexChar() const
 	{
-		return 0x30 + GetDmaIndex();
+		return static_cast<char>(0x30 + GetDmaIndex());
 	}
 
 	PCSX2_FORCE_INLINE u16 DmaRead()
 	{
 		const u16 ret = static_cast<u16>(spu2M_Read(ActiveTSA));
 		++ActiveTSA;
-		ActiveTSA &= 0xfffff;
+		ActiveTSA &= 0xfffffu;
 		TSA = ActiveTSA;
 		return ret;
 	}
@@ -537,7 +537,7 @@ struct V_Core
 	{
 		spu2M_Write(ActiveTSA, value);
 		++ActiveTSA;
-		ActiveTSA &= 0xfffff;
+		ActiveTSA &= 0xfffffu;
 		TSA = ActiveTSA;
 	}
 

@@ -3,6 +3,7 @@
 
 #include "common/Assertions.h"
 #include "common/FileSystem.h"
+#include "common/Timer.h"
 
 #include "ATA.h"
 #include "DEV9/DEV9.h"
@@ -38,6 +39,7 @@ ATA::~ATA()
 
 int ATA::Open(const std::string& hddPath)
 {
+	syncReadStats = {};
 	readBufferLen = 256 * 512;
 	readBuffer = new u8[readBufferLen];
 	memset(sceSec, 0, sizeof(sceSec));
@@ -305,6 +307,13 @@ void ATA::Close()
 	}
 	if (hddImage)
 	{
+		if (syncReadStats.commands)
+		{
+			Console.WriteLnFmt("DEV9 HDD: {} synchronous reads, {} sectors, {:.2f} ms waiting for the worker, "
+			                   "{:.2f} ms reading, longest host stall {:.2f} ms.",
+				syncReadStats.commands, syncReadStats.sectors, Common::Timer::ConvertValueToMilliseconds(syncReadStats.waitTicks),
+				Common::Timer::ConvertValueToMilliseconds(syncReadStats.readTicks), Common::Timer::ConvertValueToMilliseconds(syncReadStats.maxTicks));
+		}
 		std::fclose(hddImage);
 		hddImage = nullptr;
 	}

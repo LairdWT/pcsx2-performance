@@ -254,7 +254,9 @@ public:
 	void ClearMipmapGenerationFlag() { m_needs_mipmaps_generated = false; }
 
 	// Typical size of a RGBA texture
-	u32 GetMemUsage() const { return m_size.x * m_size.y * (m_format == Format::UNorm8 ? 1 : 4); }
+	// Logical image bytes. Backend tiling and allocation alignment are driver-specific.
+	static u64 EstimateMemoryUsage(Format format, u32 width, u32 height, int levels);
+	u64 GetMemUsage() const { return EstimateMemoryUsage(m_format, m_size.x, m_size.y, m_mipmap_levels); }
 
 	// Helper routines for formats/types
 	static bool IsCompressedFormat(Format format) { return (format >= Format::BC1 && format <= Format::BC7); }

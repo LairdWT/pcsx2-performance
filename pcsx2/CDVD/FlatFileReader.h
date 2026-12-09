@@ -24,6 +24,7 @@ public:
 	bool Open2(std::string filename, Error* error) override;
 
 	bool Precache2(ProgressCallback* progress, Error* error) override;
+	u64 GetDecodedPrecacheBytes() const override { return m_file_cache ? m_file_size : 0; }
 
 	Chunk ChunkForOffset(u64 offset) override;
 	int ReadChunk(void* dst, s64 blockID) override;
@@ -31,4 +32,5 @@ public:
 	void Close2() override;
 
 	u32 GetBlockCount() const override;
+	u64 GetImageSize() const override { return m_file_size; }
 };

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "GS/GSState.h"
+#include "GSDumpReplayer.h"
 #include "GS/GSDump.h"
 #include "GS/GSGL.h"
 #include "GS/GSPerfMon.h"
@@ -30,12 +31,22 @@ static PCSX2_FORCE_INLINE bool IsAutoFlushEnabled()
 	return GSIsHardwareRenderer() ? (GSConfig.UserHacks_AutoFlush != GSHWAutoFlushLevel::Disabled) : GSConfig.AutoFlushSW;
 }
 
-constexpr int GSState::GetSaveStateSize(int version)
+static constexpr int maximum_legacy_register_state_version = 6;
+static constexpr int maximum_legacy_context_state_version = 4;
+static constexpr int transfer_buffer_state_version = 9;
+static constexpr int legacy_prmode_state_bytes = static_cast<int>(sizeof(GIFRegPRMODE));
+static constexpr int legacy_tex2_state_bytes = static_cast<int>(sizeof(GIFRegTEX2));
+static constexpr int legacy_context_state_words = 7;
+static constexpr int legacy_context_state_bytes = legacy_context_state_words * static_cast<int>(sizeof(u32));
+
+constexpr int GSState::GetSaveStateSize(const int version)
 {
 	int size = 0;
 
 	size += sizeof(STATE_VERSION);
 	size += sizeof(m_env.PRIM);
+	if (version <= maximum_legacy_register_state_version)
+		size += legacy_prmode_state_bytes;
 	size += sizeof(m_env.PRMODECONT);
 	size += sizeof(m_env.TEXCLUT);
 	size += sizeof(m_env.SCANMSK);
@@ -56,6 +67,8 @@ constexpr int GSState::GetSaveStateSize(int version)
 		size += sizeof(m_env.CTXT[i].XYOFFSET);
 		size += sizeof(m_env.CTXT[i].TEX0);
 		size += sizeof(m_env.CTXT[i].TEX1);
+		if (version <= maximum_legacy_register_state_version)
+			size += legacy_tex2_state_bytes;
 		size += sizeof(m_env.CTXT[i].CLAMP);
 		size += sizeof(m_env.CTXT[i].MIPTBP1);
 		size += sizeof(m_env.CTXT[i].MIPTBP2);
@@ -65,6 +78,8 @@ constexpr int GSState::GetSaveStateSize(int version)
 		size += sizeof(m_env.CTXT[i].FBA);
 		size += sizeof(m_env.CTXT[i].FRAME);
 		size += sizeof(m_env.CTXT[i].ZBUF);
+		if (version <= maximum_legacy_context_state_version)
+			size += legacy_context_state_bytes;
 	}
 
 	size += sizeof(m_v.RGBAQ);
@@ -76,7 +91,7 @@ constexpr int GSState::GetSaveStateSize(int version)
 
 	size += sizeof(m_tr.x);
 	size += sizeof(m_tr.y);
-	if (version >= 9)
+	if (version >= transfer_buffer_state_version)
 	{
 		size += sizeof(m_tr.w);
 		size += sizeof(m_tr.h);
@@ -92,6 +107,8 @@ constexpr int GSState::GetSaveStateSize(int version)
 	size += GSLocalMemory::m_vmsize;
 	size += (sizeof(GIFPath::tag) + sizeof(GIFPath::reg)) * 4 /* std::size(GSState::m_path) */; // std::size won't work without an instance.
 	size += sizeof(m_q);
+	if (version >= 10)
+		size += 2 * sizeof(u32); // Private upload length and bound context mask.
 
 	return size;
 }
@@ -153,6 +170,8 @@ std::string GSState::GetDrawDumpPath(const char* format, ...)
 void GSState::Reset(bool hardware_reset)
 {
 	Flush(GSFlushReason::RESET);
+	m_private_texture.reset();
+	++m_private_texture_generation;
 
 	// FIXME: bios logo not shown cut in half after reset, missing graphics in GoW after first FMV
 	memset(&m_path, 0, sizeof(m_path));
@@ -792,6 +811,8 @@ void GSState::ResetHandlers()
 	m_fpGIFRegHandlers[GIF_A_D_REG_TRXREG] = &GSState::GIFRegHandlerTRXREG;
 	m_fpGIFRegHandlers[GIF_A_D_REG_TRXDIR] = &GSState::GIFRegHandlerTRXDIR;
 	m_fpGIFRegHandlers[GIF_A_D_REG_HWREG] = &GSState::GIFRegHandlerHWREG;
+	m_fpGIFRegHandlers[GIF_A_D_REG_PRIVATE_TEX_CONTROL] = &GSState::GIFRegHandlerPrivateTextureControl;
+	m_fpGIFRegHandlers[GIF_A_D_REG_PRIVATE_TEX_DATA] = &GSState::GIFRegHandlerPrivateTextureData;
 
 	m_fpGIFRegHandlers[GIF_A_D_REG_SIGNAL] = &GSState::GIFRegHandlerNull;
 	m_fpGIFRegHandlers[GIF_A_D_REG_FINISH] = &GSState::GIFRegHandlerNull;
@@ -977,15 +998,15 @@ void GSState::DumpVertices(const std::string& filename)
 
 	const int n = GSUtil::GetClassVertexCount(m_vt.m_primclass);
 
-	auto WriteVertexIndex = [&file](int index) {
+	const auto WriteVertexIndex = [&file](int index) -> void {
 		file << std::left << std::dec << " # " << index;
 	};
 
-	auto WriteTraceIndex = [&file](const char* index) {
+	const auto WriteTraceIndex = [&file](const char* index) -> void {
 		file << std::left << std::dec << std::setw(TRACE_INDEX_WIDTH) << std::setfill(' ') << index;
 	};
 
-	auto WriteXYZ_vec = [&file](const GSVector4& v) {
+	const auto WriteXYZ_vec = [&file](const GSVector4& v) -> void {
 		file << std::dec << std::right << std::fixed;
 		file << "X: " << std::setprecision(4) << std::setw(XYUV_WIDTH) << std::setfill(' ') << v.x << DEL;
 		file << "Y: " << std::setprecision(4) << std::setw(XYUV_WIDTH) << std::setfill(' ') << v.y << DEL;
@@ -993,7 +1014,7 @@ void GSState::DumpVertices(const std::string& filename)
 	};
 
 	// Different handler because we have full precision on Z
-	auto WriteXYZ_vert = [this, &file](const GSVertex& v) {
+	const auto WriteXYZ_vert = [this, &file](const GSVertex& v) -> void {
 		const float x = (static_cast<int>(v.XYZ.X) - static_cast<int>(m_context->XYOFFSET.OFX)) / 16.0f;
 		const float y = (static_cast<int>(v.XYZ.Y) - static_cast<int>(m_context->XYOFFSET.OFY)) / 16.0f;
 		file << std::dec << std::right << std::fixed;
@@ -1002,7 +1023,7 @@ void GSState::DumpVertices(const std::string& filename)
 		file << "Z: " << std::setw(Z_WIDTH) << std::setfill(' ') << v.XYZ.Z;
 	};
 
-	auto WriteUV_vec = [this, &file](const GSVector4& v) {
+	const auto WriteUV_vec = [this, &file](const GSVector4& v) -> void {
 		file << std::right;
 		if (PRIM->FST)
 		{
@@ -1018,7 +1039,7 @@ void GSState::DumpVertices(const std::string& filename)
 		}
 	};
 
-	auto WriteUV_vert = [this, WriteUV_vec](const GSVertex& v) {
+	const auto WriteUV_vert = [this, WriteUV_vec](const GSVertex& v) -> void {
 		GSVector4 vec;
 		if (PRIM->FST)
 			vec = GSVector4(v.U / 16.0f, v.V / 16.0f);
@@ -1029,7 +1050,7 @@ void GSState::DumpVertices(const std::string& filename)
 		WriteUV_vec(vec);
 	};
 
-	auto WriteRGBA_vec = [&file](const GSVector4i& v) {
+	const auto WriteRGBA_vec = [&file](const GSVector4i& v) -> void {
 		file << std::dec << std::right;
 		file << "R: " << std::setw(RGBA_WIDTH) << std::setfill(' ') << v.r << DEL;
 		file << "G: " << std::setw(RGBA_WIDTH) << std::setfill(' ') << v.g << DEL;
@@ -1037,37 +1058,37 @@ void GSState::DumpVertices(const std::string& filename)
 		file << "A: " << std::setw(RGBA_WIDTH) << std::setfill(' ') << v.a;
 	};
 
-	auto WriteRGBA_vert = [WriteRGBA_vec](const GSVertex& v) {
-		GSVector4i vec = GSVector4i(v.RGBAQ.R, v.RGBAQ.G, v.RGBAQ.B, v.RGBAQ.A);
+	const auto WriteRGBA_vert = [WriteRGBA_vec](const GSVertex& v) -> void {
+		const GSVector4i vec = GSVector4i(v.RGBAQ.R, v.RGBAQ.G, v.RGBAQ.B, v.RGBAQ.A);
 		WriteRGBA_vec(vec);
 	};
 
-	auto WriteF = [&file](const int f) {
+	const auto WriteF = [&file](const int f) -> void {
 		file << "F: " << std::setw(RGBA_WIDTH) << std::setfill(' ') << f;
 	};
 
-	auto WriteSTQ_vec = [&file](const GSVector4& v) {
+	const auto WriteSTQ_vec = [&file](const GSVector4& v) -> void {
 		file << std::defaultfloat << std::right;
 		file << "S: " << std::setw(SCI_FLOAT_WIDTH) << std::setfill(' ') << v.x << DEL;
 		file << "T: " << std::setw(SCI_FLOAT_WIDTH) << std::setfill(' ') << v.y << DEL;
 		file << "Q: " << std::setw(SCI_FLOAT_WIDTH) << std::setfill(' ') << v.z;
 	};
 
-	auto WriteSTQ_bits = [&file](const GSVector4& v) {
+	const auto WriteSTQ_bits = [&file](const GSVector4& v) -> void {
 		file << std::hex << std::showbase << std::right;
 		file << "Si: " << std::setw(STQ_BITS_WIDTH) << std::setfill('0') << std::bit_cast<u32>(v.x) << DEL;
 		file << "Ti: " << std::setw(STQ_BITS_WIDTH) << std::setfill('0') << std::bit_cast<u32>(v.y) << DEL;
 		file << "Qi: " << std::setw(STQ_BITS_WIDTH) << std::setfill('0') << std::bit_cast<u32>(v.z);
 	};
 
-	auto WriteSTQ_vert = [&file, WriteSTQ_vec, WriteSTQ_bits](const GSVertex& v) {
-		GSVector4 vec = GSVector4(v.ST.S, v.ST.T, v.RGBAQ.Q, v.RGBAQ.Q);
+	const auto WriteSTQ_vert = [&file, WriteSTQ_vec, WriteSTQ_bits](const GSVertex& v) -> void {
+		const GSVector4 vec = GSVector4(v.ST.S, v.ST.T, v.RGBAQ.Q, v.RGBAQ.Q);
 		WriteSTQ_vec(vec);
 		file << DEL;
 		WriteSTQ_bits(vec);
 	};
 
-	auto WriteBools = [&file](std::vector<const char*> names, std::vector<u32> values) {
+	const auto WriteBools = [&file](std::vector<const char*> names, std::vector<u32> values) -> void {
 		for (int i = 0; i < static_cast<int>(names.size()); i++)
 		{
 			if (i > 0)
@@ -1087,10 +1108,10 @@ void GSState::DumpVertices(const std::string& filename)
 	// Dump vertices
 	file << "vertex: # " << GSUtil::GetPrimClassName(m_vt.m_primclass) << std::endl;
 	const u32 count = m_index->tail;
-	GSVertex* buffer = &m_vertex->buff[0];
+	const GSVertex* const buffer = &m_vertex->buff[0];
 	for (u32 i = 0; i < count; ++i)
 	{
-		GSVertex v = buffer[m_index->buff[i]];
+		const GSVertex& v = buffer[m_index->buff[i]];
 
 		if ((n > 1) && (i > 0) && ((i % n) == 0))
 			file << std::endl;
@@ -2299,6 +2320,71 @@ void GSState::GIFRegHandlerTRXDIR(const GIFReg* RESTRICT r)
 	}
 }
 
+void GSState::PrivateIndexedTexture::FinishUpload()
+{
+	if (full_view)
+		return;
+	const u8* last = indices.data() + BYTE_SIZE - WIDTH;
+	for (u32 row = HEIGHT; row < SAMPLE_HEIGHT; row++)
+		std::memcpy(indices.data() + row * WIDTH, last, WIDTH);
+}
+
+void GSState::DiscardPrivateTexture()
+{
+	if (m_private_texture)
+	{
+		Flush(GSFlushReason::CONTEXTCHANGE);
+		m_private_texture.reset();
+		++m_private_texture_generation;
+	}
+}
+
+void GSState::GIFRegHandlerPrivateTextureControl(const GIFReg* RESTRICT r)
+{
+	if ((!GSConfig.GuestTexturePort && !GSDumpReplayer::IsReplayingDump()) ||
+		r->U32[1] != 0x50545831u || (r->U32[0] & 0x00ffffffu) != 0x00400000u)
+		return;
+
+	const u32 command = r->U32[0] >> 24;
+	if (command == 0 || command == 5)
+	{
+		Flush(GSFlushReason::CONTEXTCHANGE);
+		m_private_texture = std::make_shared<PrivateIndexedTexture>();
+		m_private_texture->full_view = (command == 5);
+		++m_private_texture_generation;
+		return;
+	}
+	if (!m_private_texture || m_private_texture->written != m_private_texture->UploadSize() || command > 4)
+		return;
+
+	const u32 bit = 1u << ((command - 1u) & 1u);
+	const u32 contexts = command <= 2 ? (m_private_texture->contexts | bit) : (m_private_texture->contexts & ~bit);
+	if (contexts != m_private_texture->contexts)
+	{
+		Flush(GSFlushReason::CONTEXTCHANGE);
+		m_private_texture->contexts = contexts;
+	}
+}
+
+void GSState::GIFRegHandlerPrivateTextureData(const GIFReg* RESTRICT r)
+{
+	if (!m_private_texture || m_private_texture->written >= m_private_texture->UploadSize())
+		return;
+	std::memcpy(m_private_texture->indices.data() + m_private_texture->written, r, sizeof(u64));
+	m_private_texture->written += sizeof(u64);
+	if (m_private_texture->written == m_private_texture->UploadSize())
+		m_private_texture->FinishUpload();
+}
+
+std::shared_ptr<const GSState::PrivateIndexedTexture> GSState::GetBoundPrivateTexture(const GIFRegTEX0& tex0) const
+{
+	if (!m_private_texture || !PRIM->TME || !(m_private_texture->contexts & (1u << PRIM->CTXT)) ||
+		m_context->CLAMP.WMS != CLAMP_CLAMP || m_context->CLAMP.WMT != CLAMP_CLAMP ||
+		tex0.PSM != PSMT8 || tex0.TBW != 4 || tex0.TW != 8 || tex0.TH != 9 || m_context->TEX1.MXL != 0)
+		return nullptr;
+	return m_private_texture;
+}
+
 void GSState::GIFRegHandlerHWREG(const GIFReg* RESTRICT r)
 {
 	GL_REG("HWREG = 0x%x_%x", r->U32[1], r->U32[0]);
@@ -3043,7 +3129,7 @@ void GSState::Read(u8* mem, int len)
 		const int second_transfer = len - first_transfer;
 		memcpy(mem, &m_tr.buff[m_tr.end], first_transfer);
 		m_tr.end = 0;
-		memcpy(&mem[first_transfer], &m_tr.buff, second_transfer);
+		memcpy(&mem[first_transfer], m_tr.buff, second_transfer);
 		m_tr.end = second_transfer;
 	}
 	else
@@ -3324,7 +3410,7 @@ void GSState::ReadLocalMemoryUnsync(u8* mem, int qwc, GIFRegBITBLTBUF BITBLTBUF,
 		const int first_transfer = m_mem.m_vmsize - masked_end;
 		const int second_transfer = len - first_transfer;
 		memcpy(mem, &m_tr.buff[masked_end], first_transfer);
-		memcpy(&mem[first_transfer], &m_tr.buff, second_transfer);
+		memcpy(&mem[first_transfer], m_tr.buff, second_transfer);
 		m_tr.end += len;
 	}
 	else
@@ -3542,7 +3628,7 @@ static void WriteState(u8*& dst, T* src, size_t len = sizeof(T))
 }
 
 template <class T>
-static void ReadState(T* dst, u8*& src, size_t len = sizeof(T))
+static void ReadState(T* const dst, const u8*& src, const size_t len = sizeof(T))
 {
 	memcpy(dst, src, len);
 	src += len;
@@ -3550,14 +3636,15 @@ static void ReadState(T* dst, u8*& src, size_t len = sizeof(T))
 
 int GSState::Freeze(freezeData* fd, bool sizeonly)
 {
-	const u32 version = STATE_VERSION;
+	const u32 version = m_private_texture ? (m_private_texture->full_view ? STATE_VERSION : 10) : 9;
+	const int state_size = GetSaveStateSize(version) + static_cast<int>(m_private_texture ? m_private_texture->written : 0);
 	if (sizeonly)
 	{
-		fd->size = GetSaveStateSize(version);
+		fd->size = state_size;
 		return 0;
 	}
 
-	if (!fd->data || fd->size < GetSaveStateSize(version))
+	if (!fd->data || fd->size < state_size)
 		return -1;
 
 	Flush(GSFlushReason::SAVESTATE);
@@ -3638,23 +3725,42 @@ int GSState::Freeze(freezeData* fd, bool sizeonly)
 	}
 
 	WriteState(data, &m_q);
+	if (m_private_texture)
+	{
+		WriteState(data, &m_private_texture->written);
+		WriteState(data, &m_private_texture->contexts);
+		WriteState(data, m_private_texture->indices.data(), m_private_texture->written);
+	}
 
 	return 0;
 }
 
-int GSState::Defrost(const freezeData* fd)
+int GSState::Defrost(const freezeData* const fd)
 {
-	if (!fd || !fd->data || fd->size == 0)
+	if (!fd)
+	{
+		Console.Error("GS: Savestate metadata is missing. Load aborted.");
 		return -1;
+	}
 
-	u8* data = fd->data;
+	if (!fd->data)
+	{
+		Console.Error("GS: Savestate data is missing. Load aborted.");
+		return -1;
+	}
 
-	u32 version;
+	constexpr int state_header_bytes = static_cast<int>(sizeof(u32));
+	if (fd->size < state_header_bytes)
+	{
+		Console.Error("GS: Savestate header is truncated (%d bytes). Load aborted.", fd->size);
+		return -1;
+	}
+
+	const u8* data = fd->data;
+
+	u32 version = 0;
 
 	ReadState(&version, data);
-
-	if (fd->size < GetSaveStateSize(version))
-		return -1;
 
 	if (version > STATE_VERSION)
 	{
@@ -3662,14 +3768,48 @@ int GSState::Defrost(const freezeData* fd)
 		return -1;
 	}
 
+	const int required_state_bytes = GetSaveStateSize(static_cast<int>(version));
+	if (fd->size < required_state_bytes)
+	{
+		Console.Error("GS: Savestate is truncated (%d bytes, expected at least %d). Load aborted.", fd->size, required_state_bytes);
+		return -1;
+	}
+
+	std::shared_ptr<PrivateIndexedTexture> private_texture;
+	if (version >= 10)
+	{
+		const u8* extension = fd->data + required_state_bytes - 2 * sizeof(u32);
+		u32 written, contexts;
+		ReadState(&written, extension);
+		ReadState(&contexts, extension);
+		const bool full_view = version >= 11;
+		const u32 upload_size = full_view ? PrivateIndexedTexture::WIDTH * PrivateIndexedTexture::SAMPLE_HEIGHT : PrivateIndexedTexture::BYTE_SIZE;
+		if ((!GSConfig.GuestTexturePort && !GSDumpReplayer::IsReplayingDump()) ||
+			written > upload_size || written % sizeof(u64) != 0 ||
+			(written != upload_size && contexts != 0) || contexts > 3 ||
+			fd->size - required_state_bytes < static_cast<int>(written))
+		{
+			Console.Error("GS: Invalid or disabled private texture state. Load aborted.");
+			return -1;
+		}
+		private_texture = std::make_shared<PrivateIndexedTexture>();
+		private_texture->written = written;
+		private_texture->contexts = contexts;
+		private_texture->full_view = full_view;
+		ReadState(private_texture->indices.data(), extension, written);
+		if (written == upload_size)
+			private_texture->FinishUpload();
+	}
+
 	Flush(GSFlushReason::LOADSTATE);
 
 	Reset(true);
+	m_private_texture = std::move(private_texture);
 
 	ReadState(&m_env.PRIM, data);
 
-	if (version <= 6)
-		data += sizeof(GIFRegPRMODE);
+	if (version <= maximum_legacy_register_state_version)
+		data += legacy_prmode_state_bytes;
 
 	ReadState(&m_env.PRMODECONT, data);
 	ReadState(&m_env.TEXCLUT, data);
@@ -3692,8 +3832,8 @@ int GSState::Defrost(const freezeData* fd)
 		ReadState(&m_env.CTXT[i].TEX0, data);
 		ReadState(&m_env.CTXT[i].TEX1, data);
 
-		if (version <= 6)
-			data += sizeof(GIFRegTEX2);
+		if (version <= maximum_legacy_register_state_version)
+			data += legacy_tex2_state_bytes;
 
 		ReadState(&m_env.CTXT[i].CLAMP, data);
 		ReadState(&m_env.CTXT[i].MIPTBP1, data);
@@ -3708,8 +3848,8 @@ int GSState::Defrost(const freezeData* fd)
 		m_env.CTXT[i].XYOFFSET.OFX &= 0xffff;
 		m_env.CTXT[i].XYOFFSET.OFY &= 0xffff;
 
-		if (version <= 4)
-			data += sizeof(u32) * 7; // skip
+		if (version <= maximum_legacy_context_state_version)
+			data += legacy_context_state_bytes; // skip
 	}
 
 	ReadState(&m_v.RGBAQ, data);
@@ -3721,7 +3861,7 @@ int GSState::Defrost(const freezeData* fd)
 	ReadState(&m_tr.x, data);
 	ReadState(&m_tr.y, data);
 
-	if (version >= 9)
+	if (version >= transfer_buffer_state_version)
 	{
 		ReadState(&m_tr.w, data);
 		ReadState(&m_tr.h, data);

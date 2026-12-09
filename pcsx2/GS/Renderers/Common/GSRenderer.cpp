@@ -141,13 +141,7 @@ bool GSRenderer::Merge(int field)
 		// Clear out the MAD buffer as some remnants of the previously shown frame came be left over, causing a flash for one frame.
 		if (GSConfig.InterlaceMode == GSInterlaceMode::Automatic || GSConfig.InterlaceMode >= GSInterlaceMode::AdaptiveTFF)
 		{
-			GSTexture* mad_tex = g_gs_device->GetMAD();
-
-			if (mad_tex)
-			{
-				g_gs_device->ClearRenderTarget(mad_tex, 0);
-				mad_tex = nullptr;
-			}
+			g_gs_device->ClearMADHistory();
 		}
 
 		// Both circuits off still outputs BGCOLOR on real hardware.
@@ -244,14 +238,13 @@ bool GSRenderer::Merge(int field)
 	}
 
 	const u32 c = (m_regs->BGCOLOR.U32[0] & 0x00FFFFFFu) | (m_regs->PMODE.ALP << 24);
-	g_gs_device->Merge(tex, src_gs_read, dst, fs, m_regs->PMODE, m_regs->EXTBUF, c);
-
+	std::optional<GSDevice::InterlaceOptions> interlace;
 	if ((tex[0] || tex[1]) && isReallyInterlaced() && GSConfig.InterlaceMode != GSInterlaceMode::Off)
 	{
 		const float offset = is_bob ? (tex[1] ? tex_scale[1] : tex_scale[0]) : 0.0f;
-
-		g_gs_device->Interlace(fs, field ^ field2, mode, offset);
+		interlace = GSDevice::InterlaceOptions{field ^ field2, mode, offset, resolution.y};
 	}
+	g_gs_device->Merge(tex, src_gs_read, dst, fs, m_regs->PMODE, m_regs->EXTBUF, c, interlace);
 
 	if (GSConfig.ShadeBoost)
 	{

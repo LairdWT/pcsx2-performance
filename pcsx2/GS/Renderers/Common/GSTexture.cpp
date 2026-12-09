@@ -107,6 +107,22 @@ bool GSTexture::Save(const std::string& fn)
 	return GSPng::Save(format, fn, dl->GetMapPointer(), m_size.x, m_size.y, dl->GetMapPitch(), compression, false);
 }
 
+u64 GSTexture::EstimateMemoryUsage(Format format, u32 width, u32 height, int levels)
+{
+	const u32 block = GetCompressedBlockSize(format);
+	const u32 bytes = GetCompressedBytesPerBlock(format);
+	u64 total = 0;
+	for (int level = 0; level < levels; ++level)
+	{
+		const u32 columns = (width + block - 1) / block;
+		const u32 rows = (height + block - 1) / block;
+		total += static_cast<u64>(columns) * rows * bytes;
+		width = std::max(width / 2, 1u);
+		height = std::max(height / 2, 1u);
+	}
+	return total;
+}
+
 const char* GSTexture::GetFormatName(Format format)
 {
 	switch (format)
@@ -314,8 +330,9 @@ void GSDownloadTexture::GetTransferSize(const GSVector4i& rc, u32* copy_offset, 
 
 	*copy_offset = (((static_cast<u32>(rc.y) + (block_size - 1)) / block_size) * m_current_pitch) +
 	               ((static_cast<u32>(rc.x) + (block_size - 1)) / block_size) * bytes_per_block;
-	*copy_size = tb * bytes_per_block;
 	*copy_rows = ((static_cast<u32>(rc.height()) + (block_size - 1)) / block_size);
+	// Include pitch between rows; the transfer ends after the last row's texels.
+	*copy_size = (*copy_rows && tb) ? (*copy_rows - 1) * m_current_pitch + tb * bytes_per_block : 0;
 }
 
 bool GSDownloadTexture::ReadTexels(const GSVector4i& rc, void* out_ptr, u32 out_stride)

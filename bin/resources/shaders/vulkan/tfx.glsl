@@ -1736,6 +1736,10 @@ void main()
 	input_z = floor(input_z * exp2(32.0f)) * exp2(-32.0f);
 #endif
 
+#if PS_INDEPENDENT_SOURCE_COLOR
+	vec4 C = ps_color();
+#endif
+
 #if PS_ROV_COLOR || PS_ROV_DEPTH
 	beginInvocationInterlockARB();
 #endif
@@ -1807,7 +1811,9 @@ void main()
 	}
 #endif
 
+#if !PS_INDEPENDENT_SOURCE_COLOR
 	vec4 C = ps_color();
+#endif
 
 #if PS_AA1
 	#if PS_AA1 == PS_AA1_LINE

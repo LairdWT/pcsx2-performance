@@ -11,27 +11,34 @@
 #include "GS/GSRingHeap.h"
 #include "GS/MultiISA.h"
 
+#include <atomic>
+
 MULTI_ISA_UNSHARED_START
 
 class GSDrawScanline;
 
 class alignas(32) GSRasterizerData : public GSAlignedClass<32>
 {
-	static int s_counter;
+	static u32 s_counter;
 
 public:
 	GSVector4i scissor;
 	GSVector4i bbox;
 	GS_PRIM_CLASS primclass;
+
+private:
+	friend class GSRendererSW;
 	u8* buff;
-	GSVertexSW* vertex;
+
+public:
+	const GSVertexSW* vertex;
 	int vertex_count;
-	u16* index;
+	const u16* index;
 	int index_count;
 	u64 frame;
 	u64 start;
-	int pixels;
-	int counter;
+	mutable std::atomic<int> pixels;
+	const u32 counter;
 	u8 scanmsk_value;
 
 	GSScanlineGlobalData global;
@@ -52,9 +59,9 @@ public:
 		, frame(0)
 		, start(0)
 		, pixels(0)
+		, counter(s_counter++)
 		, scanmsk_value(0)
 	{
-		counter = s_counter++;
 	}
 
 	virtual ~GSRasterizerData()
@@ -139,7 +146,7 @@ public:
 	PCSX2_FORCE_INLINE bool IsOneOfMyScanlines(int top, int bottom) const;
 	PCSX2_FORCE_INLINE int FindMyNextScanline(int top) const;
 
-	void Draw(GSRasterizerData& data);
+	void Draw(const GSRasterizerData& data);
 	int GetPixels(bool reset);
 };
 
@@ -177,7 +184,7 @@ private:
 class GSRasterizerList final : public IRasterizer
 {
 protected:
-	using GSWorker = GSJobQueue<GSRingHeap::SharedPtr<GSRasterizerData>, 65536>;
+	using GSWorker = GSJobQueue<GSRingHeap::SharedPtr<const GSRasterizerData>, 65536>;
 
 	GSDrawScanline m_ds;
 

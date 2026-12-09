@@ -100,11 +100,12 @@ int FlatFileReader::ReadChunk(void* dst, s64 blockID)
 
 void FlatFileReader::Close2()
 {
-	if (!m_file)
-		return;
-
-	std::fclose(m_file);
+	if (m_file)
+	{
+		std::fclose(m_file);
+	}
 	m_file = nullptr;
+	m_file_cache.reset();
 	m_file_size = 0;
 }
 

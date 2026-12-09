@@ -8,6 +8,96 @@
 #include "IPU/IPUdma.h"
 #include "ps2/HwInternal.h"
 
+#include <array>
+#include <cstdlib>
+#include <string_view>
+
+namespace DmaProfile
+{
+	bool enabled = false;
+	namespace
+	{
+		struct Sample
+		{
+			u64 dispatches = 0;
+			u64 scheduled = 0;
+			u64 elapsed = 0;
+			u64 marked_stall = 0;
+			u64 bytes = 0;
+			u32 path_busy = 0;
+			u32 fifo_full = 0;
+			u32 vu_busy = 0;
+		};
+		std::array<Sample, DMAC_MFIFO_GIF + 1> s_channels;
+		constexpr std::array<const char*, DMAC_MFIFO_GIF + 1> names{
+			"vif0", "vif1", "gif", "ipu-from", "ipu-to", "sif0", "sif1", "sif2", "spr-from", "spr-to", "mfifo-vif1", "mfifo-gif"};
+		u32 s_frames = 0;
+	}
+
+	void Reset()
+	{
+		const char* value = std::getenv("PCSX2_DMA_PROFILE");
+		enabled = value && std::string_view(value) == "1";
+		if (enabled)
+		{
+			const auto& settings = EmuConfig.Speedhacks;
+			Console.WriteLnFmt("DMA profile reset: enhanced={} graphics_bus={}x EE_selector={} VU0_selector={} VU1_selector={} IOP_selector={}",
+				static_cast<bool>(EmuConfig.Cpu.EnhancedHardware), settings.FastGraphicsDMA ? 2 : 1, settings.EECycleRate,
+				settings.VU0ClockRate, settings.VU1ClockRate, settings.IOPClockRate);
+		}
+		s_frames = 0;
+		s_channels = {};
+		ResetSif1();
+	}
+
+	void Dispatch(u32 event)
+	{
+		auto& sample = s_channels[event];
+		const u64 elapsed = cpuRegs.cycle - cpuRegs.sCycle[event];
+		++sample.dispatches;
+		sample.scheduled += cpuRegs.eCycle[event];
+		sample.elapsed += elapsed;
+		if (cpuRegs.dmastall & (1u << event))
+			sample.marked_stall += elapsed;
+	}
+
+	void Payload(u32 event, u32 bytes)
+	{
+		s_channels[event].bytes += bytes;
+	}
+
+	void Blocked(u32 event, Block reason)
+	{
+		auto& sample = s_channels[event];
+		switch (reason)
+		{
+			case Block::PathBusy: ++sample.path_busy; break;
+			case Block::FifoFull: ++sample.fifo_full; break;
+			case Block::VuBusy: ++sample.vu_busy; break;
+		}
+	}
+
+	void Vsync(u32 frame)
+	{
+		++s_frames;
+		SampleSif1(frame, s_frames == 120);
+		if (s_frames < 120)
+			return;
+		for (size_t i = 0; i < s_channels.size(); ++i)
+		{
+			const auto& s = s_channels[i];
+			if (s.dispatches || s.bytes || s.path_busy || s.fifo_full || s.vu_busy)
+			{
+				Console.WriteLnFmt("DMA profile end_frame={} channel={} dispatches={} scheduled_cycles={} elapsed_cycles={} "
+				                   "marked_stall_cycles={} payload_bytes={} path_busy={} fifo_full={} vu_busy={}",
+					frame, names[i], s.dispatches, s.scheduled, s.elapsed, s.marked_stall, s.bytes, s.path_busy, s.fifo_full, s.vu_busy);
+			}
+		}
+		s_frames = 0;
+		s_channels = {};
+	}
+}
+
 bool DMACh::transfer(const char* s, tDMA_TAG* ptag)
 {
 	if (ptag == NULL) // Is ptag empty?

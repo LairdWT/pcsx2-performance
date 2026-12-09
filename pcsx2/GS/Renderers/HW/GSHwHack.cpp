@@ -865,7 +865,11 @@ bool GSHwHack::GSC_PolyphonyDigitalGames(GSRendererHW& r, int& skip)
 			dst->m_alpha_min = 0;
 			dst->m_alpha_max = 255;
 			dst->m_alpha_range = true;
-			dst->UpdateValidChannels(PSMCT32, fbmsk);
+			const GSTextureCache::TargetValidChannelParams valid_channel_params{
+				.pixel_storage_mode = PSMCT32,
+				.framebuffer_mask = fbmsk,
+			};
+			dst->UpdateValidChannels(valid_channel_params);
 			dst->UpdateValidity(GSVector4i::loadh(size));
 
 			GSHWDrawConfig& config = r.BeginHLEHardwareDraw(
@@ -1261,7 +1265,7 @@ bool GSHwHack::OI_SonicUnleashed(GSRendererHW& r, const GSRendererHW::BeforeDraw
 		{
 			const GSVector2i new_size = GSVector2i(std::max(rt_again->m_unscaled_size.x, src->m_unscaled_size.x),
 				std::max(rt_again->m_unscaled_size.y, src->m_unscaled_size.y));
-			if (!rt_again->ResizeTexture(new_size.x, new_size.y))
+			if (!rt_again->ResizeTexture({.unscaled_size = new_size}))
 			{
 				return false;
 			}
@@ -1532,15 +1536,20 @@ bool GSHwHack::MV_Ico(GSRendererHW& r)
 
 	if (dst->GetUnscaledWidth() < static_cast<int>(RWIDTH) || dst->GetUnscaledHeight() < static_cast<int>(RHEIGHT))
 	{
-		if (!dst->ResizeTexture(std::max(dst->GetUnscaledWidth(), static_cast<int>(RWIDTH)),
-				std::max(dst->GetUnscaledHeight(), static_cast<int>(RHEIGHT))))
+		if (!dst->ResizeTexture({.unscaled_size = GSVector2i(
+									 std::max(dst->GetUnscaledWidth(), static_cast<int>(RWIDTH)),
+									 std::max(dst->GetUnscaledHeight(), static_cast<int>(RHEIGHT)))}))
 		{
 			return false;
 		}
 	}
 
 	const GSVector4i draw_rc = GSVector4i(0, 0, RWIDTH, RHEIGHT).rintersect(dst->GetUnscaledRect());
-	dst->UpdateValidChannels(PSMCT32, 0);
+	const GSTextureCache::TargetValidChannelParams valid_channel_params{
+		.pixel_storage_mode = PSMCT32,
+		.framebuffer_mask = 0u,
+	};
+	dst->UpdateValidChannels(valid_channel_params);
 	dst->UpdateValidity(draw_rc);
 	dst->UnscaleRTAlpha();
 	dst->m_alpha_min = 0;

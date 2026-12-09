@@ -4,9 +4,11 @@
 #pragma once
 
 #include <deque>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "common/Assertions.h"
@@ -26,7 +28,10 @@ enum class FreezeAction
 // [SAVEVERSION+]
 // This informs the auto updater that the users savestates will be invalidated.
 
-static const u32 g_SaveVersion = (0x9A59 << 16) | 0x0000;
+static const u32 g_SaveVersion = (0x9A59u << 16u) | 0x0000u;
+// Older readers reject states that require a guest hardware configuration.
+static constexpr u32 STATE_HAS_GUEST_HARDWARE = 0x8000u;
+static_assert((g_SaveVersion & STATE_HAS_GUEST_HARDWARE) == 0);
 
 
 // the freezing data between submodules and core
@@ -57,7 +62,7 @@ extern std::unique_ptr<SaveStateScreenshotData> SaveState_SaveScreenshot();
 extern bool SaveState_ZipToDisk(
 	std::unique_ptr<ArchiveEntryList> srclist, std::unique_ptr<SaveStateScreenshotData> screenshot,
 	const char* filename, Error* error);
-extern bool SaveState_ReadScreenshot(const std::string& filename, u32* out_width, u32* out_height, std::vector<u32>* out_pixels);
+[[nodiscard]] extern std::optional<SaveStateScreenshotData> SaveState_ReadScreenshot(const std::string& filename);
 extern bool SaveState_UnzipFromDisk(const std::string& filename, Error* error);
 
 // --------------------------------------------------------------------------------------
@@ -91,7 +96,7 @@ public:
 	// The version refers to the low 16 bits only (high 16 bits classifies Pcsx2 build types)
 	u32 GetVersion() const
 	{
-		return (m_version & 0xffff);
+		return (m_version & 0xffffu);
 	}
 
 	bool FreezeBios();
@@ -102,7 +107,8 @@ public:
 	template <typename T>
 	void Freeze(T& data)
 	{
-		FreezeMem(const_cast<void*>((void*)&data), sizeof(T));
+		static_assert(sizeof(T) <= static_cast<size_t>(std::numeric_limits<int>::max()));
+		FreezeMem(const_cast<void*>(static_cast<const void*>(std::addressof(data))), static_cast<int>(sizeof(T)));
 	}
 
 	// FreezeLegacy can be used to load structures short of their full size, which is
@@ -110,17 +116,53 @@ public:
 	template <typename T>
 	void FreezeLegacy(T& data, int sizeOfNewStuff)
 	{
-		FreezeMem(&data, sizeof(T) - sizeOfNewStuff);
+		static_assert(sizeof(T) <= static_cast<size_t>(std::numeric_limits<int>::max()));
+		if (sizeOfNewStuff < 0)
+		{
+			SetError("Legacy omitted-byte count is negative.");
+			return;
+		}
+		const size_t omitted_bytes = static_cast<size_t>(sizeOfNewStuff);
+		if (omitted_bytes > sizeof(T))
+		{
+			SetError("Legacy omitted-byte count exceeds the object size.");
+			return;
+		}
+		FreezeMem(std::addressof(data), static_cast<int>(sizeof(T) - omitted_bytes));
 	}
 
-	void PrepBlock(int size);
+	[[nodiscard]] bool PrepBlock(size_t size);
 
 	template <typename T>
 	void FreezeDeque(std::deque<T>& q)
 	{
+		if (m_error)
+			return;
+		constexpr size_t maximum_count = static_cast<size_t>(std::numeric_limits<int>::max()) / sizeof(T);
+		const size_t source_count = IsSaving() ? q.size() : 0;
+		if (source_count > maximum_count)
+		{
+			SetError("Deque element count exceeds the buffer byte-count limit.");
+			return;
+		}
 		// overwritten when loading
-		u32 count = static_cast<u32>(q.size());
+		u32 count = static_cast<u32>(source_count);
 		Freeze(count);
+		if (m_error)
+			return;
+		if (static_cast<size_t>(count) > maximum_count)
+		{
+			SetError("Serialized deque element count exceeds the buffer byte-count limit.");
+			return;
+		}
+		if (count > q.max_size())
+		{
+			SetError("Serialized deque element count exceeds container capacity.");
+			return;
+		}
+		const size_t byte_count = sizeof(T) * static_cast<size_t>(count);
+		if (!PrepBlock(byte_count))
+			return;
 
 		// have to use a temp array, because deque doesn't have a contiguous block of memory
 		std::unique_ptr<T[]> temp;
@@ -134,8 +176,10 @@ public:
 					temp[pos++] = it;
 			}
 
-			FreezeMem(temp.get(), static_cast<int>(sizeof(T) * count));
+			FreezeMem(temp.get(), static_cast<int>(byte_count));
 		}
+		if (m_error)
+			return;
 
 		if (IsLoading())
 		{
@@ -145,32 +189,16 @@ public:
 		}
 	}
 
-	void FreezeString(std::string& s)
-	{
-		// overwritten when loading
-		u32 length = static_cast<u32>(s.length());
-		Freeze(length);
-
-		if (IsLoading())
-			s.resize(length);
-
-		FreezeMem(s.data(), length);
-	}
+	void FreezeString(std::string& s);
 
 	uint GetCurrentPos() const
 	{
 		return m_idx;
 	}
 
-	u8* GetBlockPtr()
-	{
-		return &m_memory[m_idx];
-	}
+	u8* GetBlockPtr();
 
-	void CommitBlock(int size)
-	{
-		m_idx += size;
-	}
+	void CommitBlock(size_t size);
 
 	// Freezes an identifier value into the savestate for troubleshooting purposes.
 	// Identifiers can be used to determine where in a savestate that data has become
@@ -192,6 +220,8 @@ public:
 	bool gsFreeze();
 
 protected:
+	void SetError(std::string_view message);
+
 	bool vmFreeze();
 	bool mtvuFreeze();
 	bool rcntFreeze();
@@ -289,7 +319,8 @@ protected:
 	VmStateBuffer m_data;
 
 public:
-	ArchiveEntryList() = default;
+	const u32 save_version;
+	explicit ArchiveEntryList(u32 version) : save_version(version) {}
 	~ArchiveEntryList() = default;
 
 	const VmStateBuffer& GetBuffer() const

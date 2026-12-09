@@ -49,17 +49,24 @@ public:
 	/// Not currently jitted.
 	static void DrawRect(const GSVector4i& r, const GSVertexSW& v, GSScanlineLocalData& local);
 
-	void UpdateDrawStats(u64 frame, u64 ticks, int actual, int total, int prims);
+	void UpdateDrawStats(GSScanlineSelector selector, const GSDrawStats& stats);
 	void PrintStats();
 
 private:
+	struct ScanlineSpan
+	{
+		const int pixels;
+		const int left;
+		const int top;
+	};
+
 	GSCodeGeneratorFunctionMap<GSSetupPrimCodeGenerator, u64, SetupPrimPtr> m_sp_map;
 	GSCodeGeneratorFunctionMap<GSDrawScanlineCodeGenerator, u64, DrawScanlinePtr> m_ds_map;
 
 	static void CSetupPrim(const GSVertexSW* vertex, const u16* index, const GSVertexSW& dscan, GSScanlineLocalData& local);
 	static void CDrawScanline(int pixels, int left, int top, const GSVertexSW& scan, GSScanlineLocalData& local);
 	static void CDrawEdge(int pixels, int left, int top, const GSVertexSW& scan, GSScanlineLocalData& local);
-	PCSX2_RELEASE_INLINE static void CDrawScanline(int pixels, int left, int top, const GSVertexSW& scan, GSScanlineLocalData& local, GSScanlineSelector sel);
+	PCSX2_RELEASE_INLINE static void CDrawScanline(ScanlineSpan span, const GSVertexSW& scan, GSScanlineLocalData& local, GSScanlineSelector sel);
 };
 
 MULTI_ISA_UNSHARED_END

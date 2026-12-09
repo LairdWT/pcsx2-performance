@@ -68,6 +68,9 @@ public:
 	}
 
 	bool Open(std::string srcfile, Error* error);
+	void SetReadProfiling(bool enabled) { m_reader->SetReadProfiling(enabled); }
+	bool IsSectorCached(u32 sector) const { return sector < m_blocks && m_reader->IsSectorCached(sector); }
+	void StartBackgroundPrecache() { m_reader->StartBackgroundPrecache(); }
 	bool Precache(ProgressCallback* progress, Error* error);
 	void Close();
 	bool Detect(bool readType = true);

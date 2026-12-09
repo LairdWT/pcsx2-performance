@@ -2636,15 +2636,7 @@ void FullscreenUI::DrawEmulationSettingsPage()
 		5.00f,
 		10.00f,
 	};
-	static constexpr const char* ee_cycle_rate_settings[] = {
-		FSUI_NSTR("50% Speed"),
-		FSUI_NSTR("60% Speed"),
-		FSUI_NSTR("75% Speed"),
-		FSUI_NSTR("100% Speed (Default)"),
-		FSUI_NSTR("130% Speed"),
-		FSUI_NSTR("180% Speed"),
-		FSUI_NSTR("300% Speed"),
-	};
+
 	static constexpr const char* ee_cycle_skip_settings[] = {
 		FSUI_NSTR("Normal (Default)"),
 		FSUI_NSTR("Mild Underclock"),
@@ -2686,8 +2678,6 @@ void FullscreenUI::DrawEmulationSettingsPage()
 
 	MenuHeading(FSUI_CSTR("System Settings"));
 
-	DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_GAUGE_HIGH, "EE Cycle Rate"), FSUI_CSTR("Underclocks or overclocks the emulated Emotion Engine CPU."),
-		"EmuCore/Speedhacks", "EECycleRate", 0, ee_cycle_rate_settings, std::size(ee_cycle_rate_settings), true, -3);
 	DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_ARROW_TREND_DOWN, "EE Cycle Skipping"),
 		FSUI_CSTR("Makes the emulated Emotion Engine skip cycles. Helps a small subset of games like SOTC. Most of the time it's harmful to performance."), "EmuCore/Speedhacks", "EECycleSkip", 0,
 		ee_cycle_skip_settings, std::size(ee_cycle_skip_settings), true);
@@ -2708,8 +2698,7 @@ void FullscreenUI::DrawEmulationSettingsPage()
 			"EmuCore/Speedhacks", "fastCDVD", false);
 	}
 
-	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Enable CDVD Precaching"), FSUI_CSTR("Loads the disc image into RAM before starting the virtual machine."),
-		"EmuCore", "CdvdPrecache", false);
+
 
 	if (IsEditingGameSettings(bsi))
 	{
@@ -3177,17 +3166,34 @@ void FullscreenUI::DrawGraphicsSettingsPage(SettingsInterface* bsi, bool show_ad
 			"accurate_blending_unit", static_cast<int>(AccBlendLevel::Basic), s_blending_options, std::size(s_blending_options), true);
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_EYE_DROPPER, "AA1"), FSUI_CSTR("Enables AA1 (PS2 antialiasing), which some games require to render correctly. This may result in a heavy performance penalty."),
 			"EmuCore/GS", "HWAA1", false);
+		DrawToggleSetting(
+			bsi, FSUI_ICONSTR(ICON_FA_BULLSEYE, "Mipmapping"), FSUI_CSTR("Enables mipmapping, which some games require to render correctly. Mipmapping uses progressively lower resolution variants of textures at progressively further distances to reduce processing load and avoid visual artifacts."), "EmuCore/GS", "hw_mipmap", true);
+		MenuHeading(FSUI_CSTR("Enhanced Rendering"));
+		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_LAYER_GROUP, "Direct Display Fields"),
+			FSUI_CSTR("Writes eligible interlaced display fields directly into motion-adaptive deinterlacing history on Vulkan."),
+			"EmuCore/GS", "HWDirectDisplayField", false, effective_renderer == GSRendererType::VK);
+		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MEMORY, "Adaptive Texture Cache"),
+			FSUI_CSTR("Keeps reused textures longer when the GPU has memory available. Releases idle textures under memory pressure."),
+			"EmuCore/GS", "HWAdaptiveTextureCache", false,
+			renderer == GSRendererType::Auto || renderer == GSRendererType::VK || renderer == GSRendererType::DX12);
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_DROPLET, "Accurate Alpha Test"),
 			FSUI_CSTR("Enables accurate alpha testing, which some games require to render correctly. This may require more draw calls and result in a speed penalty."),
 			"EmuCore/GS", "HWAccurateAlphaTest", false);
-		DrawToggleSetting(
-			bsi, FSUI_ICONSTR(ICON_FA_BULLSEYE, "Mipmapping"), FSUI_CSTR("Enables mipmapping, which some games require to render correctly. Mipmapping uses progressively lower resolution variants of textures at progressively further distances to reduce processing load and avoid visual artifacts."), "EmuCore/GS", "hw_mipmap", true);
 		if (is_hardware && effective_renderer != GSRendererType::OGL)
 		{
 			DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_LAYER_GROUP, "Rasterizer Ordered View"),
 				FSUI_CSTR("Enables Rasterizer Ordered View (ROV), which allows feedback loops to be executed with fewer draw calls. Can improve performance in feedback heavy games "
 						  "with higher accuracy settings."),
 				"EmuCore/GS", "HWROV", false);
+			DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_LAYER_GROUP, "Raster-Ordered Alpha Tests"),
+				FSUI_CSTR("Uses raster-ordered access on supported GPUs when accurate alpha testing would split an overlapping draw."),
+				"EmuCore/GS", "HWOrderedAlphaTest", false);
+		}
+		if (effective_renderer == GSRendererType::VK)
+		{
+			DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_ROAD_BARRIER, "ROV Barriers Vulkan"),
+				FSUI_CSTR("Forces extra barriers when using ROV with Vulkan to fix graphical issues present in some games and hardware configurations."),
+				"EmuCore/GS", "HWROVBarriersVK", false);
 		}
 	}
 	else
@@ -3606,9 +3612,6 @@ void FullscreenUI::DrawGraphicsSettingsPage(SettingsInterface* bsi, bool show_ad
 			"EmuCore/GS", "DisableShaderCache", false);
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_BAN, "Disable Vertex Shader Expand"), FSUI_CSTR("Falls back to the CPU for expanding sprites/lines."),
 			"EmuCore/GS", "DisableVertexShaderExpand", false);
-		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_ROAD_BARRIER, "ROV Barriers Vulkan"),
-			FSUI_CSTR("Forces extra barriers when using ROV with Vulkan to fix graphical issues present in some games and hardware configurations."),
-			"EmuCore/GS", "HWROVBarriersVK", false);
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MICROCHIP, "Spin CPU During Readbacks"),
 			FSUI_CSTR("Does useless work on the CPU during readbacks to prevent it from going into powersave modes. "
 					  "May improve performance during readbacks but with a significant increase in power usage."),
@@ -5814,9 +5817,66 @@ void FullscreenUI::DrawAdvancedSettingsPage()
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_PAUSE, "Pause On TLB Miss"),
 			FSUI_CSTR("Pauses the virtual machine when a TLB miss occurs, instead of ignoring it and continuing."),
 			"EmuCore/CPU/Recompiler", "PauseOnTLBMiss", false);
+		MenuHeading(FSUI_CSTR("Enhanced Hardware"));
+		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MEMORY, "Enhanced Hardware Profile"),
+			FSUI_CSTR("Enables enhanced clocks, optical timing and the guest texture port. Save states restore the active hardware settings."),
+			"EmuCore/CPU", "EnhancedHardware", false);
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MEMORY, "Enable Extended RAM (Dev Console)"),
 			FSUI_CSTR("Exposes additional memory to the virtual machine, expanding the EE and IOP memory to 128MB and 8MB respectively."),
 			"EmuCore/CPU", "ExtraMemory", false);
+		static constexpr const char* ee_cycle_rate_settings[] = {
+			FSUI_NSTR("50% Speed"),
+			FSUI_NSTR("60% Speed"),
+			FSUI_NSTR("75% Speed"),
+			FSUI_NSTR("100% Speed (Default)"),
+			FSUI_NSTR("130% Speed"),
+			FSUI_NSTR("180% Speed"),
+			FSUI_NSTR("300% Speed"),
+			FSUI_NSTR("400% Speed (Enhanced Hardware Profile)"),
+			FSUI_NSTR("500% Speed (Enhanced Hardware Profile)"),
+			FSUI_NSTR("600% Speed (Enhanced Hardware Profile)"),
+		};
+		DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_GAUGE_HIGH, "EE Cycle Rate"), FSUI_CSTR("Underclocks or overclocks the emulated Emotion Engine CPU."),
+			"EmuCore/Speedhacks", "EECycleRate", 0, ee_cycle_rate_settings, std::size(ee_cycle_rate_settings), true, -3);
+		const bool enhanced_clocks = GetEffectiveBoolSetting(bsi, "EmuCore/CPU", "EnhancedHardware", false);
+		static constexpr const char* vu0_clock_rates[] = {FSUI_NSTR("Follow EE"), FSUI_NSTR("100%"), FSUI_NSTR("200%"), FSUI_NSTR("300%"), FSUI_NSTR("500%")};
+		static constexpr const char* processor_clock_rates[] = {FSUI_NSTR("100%"), FSUI_NSTR("200%"), FSUI_NSTR("300%"), FSUI_NSTR("500%")};
+		DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_CLOCK, "VU0 Clock (Enhanced Profile)"),
+			FSUI_CSTR("Explicit overclocks use microVU. The interpreter and timing-sensitive title fixes use the normal rate."),
+			"EmuCore/Speedhacks", "VU0ClockRate", 0, vu0_clock_rates, std::size(vu0_clock_rates), true, 0, enhanced_clocks);
+		DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_CLOCK, "VU1 Clock (Enhanced Profile)"),
+			FSUI_CSTR("Explicit overclocks use microVU. The interpreter and timing-sensitive title fixes use the normal rate."),
+			"EmuCore/Speedhacks", "VU1ClockRate", 0, processor_clock_rates, std::size(processor_clock_rates), true, 0, enhanced_clocks);
+		DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_CLOCK, "IOP Clock (Enhanced Profile)"),
+			FSUI_CSTR("Sets the IOP instruction rate in PS2 mode while preserving peripheral timing."),
+			"EmuCore/Speedhacks", "IOPClockRate", 0, processor_clock_rates, std::size(processor_clock_rates), true, 0, enhanced_clocks);
+		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MEMORY, "Double Graphics DMA Bandwidth (Experimental)"),
+			FSUI_CSTR("Halves the transfer time charged for VIF1 and GIF data. Games that depend on DMA timing can behave differently."),
+			"EmuCore/Speedhacks", "FastGraphicsDMA", false, enhanced_clocks);
+
+		MenuHeading(FSUI_CSTR("Disc Speed and Caching"));
+		static constexpr const char* disc_rates[] = {FSUI_NSTR("1x"), FSUI_NSTR("2x"), FSUI_NSTR("4x"), FSUI_NSTR("8x"),
+			FSUI_NSTR("Earliest Cached Sector (Experimental)"), FSUI_NSTR("16x"), FSUI_NSTR("32x"), FSUI_NSTR("128x"), FSUI_NSTR("Uncapped (Experimental)")};
+		static_assert(std::size(disc_rates) == Pcsx2Config::SpeedhackOptions::DISC_RATE_MAX + 1);
+		DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Disc Data Read Rate"),
+			FSUI_CSTR("Sets the sector delivery rate for disc image data reads."), "EmuCore/Speedhacks", "DiscReadRate", 0,
+			disc_rates, std::size(disc_rates), true, 0, enhanced_clocks);
+		DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Disc Seek Rate"),
+			FSUI_CSTR("Sets the seek and rotational delay for disc image data reads."), "EmuCore/Speedhacks", "DiscSeekRate", 0,
+			disc_rates, std::size(disc_rates), true, 0, enhanced_clocks);
+		static constexpr const char* worker_delays[] = {FSUI_NSTR("5 ms (Original)"), FSUI_NSTR("3 ms"), FSUI_NSTR("1 ms (Default)"),
+			FSUI_NSTR("0.5 ms"), FSUI_NSTR("0.1 ms (Experimental)")};
+		static_assert(std::size(worker_delays) == Pcsx2Config::SpeedhackOptions::DISC_WORKER_DELAYS_US.size());
+		DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Disc Read Worker Delay"),
+			FSUI_CSTR("Sets the interval between read completion checks in supported disc image drivers."),
+			"EmuCore/Speedhacks", "DiscWorkerDelay", Pcsx2Config::SpeedhackOptions::DEFAULT_DISC_WORKER_DELAY,
+			worker_delays, std::size(worker_delays), true, 0, enhanced_clocks);
+		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Cache Disc in Background"),
+			FSUI_CSTR("Loads the decoded image into RAM as the game runs. Game reads take priority."),
+			"EmuCore", "CdvdBackgroundPrecache", false);
+
+		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Enable CDVD Precaching"), FSUI_CSTR("Loads the disc image into RAM before starting the virtual machine."),
+			"EmuCore", "CdvdPrecache", false);
 
 		MenuHeading(FSUI_CSTR("Vector Units"));
 		DrawIntListSetting(bsi, FSUI_ICONSTR(ICON_FA_ARROW_TREND_DOWN, "VU0 Rounding Mode"),
@@ -6202,6 +6262,7 @@ TRANSLATE_NOOP("FullscreenUI", "Enables AA1 (PS2 antialiasing), which some games
 TRANSLATE_NOOP("FullscreenUI", "Enables accurate alpha testing, which some games require to render correctly. This may require more draw calls and result in a speed penalty.");
 TRANSLATE_NOOP("FullscreenUI", "Enables mipmapping, which some games require to render correctly. Mipmapping uses progressively lower resolution variants of textures at progressively further distances to reduce processing load and avoid visual artifacts.");
 TRANSLATE_NOOP("FullscreenUI", "Enables Rasterizer Ordered View (ROV), which allows feedback loops to be executed with fewer draw calls. Can improve performance in feedback heavy games with higher accuracy settings.");
+TRANSLATE_NOOP("FullscreenUI", "Uses raster-ordered access on supported GPUs when accurate alpha testing would split an overlapping draw.");
 TRANSLATE_NOOP("FullscreenUI", "Number of threads to use in addition to the main GS thread for rasterization.");
 TRANSLATE_NOOP("FullscreenUI", "Force a primitive flush when a framebuffer is also an input texture.");
 TRANSLATE_NOOP("FullscreenUI", "Hardware Fixes");
@@ -6574,6 +6635,9 @@ TRANSLATE_NOOP("FullscreenUI", "100% Speed (Default)");
 TRANSLATE_NOOP("FullscreenUI", "130% Speed");
 TRANSLATE_NOOP("FullscreenUI", "180% Speed");
 TRANSLATE_NOOP("FullscreenUI", "300% Speed");
+TRANSLATE_NOOP("FullscreenUI", "400% Speed (Enhanced Hardware Profile)");
+TRANSLATE_NOOP("FullscreenUI", "500% Speed (Enhanced Hardware Profile)");
+TRANSLATE_NOOP("FullscreenUI", "600% Speed (Enhanced Hardware Profile)");
 TRANSLATE_NOOP("FullscreenUI", "Normal (Default)");
 TRANSLATE_NOOP("FullscreenUI", "Mild Underclock");
 TRANSLATE_NOOP("FullscreenUI", "Moderate Underclock");
@@ -6834,6 +6898,9 @@ TRANSLATE_NOOP("FullscreenUI", "AA1");
 TRANSLATE_NOOP("FullscreenUI", "Accurate Alpha Test");
 TRANSLATE_NOOP("FullscreenUI", "Mipmapping");
 TRANSLATE_NOOP("FullscreenUI", "Rasterizer Ordered View");
+TRANSLATE_NOOP("FullscreenUI", "Adaptive Texture Cache");
+TRANSLATE_NOOP("FullscreenUI", "Keeps reused textures longer when the GPU has memory available. Releases idle textures under memory pressure.");
+TRANSLATE_NOOP("FullscreenUI", "Raster-Ordered Alpha Tests");
 TRANSLATE_NOOP("FullscreenUI", "Software Rendering Threads");
 TRANSLATE_NOOP("FullscreenUI", "Auto Flush");
 TRANSLATE_NOOP("FullscreenUI", "Manual Hardware Renderer Fixes");
@@ -7060,6 +7127,18 @@ TRANSLATE_NOOP("FullscreenUI", "Wait Loop Detection");
 TRANSLATE_NOOP("FullscreenUI", "Enable Fast Memory Access");
 TRANSLATE_NOOP("FullscreenUI", "Pause On TLB Miss");
 TRANSLATE_NOOP("FullscreenUI", "Enable Extended RAM (Dev Console)");
+TRANSLATE_NOOP("FullscreenUI", "Enhanced Hardware Profile");
+TRANSLATE_NOOP("FullscreenUI", "IOP Clock (Enhanced Profile)");
+TRANSLATE_NOOP("FullscreenUI", "VU0 Clock (Enhanced Profile)");
+TRANSLATE_NOOP("FullscreenUI", "VU1 Clock (Enhanced Profile)");
+TRANSLATE_NOOP("FullscreenUI", "Explicit overclocks use microVU. The interpreter and timing-sensitive title fixes use the normal rate.");
+TRANSLATE_NOOP("FullscreenUI", "Follow EE");
+TRANSLATE_NOOP("FullscreenUI", "100%");
+TRANSLATE_NOOP("FullscreenUI", "200%");
+TRANSLATE_NOOP("FullscreenUI", "300%");
+TRANSLATE_NOOP("FullscreenUI", "500%");
+TRANSLATE_NOOP("FullscreenUI", "Sets the IOP instruction rate in PS2 mode while preserving peripheral timing.");
+TRANSLATE_NOOP("FullscreenUI", "Enables enhanced clocks, optical timing and the guest texture port. Save states restore the active hardware settings.");
 TRANSLATE_NOOP("FullscreenUI", "VU0 Rounding Mode");
 TRANSLATE_NOOP("FullscreenUI", "VU0 Clamping Mode");
 TRANSLATE_NOOP("FullscreenUI", "VU1 Rounding Mode");

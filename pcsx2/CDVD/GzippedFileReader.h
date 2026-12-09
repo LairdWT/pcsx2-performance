@@ -24,6 +24,7 @@ public:
 	void Close2() override;
 
 	u32 GetBlockCount() const override;
+	u64 GetImageSize() const override;
 
 private:
 	static constexpr int GZFILE_SPAN_DEFAULT = (1048576 * 4); /* distance between direct access points when creating a new index */

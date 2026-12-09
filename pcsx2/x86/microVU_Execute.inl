@@ -329,6 +329,18 @@ _mVUt void* mVUexecute(u32 startPC, u32 cycles)
 		DevCon.Warning("microVU%x Warning: startPC = 0x%x, cycles = 0x%x", vuIndex, startPC, cycles);
 	}
 
+	const auto& clocks = EmuConfig.Speedhacks;
+	mVU.clock_multiplier = 1;
+	// Sync and XGKICK fixes use event-clock timestamps inside generated code.
+	if (!EmuConfig.Gamefixes.VUSyncHack && !EmuConfig.Gamefixes.FullVU0SyncHack)
+	{
+		if (!vuIndex && clocks.VU0ClockRate)
+			mVU.clock_multiplier = Pcsx2Config::SpeedhackOptions::ProcessorClockMultiplier(clocks.VU0ClockRate - 1);
+		else if (vuIndex && !CHECK_XGKICKHACK)
+			mVU.clock_multiplier = Pcsx2Config::SpeedhackOptions::ProcessorClockMultiplier(clocks.VU1ClockRate);
+	}
+	if (mVU.clock_multiplier > 1 && cycles != vu1RunCycles)
+		cycles = static_cast<u32>(std::min<u64>(static_cast<u64>(cycles) * mVU.clock_multiplier, INT32_MAX));
 	mVU.cycles = cycles;
 	mVU.totalCycles = cycles;
 
@@ -354,6 +366,12 @@ _mVUt void mVUcleanUp()
 	}
 
 	mVU.cycles = mVU.totalCycles - std::max(0, mVU.cycles);
+	if (mVU.clock_multiplier > 1)
+	{
+		// Pipelines retire raw cycles. The EE, MTVU and cycle stealing see elapsed ticks.
+		const u32 retired = static_cast<u32>(mVU.cycles);
+		mVU.cycles = static_cast<s32>(retired / mVU.clock_multiplier + (retired % mVU.clock_multiplier != 0));
+	}
 	mVU.regs().cycle += mVU.cycles;
 
 	if (!vuIndex || !THREAD_VU1)

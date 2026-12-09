@@ -19,6 +19,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <functional>
 #include <ostream>
 #include <fstream>
 
@@ -676,6 +677,12 @@ void GSDevice::TextureRecycleDeleter::operator()(GSTexture* const tex)
 	g_gs_device->Recycle(tex);
 }
 
+static GSVector2i ClampSurfaceSize(int width, int height, u32 max_texture_size)
+{
+	const int limit = static_cast<int>(max_texture_size);
+	return GSVector2i(std::clamp(width, 1, limit), std::clamp(height, 1, limit));
+}
+
 GSTexture* GSDevice::FetchSurface(GSTexture::Usage usage, const GSVector2i& size, int levels, GSTexture::Format format, bool clear, bool prefer_reuse)
 {
 	return FetchSurface(usage, size.x, size.y, levels, format, clear, prefer_reuse);
@@ -683,8 +690,7 @@ GSTexture* GSDevice::FetchSurface(GSTexture::Usage usage, const GSVector2i& size
 
 GSTexture* GSDevice::FetchSurface(GSTexture::Usage usage, int width, int height, int levels, GSTexture::Format format, bool clear, bool prefer_reuse)
 {
-	const GSVector2i size(std::clamp(width, 1, static_cast<int>(g_gs_device->GetMaxTextureSize())),
-		std::clamp(height, 1, static_cast<int>(g_gs_device->GetMaxTextureSize())));
+	const GSVector2i size = ClampSurfaceSize(width, height, GetMaxTextureSize());
 	FastList<GSTexture*>& pool = m_pool[!GSTexture::IsTexture(usage)];
 
 	GSTexture* t = nullptr;
@@ -988,16 +994,29 @@ void GSDevice::DrawMultiStretchRects(
 	{
 		const MultiStretchRect& sr = rects[i];
 		g_gs_device->StretchRect(sr.src, sr.src_rect, dTex, sr.dst_rect,
-			shader.SetMask(rects[0].wmask.wrgba).SetFilter(sr.filter), sr.filter);
+			shader.SetMask(sr.wmask.wrgba).SetFilter(sr.filter), sr.filter);
 	}
 }
 
-void GSDevice::SortMultiStretchRects(MultiStretchRect* rects, u32 num_rects)
+void GSDevice::SortMultiStretchRects(MultiStretchRect* rects, u32 num_rects, GSTexture* preload)
 {
-	// Depending on num_rects, insertion sort may be better here.
-	std::sort(rects, rects + num_rects, [](const MultiStretchRect& lhs, const MultiStretchRect& rhs) {
-		return lhs.src < rhs.src || lhs.filter < rhs.filter;
+	if (num_rects < 2)
+		return;
+
+	MultiStretchRect* const end = rects + num_rects;
+	if (preload)
+		rects = std::partition(rects, end, [preload](const MultiStretchRect& rect) { return rect.src == preload; });
+
+	std::sort(rects, end, [](const MultiStretchRect& lhs, const MultiStretchRect& rhs) {
+		return (lhs.src == rhs.src) ? (lhs.filter < rhs.filter) : std::less<GSTexture*>{}(lhs.src, rhs.src);
 	});
+}
+
+void GSDevice::ClearMADHistory()
+{
+	m_mad_fields = 0;
+	if (m_mad)
+		ClearRenderTarget(m_mad, 0);
 }
 
 void GSDevice::ClearCurrent()
@@ -1015,25 +1034,35 @@ void GSDevice::ClearCurrent()
 	m_weavebob = nullptr;
 	m_blend = nullptr;
 	m_mad = nullptr;
+	m_mad_fields = 0;
 	m_target_tmp = nullptr;
 	m_cas = nullptr;
 }
 
-void GSDevice::Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const GSVector2i& fs, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c)
+void GSDevice::Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const GSVector2i& ds,
+	const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c, std::optional<InterlaceOptions> interlace)
 {
-	if (ResizeRenderTarget(&m_merge, fs.x, fs.y, false, false))
-		DoMerge(sTex, sRect, m_merge, dRect, PMODE, EXTBUF, c, BilnIf(GSConfig.PCRTCOffsets));
+	auto merge_display = [&]() {
+		const bool ready = ResizeRenderTarget(&m_merge, ds.x, ds.y, false, false);
+		if (ready)
+			DoMerge(sTex, sRect, m_merge, dRect, PMODE, EXTBUF, c, BilnIf(GSConfig.PCRTCOffsets));
+		m_current = m_merge;
+		return ready;
+	};
 
-	m_current = m_merge;
-}
+	if (!interlace || interlace->mode != 3)
+	{
+		m_mad_fields = 0;
+		merge_display();
+	}
+	if (!interlace)
+		return;
 
-void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffset)
-{
-	static int bufIdx = 0;
+	const auto [field, mode, yoffset, native_height] = *interlace;
 	float offset = yoffset * static_cast<float>(field);
 	offset = GSConfig.DisableInterlaceOffset ? 0.0f : offset;
 
-	auto do_interlace = [this](GSTexture* sTex, GSTexture* dTex, ShaderInterlace shader, Filter filter, float yoffset, int bufIdx) {
+	auto do_interlace = [this, native_height](GSTexture* sTex, GSTexture* dTex, ShaderInterlace shader, Filter filter, float yoffset, int bufIdx) {
 		const GSVector2i ds_i = dTex->GetSize();
 		const GSVector2 ds = GSVector2(static_cast<float>(ds_i.x), static_cast<float>(ds_i.y));
 
@@ -1050,8 +1079,13 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
 				dRect.w -= half_size;
 		}
 
+		// Weave and blend operate on native scanlines even when the render target is upscaled.
+		const float sample_height = (shader == ShaderInterlace::BLEND) ? static_cast<float>(native_height) : ds.y;
+		const float line_count = (shader == ShaderInterlace::WEAVE) ? static_cast<float>(native_height) : ds.y;
+		// A negative sensitivity selects spatial reconstruction while field history fills.
+		const float sensitivity = (shader == ShaderInterlace::MAD_RECONSTRUCT && m_mad_fields < 4) ? -1.0f : MAD_SENSITIVITY;
 		const InterlaceConstantBuffer cb = {
-			GSVector4(static_cast<float>(bufIdx), 1.0f / ds.y, ds.y, MAD_SENSITIVITY)};
+			GSVector4(static_cast<float>(bufIdx), 1.0f / sample_height, line_count, sensitivity)};
 
 		GL_PUSH("DoInterlace %dx%d Shader:%d Filter:%d", ds_i.x, ds_i.y, static_cast<int>(shader), filter);
 		DoInterlace(sTex, sRect, dTex, dRect, shader, filter, cb);
@@ -1078,16 +1112,40 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
 			m_current = m_blend;
 			break;
 		case 3: // FastMAD Motion Adaptive Deinterlacing
-			bufIdx++;
-			bufIdx &= ~1;
-			bufIdx |= field;
-			bufIdx &= 3;
-			ResizeRenderTarget(&m_mad, ds.x, ds.y * 2.0f, true, false);
-			do_interlace(m_merge, m_mad, ShaderInterlace::MAD_BUFFER, Nearest, offset, bufIdx);
-			ResizeRenderTarget(&m_weavebob, ds.x, ds.y, true, false);
-			do_interlace(m_mad, m_weavebob, ShaderInterlace::MAD_RECONSTRUCT, Nearest, 0, bufIdx);
+		{
+			if (m_mad_output_size != ds || (m_mad_index & 1) == field)
+				m_mad_fields = 0;
+			m_mad_output_size = ds;
+			m_mad_index = m_mad_fields ? ((m_mad_index + 1) & 3) : field;
+			if (!ResizeRenderTarget(&m_mad, ds.x, 2 * ds.y, true, false))
+			{
+				m_mad_fields = 0;
+				merge_display();
+				break;
+			}
+			const bool direct = GSConfig.HWDirectDisplayField && !GSConfig.PCRTCOffsets && offset == 0.0f && !sTex[0] && sTex[1] &&
+				!sTex[2] && !PMODE.SLBG && DoMergeDisplayField(sTex[1], sRect[1], dRect[1], m_mad, ds, m_mad_index, c);
+			if (!direct)
+			{
+				if (!merge_display())
+				{
+					m_mad_fields = 0;
+					break;
+				}
+				do_interlace(m_merge, m_mad, ShaderInterlace::MAD_BUFFER, Nearest, offset, m_mad_index);
+			}
+			m_mad_fields = std::min(m_mad_fields + 1, 4);
+			// Reconstruction writes every output pixel. Field history lives in m_mad.
+			if (!ResizeRenderTarget(&m_weavebob, ds.x, ds.y, false, false))
+			{
+				if (direct)
+					merge_display();
+				break;
+			}
+			do_interlace(m_mad, m_weavebob, ShaderInterlace::MAD_RECONSTRUCT, Nearest, 0, m_mad_index);
 			m_current = m_weavebob;
 			break;
+		}
 		default:
 			m_current = m_merge;
 			break;
@@ -1152,7 +1210,8 @@ bool GSDevice::ResizeRenderTarget(GSTexture** t, int w, int h, bool preserve_con
 	pxAssert(t);
 
 	GSTexture* orig_tex = *t;
-	if (orig_tex && orig_tex->GetWidth() == w && orig_tex->GetHeight() == h)
+	const GSVector2i size = ClampSurfaceSize(w, h, GetMaxTextureSize());
+	if (orig_tex && orig_tex->GetSize() == size)
 	{
 		if (!preserve_contents)
 			InvalidateRenderTarget(orig_tex);

@@ -169,6 +169,7 @@ extern BaseVUmicroCPU* CpuVU1;
 
 
 // VU0
+extern u64 vu0LegacyElapsedCycles(u64 cycles);
 extern void vu0ResetRegs();
 extern void vu0ExecMicro(u32 addr);
 extern void vu0Exec(VURegs* VU);

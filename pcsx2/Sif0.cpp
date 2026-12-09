@@ -38,6 +38,8 @@ static PCSX2_FORCE_INLINE bool WriteFifoToEE()
 	}
 
 	sif0.fifo.read((u32*)ptag, readSize << 2);
+	if (DmaProfile::enabled)
+		DmaProfile::Payload(DMAC_SIF0, readSize * 16);
 
 	// Clearing handled by vtlb memory protection and manual blocks.
 	//Cpu->Clear(sif0ch.madr, readSize*4);

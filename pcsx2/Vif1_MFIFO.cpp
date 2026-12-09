@@ -285,6 +285,8 @@ void vifMFIFOInterrupt()
 		const bool isDirectHL = (vif1.cmd & 0x7f) == 0x51;
 		if ((isDirect && !gifUnit.CanDoPath2()) || (isDirectHL && !gifUnit.CanDoPath2HL()))
 		{
+			if (DmaProfile::enabled)
+				DmaProfile::Blocked(DMAC_MFIFO_VIF, DmaProfile::Block::PathBusy);
 			GUNIT_WARN("vifMFIFOInterrupt() - Waiting for Path 2 to be ready");
 			CPU_INT(DMAC_MFIFO_VIF, 128);
 			CPU_SET_DMASTALL(DMAC_MFIFO_VIF, true);
@@ -293,7 +295,8 @@ void vifMFIFOInterrupt()
 	}
 	if (vif1.waitforvu)
 	{
-		//DevCon.Warning("Waiting on VU1 MFIFO");
+		if (DmaProfile::enabled)
+			DmaProfile::Blocked(DMAC_MFIFO_VIF, DmaProfile::Block::VuBusy);
 		CPU_INT(VIF_VU1_FINISH, std::max(16, cpuGetCycles(VU_MTVU_BUSY)));
 		CPU_SET_DMASTALL(DMAC_MFIFO_VIF, true);
 		return;

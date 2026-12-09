@@ -48,7 +48,7 @@ void GSDumpBase::AddHeader(const std::string& serial, u32 crc,
 
 	// Write hader.
 	GSDumpHeader header = {};
-	header.state_version = GSState::STATE_VERSION;
+	std::memcpy(&header.state_version, fd.data, sizeof(header.state_version));
 	header.state_size = fd.size;
 	header.crc = crc;
 	header.serial_offset = sizeof(header);

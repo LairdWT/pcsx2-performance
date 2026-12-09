@@ -5,6 +5,7 @@
 
 #include "GS/Renderers/SW/GSRasterizer.h"
 
+#include <atomic>
 #include <bit>
 #include "GS/Renderers/SW/GSDrawScanline.h"
 #include "GS/GSExtra.h"
@@ -20,7 +21,7 @@
 
 MULTI_ISA_UNSHARED_IMPL;
 
-int GSRasterizerData::s_counter = 0;
+u32 GSRasterizerData::s_counter = 0;
 
 static int compute_best_thread_height(int threads)
 {
@@ -126,7 +127,7 @@ int GSRasterizer::GetPixels(bool reset)
 	return pixels;
 }
 
-void GSRasterizer::Draw(GSRasterizerData& data)
+void GSRasterizer::Draw(const GSRasterizerData& data)
 {
 	if ((data.vertex && data.vertex_count == 0) || (data.index && data.index_count == 0))
 		return;
@@ -135,8 +136,7 @@ void GSRasterizer::Draw(GSRasterizerData& data)
 	m_pixels.total = 0;
 	m_primcount = 0;
 
-	if constexpr (ENABLE_DRAW_STATS)
-		data.start = GetCPUTicks();
+	const u64 draw_start = ENABLE_DRAW_STATS ? GetCPUTicks() : 0;
 
 	m_setup_prim = data.setup_prim;
 	m_draw_scanline = data.draw_scanline;
@@ -244,12 +244,17 @@ void GSRasterizer::Draw(GSRasterizerData& data)
 	_mm256_zeroupper();
 #endif
 
-	data.pixels = m_pixels.actual;
+	data.pixels.store(m_pixels.actual, std::memory_order_relaxed);
 
 	m_pixels.sum += m_pixels.actual;
 
 	if constexpr (ENABLE_DRAW_STATS)
-		m_ds->UpdateDrawStats(data.frame, GetCPUTicks() - data.start, m_pixels.actual, m_pixels.total, m_primcount);
+		m_ds->UpdateDrawStats(data.global.sel, GSDrawStats{
+												   .frame = data.frame,
+												   .ticks = GetCPUTicks() - draw_start,
+												   .actual = m_pixels.actual,
+												   .total = m_pixels.total,
+												   .prims = m_primcount});
 }
 
 template <bool scissor_test>
@@ -1560,9 +1565,10 @@ void GSRasterizerList::Queue(const GSRingHeap::SharedPtr<GSRasterizerData>& data
 	int top = r.top >> m_thread_height;
 	int bottom = std::min<int>((r.bottom + (1 << m_thread_height) - 1) >> m_thread_height, top + (int)m_workers.size());
 
+	const GSRingHeap::SharedPtr<const GSRasterizerData> worker_data = data.cast<const GSRasterizerData>();
 	while (top < bottom)
 	{
-		m_workers[m_scanline[top++]]->Push(data);
+		m_workers[m_scanline[top++]]->Push(worker_data);
 	}
 }
 
@@ -1627,7 +1633,7 @@ std::unique_ptr<IRasterizer> GSRasterizerList::Create(int threads)
 		auto& r = *rl->m_r[i];
 		rl->m_workers.push_back(std::unique_ptr<GSWorker>(new GSWorker(
 			[i, affinity]() { GSRasterizerList::OnWorkerStartup(i, affinity); },
-			[&r](GSRingHeap::SharedPtr<GSRasterizerData>& item) { r.Draw(*item.get()); },
+			[&r](GSRingHeap::SharedPtr<const GSRasterizerData>& item) { r.Draw(*item.get()); },
 			[i]() { GSRasterizerList::OnWorkerShutdown(i); })));
 	}
 

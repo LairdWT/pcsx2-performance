@@ -7,9 +7,26 @@
 #include "SPU2/spu2.h"
 #include "R3000A.h"
 #include "IopHw.h"
+#include "IopMem.h"
+#ifdef PCSX2_DEVBUILD
 #include "Config.h"
+#endif
+#include "common/Console.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <iterator>
+#include <limits>
 
 static constexpr int CYCLES_PER_WORD = 24;
+static constexpr u32 SPU2_DMA_RAM_WORDS = 0x100000u;
+static constexpr u32 DMA_COUNTER_MAX_WORDS = static_cast<u32>(std::numeric_limits<s32>::max() / CYCLES_PER_WORD);
+static_assert(std::size(_spu2mem) == SPU2_DMA_RAM_WORDS);
+static_assert(std::size(pcm_cache_data) * pcm_WordsPerBlock == SPU2_DMA_RAM_WORDS);
+static_assert(SPU2_DMA_RAM_WORDS * 2u <= DMA_COUNTER_MAX_WORDS);
 
 #ifdef PCSX2_DEVBUILD
 
@@ -93,17 +110,19 @@ void V_Core::LogAutoDMA(FILE* fp)
 
 void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not split stereo
 {
-	u32 spos = InputPosWrite & 0x100; // Starting position passed by TSA
-	bool leftbuffer = !(InputPosWrite & 0x80);
+	u32 spos = InputPosWrite & 0x100u; // Starting position passed by TSA
+	bool leftbuffer = !(InputPosWrite & 0x80u);
 
 	if (InputPosWrite == 0xFFFF) // Data request not made yet
 		return;
 
-	AutoDMACtrl &= 0x3;
+	AutoDMACtrl &= 0x3u;
 
-	int size = std::min(InputDataLeft, (u32)0x200);
+	u32 size = std::min(InputDataLeft, 0x200u);
+	if (!mode)
+		size -= size % 0x100u;
 	if (!leftbuffer)
-		size = std::min(size, 0x100);
+		size = std::min(size, 0x100u);
 #ifdef PCSX2_DEVBUILD
 	LogAutoDMA(Index ? ADMA7LogFile : ADMA4LogFile);
 #endif
@@ -113,14 +132,14 @@ void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not spl
 	// addressing, but new PCSX2s have dynamic memory addressing).
 	if (DMAPtr == nullptr)
 	{
-		DMAPtr = (u16*)iopPhysMem(MADR);
+		DMAPtr = reinterpret_cast<u16*>(iopPhysMem(MADR));
 		InputDataProgress = 0;
 	}
 
 	if (mode)
 	{
 		if (DMAPtr != nullptr)
-			memcpy(GetMemPtr(0x2000 + (Index << 10) + spos), DMAPtr + InputDataProgress, size);
+			std::memcpy(GetMemPtr(0x2000u + (Index << 10u) + spos), DMAPtr + InputDataProgress, size);
 		MADR += size;
 		InputDataLeft -= 0x200;
 		InputDataProgress += 0x200;
@@ -130,12 +149,12 @@ void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not spl
 		while (size)
 		{
 			if (!leftbuffer)
-				spos |= 0x200;
+				spos |= 0x200u;
 			else
-				spos &= ~0x200;
+				spos &= ~0x200u;
 
 			if (DMAPtr != nullptr)
-				memcpy(GetMemPtr(0x2000 + (Index << 10) + spos), DMAPtr + InputDataProgress, 0x200);
+				std::memcpy(GetMemPtr(0x2000u + (Index << 10u) + spos), DMAPtr + InputDataProgress, 0x200u);
 			InputDataTransferred += 0x200;
 			InputDataLeft -= 0x100;
 			InputDataProgress += 0x100;
@@ -144,28 +163,33 @@ void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not spl
 			InputPosWrite += 0x80;
 		}
 	}
-	if (!(InputPosWrite & 0x80))
+	if (!(InputPosWrite & 0x80u))
 		InputPosWrite = 0xFFFF;
 }
 
 void V_Core::StartADMAWrite(u16* pMem, u32 sz)
 {
-	int size = sz;
+	if (sz > DMA_COUNTER_MAX_WORDS)
+	{
+		Console.Error("Cannot start SPU2 AutoDMA: transfer exceeds the counter range.");
+		return;
+	}
+	const u32 size = sz;
 
 	TimeUpdate(psxRegs.cycle);
 
 	if (SPU2::MsgAutoDMA())
 	{
-		SPU2::ConLog("* SPU2: DMA%c AutoDMA Transfer of %d bytes to %x (%02x %x %04x).OutPos %x\n",
-			   GetDmaIndexChar(), size << 1, ActiveTSA, DMABits, AutoDMACtrl, (~Regs.ATTR) & 0xffff, OutPos);
+		SPU2::ConLog("* SPU2: DMA%c AutoDMA Transfer of %u bytes to %x (%02x %x %04x).OutPos %x\n",
+			GetDmaIndexChar(), size << 1u, ActiveTSA, DMABits, AutoDMACtrl, (~static_cast<u32>(Regs.ATTR)) & 0xffffu, OutPos);
 	}
 
 	InputDataProgress = 0;
-	TADR = MADR + (size << 1);
+	TADR = MADR + (size << 1u);
 	if ((AutoDMACtrl & (Index + 1)) == 0)
 	{
-		ActiveTSA = 0x2000 + (Index << 10);
-		DMAICounter = size * CYCLES_PER_WORD;
+		ActiveTSA = 0x2000u + (Index << 10u);
+		DMAICounter = static_cast<s32>(size * static_cast<u32>(CYCLES_PER_WORD));
 		LastClock = psxRegs.cycle;
 	}
 	else if (size >= 256)
@@ -176,11 +200,11 @@ void V_Core::StartADMAWrite(u16* pMem, u32 sz)
 #ifdef PCM24_S1_INTERLEAVE
 			if ((Index == 1) && ((PlayMode & 8) == 8))
 			{
-				AutoDMAReadBuffer(Index, 1);
+				AutoDMAReadBuffer(1);
 			}
 			else
 			{
-				AutoDMAReadBuffer(Index, 0);
+				AutoDMAReadBuffer(0);
 			}
 #else
 			AutoDMAReadBuffer(0);
@@ -193,7 +217,7 @@ void V_Core::StartADMAWrite(u16* pMem, u32 sz)
 		if (SPU2::MsgToConsole())
 			SPU2::ConLog("ADMA%c Error Size of %x too small\n", GetDmaIndexChar(), size);
 		InputDataLeft = 0;
-		DMAICounter = size * CYCLES_PER_WORD;
+		DMAICounter = static_cast<s32>(size * static_cast<u32>(CYCLES_PER_WORD));
 		LastClock = psxRegs.cycle;
 	}
 }
@@ -208,9 +232,9 @@ void V_Core::PlainDMAWrite(u16* pMem, u32 size)
 			ConLog("* SPU2 DMA Write > Misaligned source. Core: %d  IOP: %p  TSA: 0x%x  Size: 0x%x\n", Index, (void*)pMem, TSA, size);
 		}*/
 
-		if (ActiveTSA & 7)
+		if (ActiveTSA & 7u)
 		{
-			SPU2::ConLog("* SPU2 DMA Write > Misaligned target. Core: %d  IOP: %p  TSA: 0x%x  Size: 0x%x\n", Index, (void*)DMAPtr, ActiveTSA, ReadSize);
+			SPU2::ConLog("* SPU2 DMA Write > Misaligned target. Core: %d  IOP: %p  TSA: 0x%x  Size: 0x%x\n", Index, static_cast<void*>(DMAPtr), ActiveTSA, ReadSize);
 		}
 	}
 
@@ -220,14 +244,14 @@ void V_Core::PlainDMAWrite(u16* pMem, u32 size)
 	IsDMARead = false;
 	DMAICounter = 0;
 	LastClock = psxRegs.cycle;
-	Regs.STATX &= ~0x80;
-	Regs.STATX |= 0x400;
-	TADR = MADR + (size << 1);
+	Regs.STATX &= ~0x80u;
+	Regs.STATX |= 0x400u;
+	TADR = MADR + (size << 1u);
 
 	if (SPU2::MsgDMA())
 	{
-		SPU2::ConLog("* SPU2: DMA%c Write Transfer of %d bytes to %x (%02x %x %04x). IRQE = %d IRQA = %x \n",
-			GetDmaIndexChar(), size << 1, ActiveTSA, DMABits, AutoDMACtrl, Regs.ATTR & 0xffff,
+		SPU2::ConLog("* SPU2: DMA%c Write Transfer of %u bytes to %x (%02x %x %04x). IRQE = %d IRQA = %x \n",
+			GetDmaIndexChar(), size << 1u, ActiveTSA, DMABits, AutoDMACtrl, Regs.ATTR & 0xffffu,
 			Cores[Index].IRQEnable, Cores[Index].IRQA);
 	}
 
@@ -236,38 +260,48 @@ void V_Core::PlainDMAWrite(u16* pMem, u32 size)
 
 void V_Core::FinishDMAwrite()
 {
-	if (DMAPtr == nullptr)
+	if (ReadSize == 0)
+		return;
+	if (ActiveTSA >= SPU2_DMA_RAM_WORDS)
 	{
-		DMAPtr = (u16*)iopPhysMem(MADR);
+		Console.Error("Cannot finish SPU2 DMA write: the sample address is out of range.");
+		return;
 	}
-
-	DMAICounter = ReadSize;
+	if (ReadSize > static_cast<u32>(std::numeric_limits<s32>::max()))
+	{
+		Console.Error("Cannot finish SPU2 DMA write: the transfer exceeds the counter range.");
+		return;
+	}
+	u32 buff1end = ActiveTSA + std::min(ReadSize, 0x100u + ReadSize / static_cast<u32>(CYCLES_PER_WORD));
+	u32 buff2end = 0;
+	if (buff1end > SPU2_DMA_RAM_WORDS)
+	{
+		buff2end = buff1end - SPU2_DMA_RAM_WORDS;
+		buff1end = SPU2_DMA_RAM_WORDS;
+	}
+	if (buff2end > SPU2_DMA_RAM_WORDS)
+	{
+		Console.Error("Cannot finish SPU2 DMA write: the wrapped sample range is too large.");
+		return;
+	}
+	if (DMAPtr == nullptr)
+		DMAPtr = reinterpret_cast<u16*>(iopPhysMem(MADR));
+	DMAICounter = static_cast<s32>(ReadSize);
 
 #ifdef PCSX2_DEVBUILD
 	if (Index == 0)
-		DMA4LogWrite(DMAPtr, ReadSize << 1);
+		DMA4LogWrite(DMAPtr, ReadSize << 1u);
 	else
-		DMA7LogWrite(DMAPtr, ReadSize << 1);
+		DMA7LogWrite(DMAPtr, ReadSize << 1u);
 #endif
 
-	u32 buff1end = ActiveTSA + std::min(ReadSize, (u32)0x100 + std::abs(DMAICounter / CYCLES_PER_WORD));
-	u32 buff2end = 0;
-	if (buff1end > 0x100000)
-	{
-		buff2end = buff1end - 0x100000;
-		buff1end = 0x100000;
-	}
-
-	const int cacheIdxStart = ActiveTSA / pcm_WordsPerBlock;
-	const int cacheIdxEnd = (buff1end + pcm_WordsPerBlock - 1) / pcm_WordsPerBlock;
-	PcmCacheEntry* cacheLine = &pcm_cache_data[cacheIdxStart];
-	PcmCacheEntry& cacheEnd = pcm_cache_data[cacheIdxEnd];
-
-	do
-	{
-		cacheLine->Validated = false;
-		cacheLine++;
-	} while (cacheLine != &cacheEnd);
+	const size_t cacheIdxStart = ActiveTSA / static_cast<u32>(pcm_WordsPerBlock);
+	const size_t cacheIdxEnd = (static_cast<size_t>(buff1end) + pcm_WordsPerBlock - 1u) / pcm_WordsPerBlock;
+	for (size_t cacheIdx = cacheIdxStart; cacheIdx < cacheIdxEnd; cacheIdx++)
+		pcm_cache_data[cacheIdx].Validated = false;
+	const size_t cacheIdxWrapEnd = (static_cast<size_t>(buff2end) + pcm_WordsPerBlock - 1u) / pcm_WordsPerBlock;
+	for (size_t cacheIdx = 0; cacheIdx < cacheIdxWrapEnd; cacheIdx++)
+		pcm_cache_data[cacheIdx].Validated = false;
 
 	//ConLog( "* SPU2: Cache Clear Range!  TSA=0x%x, TDA=0x%x (low8=0x%x, high8=0x%x, len=0x%x)\n",
 	//	ActiveTSA, buff1end, flagTSA, flagTDA, clearLen );
@@ -277,7 +311,7 @@ void V_Core::FinishDMAwrite()
 	// It starts at TSA and goes to buff1end.
 
 	const u32 buff1size = (buff1end - ActiveTSA);
-	memcpy(GetMemPtr(ActiveTSA), DMAPtr, buff1size * 2);
+	std::memcpy(GetMemPtr(ActiveTSA), DMAPtr, static_cast<size_t>(buff1size) * sizeof(u16));
 
 	u32 TDA;
 
@@ -286,10 +320,6 @@ void V_Core::FinishDMAwrite()
 		// second branch needs copied:
 		// It starts at the beginning of memory and moves forward to buff2end
 
-		// endpoint cache should be irrelevant, since it's almost certainly dynamic
-		// memory below 0x2800 (registers and such)
-		//const u32 endpt2 = (buff2end + roundUp) / indexer_scalar;
-		//memset( pcm_cache_flags, 0, endpt2 );
 		const u32 start = ActiveTSA;
 		TDA = buff1end;
 
@@ -298,8 +328,8 @@ void V_Core::FinishDMAwrite()
 		ActiveTSA = 0;
 		// Emulation Grayarea: Should addresses wrap around to zero, or wrap around to
 		// 0x2800?  Hard to know for sure (almost no games depend on this)
-		memcpy(GetMemPtr(0), DMAPtr, buff2end * 2);
-		TDA = (buff2end) & 0xfffff;
+		std::memcpy(GetMemPtr(0), DMAPtr, static_cast<size_t>(buff2end) * sizeof(u16));
+		TDA = buff2end & 0xfffffu;
 
 		// Flag interrupt?  If IRQA occurs between start and dest, flag it.
 		// Important: Test both core IRQ settings for either DMA!
@@ -342,36 +372,49 @@ void V_Core::FinishDMAwrite()
 		}
 	}
 
-	DMAPtr += TDA - ActiveTSA;
-	ReadSize -= TDA - ActiveTSA;
+	const u32 remainingChunkWords = (buff2end > 0) ? buff2end : buff1size;
+	DMAPtr += remainingChunkWords;
+	ReadSize -= remainingChunkWords;
 
-	DMAICounter = (DMAICounter - ReadSize) * CYCLES_PER_WORD;
+	const u32 transferredWords = buff1size + buff2end;
+	DMAICounter = static_cast<s32>(transferredWords * static_cast<u32>(CYCLES_PER_WORD));
 
 	CounterUpdate(DMAICounter);
 
 	ActiveTSA = TDA;
-	ActiveTSA &= 0xfffff;
+	ActiveTSA &= 0xfffffu;
 	TSA = ActiveTSA;
 }
 
 void V_Core::FinishDMAread()
 {
-	u32 buff1end = ActiveTSA + std::min(ReadSize, (u32)0x100 + std::abs(DMAICounter / CYCLES_PER_WORD));
+	if (ActiveTSA >= SPU2_DMA_RAM_WORDS)
+	{
+		Console.Error("Cannot finish SPU2 DMA read: the sample address is out of range.");
+		return;
+	}
+	const u32 delayedWords = static_cast<u32>(std::abs(DMAICounter / CYCLES_PER_WORD));
+	u32 buff1end = ActiveTSA + std::min(ReadSize, 0x100u + delayedWords);
 	u32 buff2end = 0;
 
-	if (buff1end > 0x100000)
+	if (buff1end > SPU2_DMA_RAM_WORDS)
 	{
-		buff2end = buff1end - 0x100000;
-		buff1end = 0x100000;
+		buff2end = buff1end - SPU2_DMA_RAM_WORDS;
+		buff1end = SPU2_DMA_RAM_WORDS;
+	}
+	if (buff2end > SPU2_DMA_RAM_WORDS)
+	{
+		Console.Error("Cannot finish SPU2 DMA read: the wrapped sample range is too large.");
+		return;
 	}
 
-	if (DMAPtr == nullptr)
+	if (DMARPtr == nullptr)
 	{
-		DMAPtr = (u16*)iopPhysMem(MADR);
+		DMARPtr = reinterpret_cast<u16*>(iopPhysMem(MADR));
 	}
 
 	const u32 buff1size = (buff1end - ActiveTSA);
-	memcpy(DMARPtr, GetMemPtr(ActiveTSA), buff1size * 2);
+	std::memcpy(DMARPtr, GetMemPtr(ActiveTSA), static_cast<size_t>(buff1size) * sizeof(u16));
 	// Note on TSA's position after our copy finishes:
 	// IRQA should be measured by the end of the writepos+0x20.  But the TDA
 	// should be written back at the precise endpoint of the xfer.
@@ -388,9 +431,9 @@ void V_Core::FinishDMAread()
 
 		// second branch needs cleared:
 		// It starts at the beginning of memory and moves forward to buff2end
-		memcpy(DMARPtr, GetMemPtr(0), buff2end * 2);
+		std::memcpy(DMARPtr, GetMemPtr(0), static_cast<size_t>(buff2end) * sizeof(u16));
 
-		TDA = (buff2end) & 0xfffff;
+		TDA = buff2end & 0xfffffu;
 
 		// Flag interrupt?  If IRQA occurs between start and dest, flag it.
 		// Important: Test both core IRQ settings for either DMA!
@@ -423,19 +466,20 @@ void V_Core::FinishDMAread()
 		}
 	}
 
-	DMARPtr += TDA - ActiveTSA;
-	ReadSize -= TDA - ActiveTSA;
+	const u32 remainingChunkWords = (buff2end > 0) ? buff2end : buff1size;
+	DMARPtr += remainingChunkWords;
+	ReadSize -= remainingChunkWords;
 
 	// DMA Reads are done AFTER the delay, so to get the timing right we need to scheule one last DMA to catch IRQ's
 	if (ReadSize)
-		DMAICounter = std::min(ReadSize, (u32)0x100) * CYCLES_PER_WORD;
+		DMAICounter = static_cast<s32>(std::min(ReadSize, 0x100u) * static_cast<u32>(CYCLES_PER_WORD));
 	else
 		DMAICounter = CYCLES_PER_WORD;
 
 	CounterUpdate(DMAICounter);
 
 	ActiveTSA = TDA;
-	ActiveTSA &= 0xfffff;
+	ActiveTSA &= 0xfffffu;
 	TSA = ActiveTSA;
 }
 
@@ -444,22 +488,22 @@ void V_Core::DoDMAread(u16* pMem, u32 size)
 	TimeUpdate(psxRegs.cycle);
 
 	DMARPtr = pMem;
-	ActiveTSA = TSA & 0xfffff;
+	ActiveTSA = TSA & 0xfffffu;
 	ReadSize = size;
 	IsDMARead = true;
 	LastClock = psxRegs.cycle;
-	DMAICounter = (std::min(ReadSize, (u32)0x100) * CYCLES_PER_WORD);
-	Regs.STATX &= ~0x80;
-	Regs.STATX |= 0x400;
+	DMAICounter = static_cast<s32>(std::min(ReadSize, 0x100u) * static_cast<u32>(CYCLES_PER_WORD));
+	Regs.STATX &= ~0x80u;
+	Regs.STATX |= 0x400u;
 	//Regs.ATTR |= 0x30;
-	TADR = MADR + (size << 1);
+	TADR = MADR + (size << 1u);
 
 	CounterUpdate(DMAICounter);
 
 	if (SPU2::MsgDMA())
 	{
-		SPU2::ConLog("* SPU2: DMA%c Read Transfer of %d bytes from %x (%02x %x %04x). IRQE = %d IRQA = %x \n",
-			GetDmaIndexChar(), size << 1, ActiveTSA, DMABits, AutoDMACtrl, Regs.ATTR & 0xffff,
+		SPU2::ConLog("* SPU2: DMA%c Read Transfer of %u bytes from %x (%02x %x %04x). IRQE = %d IRQA = %x \n",
+			GetDmaIndexChar(), size << 1u, ActiveTSA, DMABits, AutoDMACtrl, Regs.ATTR & 0xffffu,
 			Cores[Index].IRQEnable, Cores[Index].IRQA);
 	}
 }
@@ -470,7 +514,7 @@ void V_Core::DoDMAwrite(u16* pMem, u32 size)
 
 	if (size < 2)
 	{
-		Regs.STATX &= ~0x80;
+		Regs.STATX &= ~0x80u;
 		//Regs.ATTR |= 0x30;
 		DMAICounter = 1 * CYCLES_PER_WORD;
 		LastClock = psxRegs.cycle;
@@ -491,7 +535,7 @@ void V_Core::DoDMAwrite(u16* pMem, u32 size)
 		}
 	}
 
-	ActiveTSA = TSA & 0xfffff;
+	ActiveTSA = TSA & 0xfffffu;
 
 	const bool adma_enable = ((AutoDMACtrl & (Index + 1)) == (Index + 1));
 
@@ -502,7 +546,7 @@ void V_Core::DoDMAwrite(u16* pMem, u32 size)
 	else
 	{
 		PlainDMAWrite(pMem, size);
-		Regs.STATX &= ~0x80;
-		Regs.STATX |= 0x400;
+		Regs.STATX &= ~0x80u;
+		Regs.STATX |= 0x400u;
 	}
 }

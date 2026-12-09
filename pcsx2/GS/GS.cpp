@@ -53,7 +53,13 @@
 
 #include "fmt/format.h"
 
+#include <array>
+#include <bit>
+#include <cstring>
 #include <fstream>
+#include <limits>
+#include <memory>
+#include <utility>
 
 Pcsx2Config::GSOptions GSConfig;
 
@@ -329,10 +335,7 @@ bool GSreopen(bool recreate_device, bool recreate_renderer, GSRendererType new_r
 		}
 
 		if (g_gs_renderer->Defrost(&fd) != 0)
-		{
-			Console.Error("(GSreopen) Failed to defrost");
 			return false;
-		}
 	}
 
 	if (!capture_filename.empty())
@@ -405,16 +408,36 @@ void GSwriteCSR(u32 csr)
 	g_gs_renderer->WriteCSR(csr);
 }
 
+namespace
+{
+	constexpr int fifo_quadword_bytes = 16;
+	constexpr u32 maximum_fifo_read_quadwords = static_cast<u32>(std::numeric_limits<int>::max() / fifo_quadword_bytes);
+} // namespace
+
 void GSInitAndReadFIFO(u8* mem, u32 size)
 {
+	if (size > maximum_fifo_read_quadwords)
+	{
+		Console.Error("GS FIFO read of %u quadwords exceeds the supported byte count; skipping read.", size);
+		return;
+	}
+
+	const int read_quadwords = static_cast<int>(size);
 	GL_PERF("Init and read FIFO %u qwc", size);
-	g_gs_renderer->InitReadFIFO(mem, size);
-	g_gs_renderer->ReadFIFO(mem, size);
+	g_gs_renderer->InitReadFIFO(mem, read_quadwords);
+	g_gs_renderer->ReadFIFO(mem, read_quadwords);
 }
 
 void GSReadLocalMemoryUnsync(u8* mem, u32 qwc, u64 BITBLITBUF, u64 TRXPOS, u64 TRXREG)
 {
-	g_gs_renderer->ReadLocalMemoryUnsync(mem, qwc, GIFRegBITBLTBUF{BITBLITBUF}, GIFRegTRXPOS{TRXPOS}, GIFRegTRXREG{TRXREG});
+	if (qwc > maximum_fifo_read_quadwords)
+	{
+		Console.Error("GS unsynchronized FIFO read of %u quadwords exceeds the supported byte count; skipping read.", qwc);
+		return;
+	}
+
+	const int read_quadwords = static_cast<int>(qwc);
+	g_gs_renderer->ReadLocalMemoryUnsync(mem, read_quadwords, GIFRegBITBLTBUF{BITBLITBUF}, GIFRegTRXPOS{TRXPOS}, GIFRegTRXREG{TRXREG});
 }
 
 void GSgifTransfer(const u8* mem, u32 size)
@@ -634,7 +657,7 @@ std::vector<GSAdapterInfo> GSGetAdapterInfo(GSRendererType renderer)
 		case GSRendererType::DX11:
 		case GSRendererType::DX12:
 		{
-			auto factory = D3D::CreateFactory(false);
+			const wil::com_ptr_nothrow<IDXGIFactory5> factory = D3D::CreateFactory(false);
 			if (factory)
 				ret = D3D::GetAdapterInfo(factory.get());
 		}
@@ -742,7 +765,7 @@ void GSgetStats(SmallStringBase& info)
 	}
 	else
 	{
-		if (!GSConfig.HWROV)
+		if (!GSConfig.HWROV && !GSConfig.HWOrderedAlphaTest)
 		{
 			info.format("{} HW | {} PRIM | {} DRW | {} DRWC | {} BAR | {} RP | {} RB | {} TC | {} TU",
 				api_name,
@@ -818,6 +841,11 @@ void GSgetMemoryStats(SmallStringBase& info)
 			format_precision(sources_MB),
 			format_precision(pool_MB));
 	}
+	if (const auto& budget = g_texture_cache->GetHashCacheBudget())
+	{
+		info.append_format(" | Host texture cache: {}/{} MB", format_precision(get_MB(g_texture_cache->GetTotalHashCacheMemoryUsage())),
+			format_precision(get_MB(*budget)));
+	}
 }
 
 void GSgetTitleStats(std::string& info)
@@ -840,6 +868,8 @@ void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config)
 	GSConfig = new_config;
 	if (!g_gs_renderer)
 		return;
+	if (old_config.GuestTexturePort && !GSConfig.GuestTexturePort)
+		g_gs_renderer->DiscardPrivateTexture();
 
 	// Handle OSD scale changes by pushing a window resize through.
 	if (new_config.OsdScale != old_config.OsdScale)
@@ -962,69 +992,206 @@ bool GSSaveSnapshotToMemory(u32 window_width, u32 window_height, bool apply_aspe
 
 #ifdef _WIN32
 
-static HANDLE s_fh = NULL;
+static HANDLE s_fh = nullptr;
 
-void* GSAllocateWrappedMemory(size_t size, size_t repeat)
+namespace
 {
-	pxAssertRel(!s_fh, "Has no file mapping");
-
-	s_fh = CreateFileMapping(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, size, nullptr);
-	if (s_fh == NULL)
+	struct GSFileMappingDeleter
 	{
-		Console.Error("Failed to create file mapping of size %zu. WIN API ERROR:%u", size, GetLastError());
+		void operator()(void* const handle) const noexcept
+		{
+			if (!CloseHandle(handle))
+			{
+				const DWORD error = GetLastError();
+				Console.Error("Failed to close the GS file mapping handle. WIN API ERROR:%lu", error);
+			}
+		}
+	};
+
+	using GSFileMappingOwner = std::unique_ptr<void, GSFileMappingDeleter>;
+
+	enum class GSPlaceholderTailState : u8
+	{
+		Whole,
+		Split,
+		Absent
+	};
+
+	struct GSWrappedViewDeleter
+	{
+		const HANDLE process;
+		const size_t view_size;
+		size_t mapped_count;
+		GSPlaceholderTailState tail_state;
+
+		void operator()(void* const base) const noexcept
+		{
+			constexpr ULONG release_view_flags = 0;
+			constexpr size_t release_whole_placeholder = 0;
+			u8* const base_bytes = static_cast<u8*>(base);
+			void* const tail = tail_state == GSPlaceholderTailState::Absent ? nullptr : base_bytes + mapped_count * view_size;
+			const std::array<void*, 2> placeholders{tail, tail_state == GSPlaceholderTailState::Split ? base_bytes + (mapped_count + 1) * view_size : nullptr};
+
+			for (size_t remaining = mapped_count; remaining > 0; remaining--)
+			{
+				const size_t view_index = remaining - 1;
+				void* const address = base_bytes + view_index * view_size;
+				if (!UnmapViewOfFile2(process, address, release_view_flags))
+				{
+					const DWORD error = GetLastError();
+					Console.Error("Failed to unmap GS view %zu; continuing cleanup. WIN API ERROR:%lu", view_index, error);
+					continue;
+				}
+			}
+
+			for (void* const address : placeholders)
+			{
+				if (!address)
+					continue;
+
+				if (!VirtualFreeEx(process, address, release_whole_placeholder, MEM_RELEASE))
+				{
+					const DWORD error = GetLastError();
+					Console.Error("Failed to release a GS placeholder at %p; continuing cleanup. WIN API ERROR:%lu", address, error);
+					continue;
+				}
+			}
+		}
+	};
+
+	using GSWrappedViewOwner = std::unique_ptr<void, GSWrappedViewDeleter>;
+} // namespace
+
+void* GSAllocateWrappedMemory(const size_t size, const size_t repeat)
+{
+	if (s_fh)
+	{
+		Console.Error("GS wrapped memory is already allocated; skipping allocation.");
 		return nullptr;
 	}
 
-	// Reserve the whole area with repeats.
-	u8* base = static_cast<u8*>(VirtualAlloc2(
-		GetCurrentProcess(), nullptr, repeat * size,
-		MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS,
-		nullptr, 0));
-	if (base)
+	if (size == 0)
 	{
-		bool okay = true;
-		for (size_t i = 0; i < repeat; i++)
-		{
-			// Everything except the last needs the placeholders split to map over them. Then map the same file over the region.
-			u8* addr = base + i * size;
-			if ((i != (repeat - 1) && !VirtualFreeEx(GetCurrentProcess(), addr, size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)) ||
-				!MapViewOfFile3(s_fh, GetCurrentProcess(), addr, 0, size, MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0))
-			{
-				Console.Error("Failed to map repeat %zu of size %zu.", i, size);
-				okay = false;
-
-				for (size_t j = 0; j < i; j++)
-					UnmapViewOfFile2(GetCurrentProcess(), addr, MEM_PRESERVE_PLACEHOLDER);
-			}
-		}
-
-		if (okay)
-		{
-			DbgCon.WriteLn("fifo_alloc(): Mapped %zu repeats of %zu bytes at %p.", repeat, size, base);
-			return base;
-		}
-
-		VirtualFreeEx(GetCurrentProcess(), base, 0, MEM_RELEASE);
+		Console.Error("GS wrapped memory view size is zero; skipping allocation.");
+		return nullptr;
 	}
 
-	Console.Error("Failed to reserve VA space of size %zu. WIN API ERROR:%u", size, GetLastError());
-	CloseHandle(s_fh);
-	s_fh = NULL;
-	return nullptr;
-}
+	if (repeat == 0)
+	{
+		Console.Error("GS wrapped memory view count is zero; skipping allocation.");
+		return nullptr;
+	}
 
-void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
-{
-	pxAssertRel(s_fh, "Has a file mapping");
+	if (size > std::numeric_limits<size_t>::max() / repeat)
+	{
+		Console.Error("GS wrapped memory extent overflows for %zu views of %zu bytes; skipping allocation.", repeat, size);
+		return nullptr;
+	}
 
+	constexpr u32 mapping_size_word_bits = static_cast<u32>(std::numeric_limits<DWORD>::digits);
+	const u64 mapping_size = static_cast<u64>(size);
+	GSFileMappingOwner mapping(CreateFileMapping(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+		static_cast<DWORD>(mapping_size >> mapping_size_word_bits), static_cast<DWORD>(mapping_size), nullptr));
+	if (!mapping)
+	{
+		const DWORD error = GetLastError();
+		Console.Error("Failed to create a GS file mapping of size %zu; skipping allocation. WIN API ERROR:%lu", size, error);
+		return nullptr;
+	}
+
+	const HANDLE process = GetCurrentProcess();
+	const size_t reservation_size = repeat * size;
+	constexpr ULONG reserve_flags = static_cast<ULONG>(MEM_RESERVE) | static_cast<ULONG>(MEM_RESERVE_PLACEHOLDER);
+	void* const base = VirtualAlloc2(process, nullptr, reservation_size, reserve_flags, PAGE_NOACCESS, nullptr, 0);
+	if (!base)
+	{
+		const DWORD error = GetLastError();
+		Console.Error("Failed to reserve GS virtual address space of size %zu; skipping allocation. WIN API ERROR:%lu", reservation_size, error);
+		return nullptr;
+	}
+
+	const GSWrappedViewDeleter view_deleter{
+		.process = process,
+		.view_size = size,
+		.mapped_count = 0,
+		.tail_state = GSPlaceholderTailState::Whole};
+	GSWrappedViewOwner views(base, view_deleter);
+	u8* const base_bytes = static_cast<u8*>(base);
+	constexpr DWORD split_flags = static_cast<DWORD>(MEM_RELEASE) | static_cast<DWORD>(MEM_PRESERVE_PLACEHOLDER);
+	constexpr ULONG64 shared_mapping_offset = 0;
 	for (size_t i = 0; i < repeat; i++)
 	{
-		u8* addr = (u8*)ptr + i * size;
-		UnmapViewOfFile2(GetCurrentProcess(), addr, MEM_PRESERVE_PLACEHOLDER);
+		void* const address = base_bytes + i * size;
+		const bool split_required = i + 1 < repeat;
+		if (split_required)
+		{
+			if (!VirtualFreeEx(process, address, size, split_flags))
+			{
+				const DWORD error = GetLastError();
+				Console.Error("Failed to split GS placeholder %zu; skipping allocation. WIN API ERROR:%lu", i, error);
+				return nullptr;
+			}
+			views.get_deleter().tail_state = GSPlaceholderTailState::Split;
+		}
+
+		if (!MapViewOfFile3(mapping.get(), process, address, shared_mapping_offset, size, MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0))
+		{
+			const DWORD error = GetLastError();
+			Console.Error("Failed to map GS repeat %zu of size %zu; skipping allocation. WIN API ERROR:%lu", i, size, error);
+			return nullptr;
+		}
+
+		views.get_deleter().mapped_count++;
+		views.get_deleter().tail_state = split_required ? GSPlaceholderTailState::Whole : GSPlaceholderTailState::Absent;
 	}
 
-	VirtualFreeEx(GetCurrentProcess(), ptr, 0, MEM_RELEASE);
-	s_fh = NULL;
+	DbgCon.WriteLn("fifo_alloc(): Mapped %zu repeats of %zu bytes at %p.", repeat, size, base);
+	s_fh = mapping.release();
+	return views.release();
+}
+
+void GSFreeWrappedMemory(void* const ptr, const size_t size, const size_t repeat)
+{
+	if (!s_fh)
+	{
+		Console.Error("No GS file mapping handle is allocated; skipping release.");
+		return;
+	}
+
+	if (!ptr)
+	{
+		Console.Error("GS wrapped memory address is null; skipping release.");
+		return;
+	}
+
+	if (size == 0)
+	{
+		Console.Error("GS wrapped memory view size is zero; skipping release.");
+		return;
+	}
+
+	if (repeat == 0)
+	{
+		Console.Error("GS wrapped memory view count is zero; skipping release.");
+		return;
+	}
+
+	if (size > std::numeric_limits<size_t>::max() / repeat)
+	{
+		Console.Error("GS wrapped memory extent overflows for %zu views of %zu bytes; skipping release.", repeat, size);
+		return;
+	}
+
+	{
+		const GSFileMappingOwner mapping(s_fh);
+		const GSWrappedViewDeleter view_deleter{
+			.process = GetCurrentProcess(),
+			.view_size = size,
+			.mapped_count = repeat,
+			.tail_state = GSPlaceholderTailState::Absent};
+		const GSWrappedViewOwner views(ptr, view_deleter);
+	}
+	s_fh = nullptr;
 }
 
 #else
@@ -1085,16 +1252,18 @@ void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
 
 std::pair<u8, u8> GSGetRGBA8AlphaMinMax(const void* data, u32 width, u32 height, u32 stride)
 {
+	constexpr u32 pixels_per_vector = static_cast<u32>(sizeof(GSVector4i) / sizeof(u32));
+	constexpr u32 alpha_shift = 24;
 	GSVector4i minc = GSVector4i::xffffffff();
 	GSVector4i maxc = GSVector4i::zero();
 
 	const u8* ptr = static_cast<const u8*>(data);
-	if ((width % 4) == 0)
+	if ((width % pixels_per_vector) == 0)
 	{
 		for (u32 r = 0; r < height; r++)
 		{
 			const u8* rptr = ptr;
-			for (u32 c = 0; c < width; c += 4)
+			for (u32 c = 0; c < width; c += pixels_per_vector)
 			{
 				const GSVector4i v = GSVector4i::load<false>(rptr);
 				rptr += sizeof(GSVector4i);
@@ -1107,20 +1276,26 @@ std::pair<u8, u8> GSGetRGBA8AlphaMinMax(const void* data, u32 width, u32 height,
 	}
 	else
 	{
-		const u32 aligned_width = Common::AlignDownPow2(width, 4);
-		static constexpr const GSVector4i masks[3][2] = {
-			{GSVector4i::cxpr(0xFFFFFFFF, 0, 0, 0), GSVector4i::cxpr(0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)},
-			{GSVector4i::cxpr(0xFFFFFFFF, 0xFFFFFFFF, 0, 0), GSVector4i::cxpr(0, 0, 0xFFFFFFFF, 0xFFFFFFFF)},
-			{GSVector4i::cxpr(0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0), GSVector4i::cxpr(0, 0, 0, 0xFFFFFFFF)},
+		const u32 aligned_width = Common::AlignDownPow2(width, pixels_per_vector);
+		struct GSAlphaTailMask
+		{
+			const GSVector4i active_lanes;
+			const GSVector4i inactive_lanes;
 		};
-		const u32 unaligned_pixels = width & 3;
-		const GSVector4i last_mask_and = masks[unaligned_pixels - 1][0];
-		const GSVector4i last_mask_or = masks[unaligned_pixels - 1][1];
+		constexpr int mask_lane_set = std::bit_cast<int>(std::numeric_limits<u32>::max());
+		static constexpr GSAlphaTailMask masks[pixels_per_vector - 1] = {
+			{.active_lanes = GSVector4i::cxpr(mask_lane_set, 0, 0, 0), .inactive_lanes = GSVector4i::cxpr(0, mask_lane_set, mask_lane_set, mask_lane_set)},
+			{.active_lanes = GSVector4i::cxpr(mask_lane_set, mask_lane_set, 0, 0), .inactive_lanes = GSVector4i::cxpr(0, 0, mask_lane_set, mask_lane_set)},
+			{.active_lanes = GSVector4i::cxpr(mask_lane_set, mask_lane_set, mask_lane_set, 0), .inactive_lanes = GSVector4i::cxpr(0, 0, 0, mask_lane_set)},
+		};
+		const u32 unaligned_pixels = width % pixels_per_vector;
+		const GSVector4i last_mask_and = masks[unaligned_pixels - 1].active_lanes;
+		const GSVector4i last_mask_or = masks[unaligned_pixels - 1].inactive_lanes;
 
 		for (u32 r = 0; r < height; r++)
 		{
 			const u8* rptr = ptr;
-			for (u32 c = 0; c < aligned_width; c += 4)
+			for (u32 c = 0; c < aligned_width; c += pixels_per_vector)
 			{
 				const GSVector4i v = GSVector4i::load<false>(rptr);
 				rptr += sizeof(GSVector4i);
@@ -1134,7 +1309,7 @@ std::pair<u8, u8> GSGetRGBA8AlphaMinMax(const void* data, u32 width, u32 height,
 			{
 				v = GSVector4i::loadl(rptr);
 				std::memcpy(&vu, rptr + sizeof(u32) * 2, sizeof(vu));
-				v = v.insert32<2>(vu);
+				v = v.insert32<2>(std::bit_cast<int>(vu));
 			}
 			else if (unaligned_pixels == 2)
 			{
@@ -1143,7 +1318,7 @@ std::pair<u8, u8> GSGetRGBA8AlphaMinMax(const void* data, u32 width, u32 height,
 			else
 			{
 				std::memcpy(&vu, rptr, sizeof(vu));
-				v = GSVector4i::load(vu);
+				v = GSVector4i::load(std::bit_cast<int>(vu));
 			}
 
 			minc = minc.min_u32(v | last_mask_or);
@@ -1153,8 +1328,8 @@ std::pair<u8, u8> GSGetRGBA8AlphaMinMax(const void* data, u32 width, u32 height,
 		}
 	}
 
-	return std::make_pair<u8, u8>(static_cast<u8>(minc.minv_u32() >> 24),
-		static_cast<u8>(maxc.maxv_u32() >> 24));
+	return std::make_pair<u8, u8>(static_cast<u8>(minc.minv_u32() >> alpha_shift),
+		static_cast<u8>(maxc.maxv_u32() >> alpha_shift));
 }
 
 static void HotkeyAdjustUpscaleMultiplier(const float delta)

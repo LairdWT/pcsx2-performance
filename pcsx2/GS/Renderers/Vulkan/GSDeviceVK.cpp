@@ -26,6 +26,7 @@
 
 #include <bit>
 #include <limits>
+#include <cmath>
 #include <mutex>
 #include <sstream>
 
@@ -274,7 +275,7 @@ bool GSDeviceVK::SelectInstanceExtensions(ExtensionList* extension_list, const W
 		oe->vk_swapchain_maintenance1 = false;
 
 	// Needed for exclusive fullscreen control.
-	SupportsExtension(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, false);
+	oe->vk_present_timing = SupportsExtension(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME, false);
 
 	return true;
 }
@@ -453,6 +454,13 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
 
 	if (enable_surface && !SupportsExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true))
 		return false;
+
+	const char* timing = std::getenv("PCSX2_VK_PRESENT_TIMING");
+	m_optional_extensions.vk_present_timing = enable_surface && m_optional_extensions.vk_present_timing &&
+		timing && StringUtil::FromChars<bool>(timing).value_or(false) &&
+		SupportsExtension(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, false) &&
+		SupportsExtension(VK_KHR_PRESENT_ID_2_EXTENSION_NAME, false) &&
+		SupportsExtension(VK_EXT_PRESENT_TIMING_EXTENSION_NAME, false);
 
 	// Required extensions.
 	for (const char* extension_name : s_required_device_extensions)
@@ -652,6 +660,23 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
 		return false;
 
 	device_info.pEnabledFeatures = &m_device_features;
+
+	VkPhysicalDevicePresentId2FeaturesKHR id_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR};
+	VkPhysicalDevicePresentTimingFeaturesEXT timing_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT};
+	if (m_optional_extensions.vk_present_timing)
+	{
+		VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+		query.pNext = &id_features;
+		id_features.pNext = &timing_features;
+		vkGetPhysicalDeviceFeatures2(m_physical_device, &query);
+		m_optional_extensions.vk_present_timing = id_features.presentId2 && timing_features.presentTiming;
+		if (m_optional_extensions.vk_present_timing)
+		{
+			timing_features.presentAtAbsoluteTime = VK_FALSE;
+			timing_features.presentAtRelativeTime = VK_FALSE;
+			Vulkan::AddPointerToChain(&device_info, &id_features);
+		}
+	}
 
 	VkPhysicalDeviceSynchronization2Features sync2_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
 	// provoking vertex
@@ -1444,7 +1469,7 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
 
 		present_swap_chain->ResetImageAcquireResult();
 
-		res = vkQueuePresentKHR(m_present_queue, &present_info);
+		res = present_swap_chain->Present(m_present_queue, present_info);
 		if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
 		{
 			// VK_ERROR_OUT_OF_DATE_KHR is not fatal, just means we need to recreate our swap chain.
@@ -2384,6 +2409,26 @@ void GSDeviceVK::DestroySurface()
 {
 	WaitForGPUIdle();
 	m_swap_chain.reset();
+}
+
+std::optional<GSDevice::LocalMemoryBudget> GSDeviceVK::GetLocalMemoryBudget() const
+{
+	if (!m_optional_extensions.vk_ext_memory_budget || !m_null_texture || !m_null_texture->GetAllocation())
+		return std::nullopt;
+
+	// Use the heap backing a device texture. Summing heaps can include system RAM.
+	VmaAllocationInfo allocation;
+	vmaGetAllocationInfo(m_allocator, m_null_texture->GetAllocation(), &allocation);
+	const VkPhysicalDeviceMemoryProperties* properties;
+	vmaGetMemoryProperties(m_allocator, &properties);
+	const u32 heap = properties->memoryTypes[allocation.memoryType].heapIndex;
+	if (!(properties->memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+		return std::nullopt;
+	VmaBudget heaps[VK_MAX_MEMORY_HEAPS];
+	vmaGetHeapBudgets(m_allocator, heaps);
+	if (!heaps[heap].budget)
+		return std::nullopt;
+	return LocalMemoryBudget{heaps[heap].usage, heaps[heap].budget};
 }
 
 std::string GSDeviceVK::GetDriverInfo() const
@@ -3548,6 +3593,46 @@ void GSDeviceVK::DoMerge(GSTexture* sTex[3], GSVector4* sRect, GSTexture* dTex, 
 	static_cast<GSTextureVK*>(dTex)->TransitionToLayout(GSTextureVK::Layout::ShaderReadOnly);
 }
 
+bool GSDeviceVK::DoMergeDisplayField(GSTexture* source, const GSVector4& src, const GSVector4& dst,
+	GSTexture* history, const GSVector2i& size, int index, u32 background)
+{
+	// A nearest display copy that doubles each source row can feed one packed field directly.
+	if (!history || source->GetState() != GSTexture::State::Dirty || source->GetFormat() != GSTexture::Format::Color ||
+		size.y <= 0 || (size.y & 1) || source->GetWidth() != size.x || history->GetWidth() != size.x ||
+		history->GetHeight() != 2 * size.y || size.y / 2 > source->GetHeight())
+		return false;
+	const float src_height = static_cast<float>(size.y / 2) / source->GetHeight();
+	if (!(src == GSVector4(0.0f, 0.0f, 1.0f, src_height)).alltrue() || dst.x != 0.0f ||
+		dst.z != static_cast<float>(size.x) || dst.y != std::floor(dst.y) || dst.y < -size.y ||
+		dst.y > size.y || dst.w != dst.y + size.y)
+		return false;
+
+	const int field = index & 1;
+	const int first_row = field * size.y + (index >> 1) * (size.y / 2);
+	const GSVector4i area(0, first_row, size.x, first_row + size.y / 2);
+	struct
+	{
+		s32 row_bias;
+		s32 display_height;
+		u32 background;
+		u32 padding;
+	} constants = {
+		field - 2 * first_row - static_cast<int>(dst.y), size.y, background, 0};
+
+	EndRenderPass();
+	auto* target = static_cast<GSTextureVK*>(history);
+	target->TransitionToLayout(GSTextureVK::Layout::ColorAttachment);
+	OMSetRenderTargets(target, nullptr, area);
+	SetUtilityTexture(source, m_point_sampler);
+	BeginRenderPassForStretchRect(target, target->GetRect(), area, false);
+	SetPipeline(m_interlace[DIRECT_FIELD_PIPELINE]);
+	SetUtilityPushConstants(&constants, sizeof(constants));
+	DrawStretchRect(GSVector4(0.0f, 0.0f, 1.0f, 1.0f), GSVector4(area), target->GetSize());
+	EndRenderPass();
+	target->TransitionToLayout(GSTextureVK::Layout::ShaderReadOnly);
+	return true;
+}
+
 void GSDeviceVK::DoInterlace(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect,
 	ShaderInterlace shader, Filter filter, const InterlaceConstantBuffer& cb)
 {
@@ -3555,14 +3640,29 @@ void GSDeviceVK::DoInterlace(GSTexture* sTex, const GSVector4& sRect, GSTexture*
 
 	const GSVector4i rc = GSVector4i(dRect);
 	const GSVector4i dtex_rc = dTex->GetRect();
-	const GSVector4i clamped_rc = rc.rintersect(dtex_rc);
+	GSVector4i clamped_rc = rc.rintersect(dtex_rc);
+	GSVector4 destination = dRect;
+	if (shader == ShaderInterlace::MAD_BUFFER)
+	{
+		// Store all even history rows in the top half and odd rows in the bottom half.
+		const int height = dTex->GetHeight();
+		const int index = static_cast<int>(cb.ZrH.x);
+		const int bank_start = (index >> 1) * (height / 2);
+		const int parity = (index & 1) ^ (bank_start & 1);
+		const int base_row = parity * ((height + 1) / 2);
+		clamped_rc.y = base_row + (clamped_rc.y + 1 - parity) / 2;
+		clamped_rc.w = base_row + (clamped_rc.w + 1 - parity) / 2;
+		// Preserve the sample position of each original scanline, including fractional field offsets.
+		destination.y = base_row + (dRect.y + 0.5f - parity) * 0.5f;
+		destination.w = base_row + (dRect.w + 0.5f - parity) * 0.5f;
+	}
 	EndRenderPass();
 	OMSetRenderTargets(dTex, nullptr, clamped_rc);
 	SetUtilityTexture(sTex, filter == Biln ? m_linear_sampler : m_point_sampler);
 	BeginRenderPassForStretchRect(static_cast<GSTextureVK*>(dTex), dTex->GetRect(), clamped_rc, false);
 	SetPipeline(m_interlace[static_cast<int>(shader)]);
 	SetUtilityPushConstants(&cb, sizeof(cb));
-	DrawStretchRect(sRect, dRect, dTex->GetSize());
+	DrawStretchRect(sRect, destination, dTex->GetSize());
 	EndRenderPass();
 
 	static_cast<GSTextureVK*>(dTex)->TransitionToLayout(GSTextureVK::Layout::ShaderReadOnly);
@@ -4843,8 +4943,13 @@ void GSDeviceVK::DestroyResources()
 
 	for (auto& it : m_tfx_pipelines)
 		vkDestroyPipeline(m_device, it.second, nullptr);
-	for (auto& it : m_tfx_fragment_shaders)
-		vkDestroyShaderModule(m_device, it.second, nullptr);
+	for (const auto& shaders : m_tfx_fragment_shaders)
+	{
+		for (const auto& it : shaders)
+		{
+			vkDestroyShaderModule(m_device, it.second, nullptr);
+		}
+	}
 	for (auto& it : m_tfx_vertex_shaders)
 		vkDestroyShaderModule(m_device, it.second, nullptr);
 	for (VkPipeline it : m_interlace)
@@ -4996,10 +5101,11 @@ VkShaderModule GSDeviceVK::GetTFXVertexShader(GSHWDrawConfig::VSSelector sel)
 	return mod;
 }
 
-VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector& sel)
+VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector& sel, bool independent_color_source)
 {
-	const auto it = m_tfx_fragment_shaders.find(sel);
-	if (it != m_tfx_fragment_shaders.end())
+	auto& shaders = m_tfx_fragment_shaders[independent_color_source];
+	const auto it = shaders.find(sel);
+	if (it != shaders.end())
 		return it->second;
 
 	std::stringstream ss;
@@ -5059,6 +5165,7 @@ VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector
 	AddMacro(ss, "PS_PABE", sel.pabe);
 	AddMacro(ss, "PS_SCANMSK", sel.scanmsk);
 	AddMacro(ss, "PS_TEX_IS_FB", sel.tex_is_fb);
+	AddMacro(ss, "PS_INDEPENDENT_SOURCE_COLOR", independent_color_source);
 	AddMacro(ss, "PS_NO_COLOR", sel.no_color);
 	AddMacro(ss, "PS_NO_COLOR1", sel.no_color1);
 	AddMacro(ss, "PS_ZTST", sel.ztst);
@@ -5073,7 +5180,7 @@ VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector
 	if (mod)
 		Vulkan::SetObjectName(m_device, mod, "TFX Fragment %016" PRIX64 "_%016" PRIX64, sel.key_hi, sel.key_lo);
 
-	m_tfx_fragment_shaders.emplace(sel, mod);
+	shaders.emplace(sel, mod);
 	return mod;
 }
 
@@ -5095,7 +5202,7 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
 	}
 
 	VkShaderModule vs = GetTFXVertexShader(p.vs);
-	VkShaderModule fs = GetTFXFragmentShader(pps);
+	VkShaderModule fs = GetTFXFragmentShader(pps, p.independent_color_source && !pps.tex_is_fb && (pps.HasColorROV() || pps.HasDepthROV()));
 	if (vs == VK_NULL_HANDLE || fs == VK_NULL_HANDLE)
 		return VK_NULL_HANDLE;
 
@@ -5236,6 +5343,7 @@ bool GSDeviceVK::BindDrawPipeline(const PipelineSelector& p)
 
 void GSDeviceVK::InitializeState()
 {
+	m_rov_access_area = GSVector4i::zero();
 	m_current_framebuffer = VK_NULL_HANDLE;
 	m_current_render_pass = VK_NULL_HANDLE;
 
@@ -5427,7 +5535,7 @@ void GSDeviceVK::SetLineWidth(float width)
 	m_dirty_flags |= DIRTY_FLAG_LINE_WIDTH;
 }
 
-void GSDeviceVK::PSSetROVs(GSTexture* rt, GSTexture* ds, bool write_rt, bool write_ds)
+void GSDeviceVK::PSSetROVs(GSTexture* rt, GSTexture* ds, const GSHWDrawConfig& config)
 {
 	GSTextureVK* vkRt = static_cast<GSTextureVK*>(rt);
 	GSTextureVK* vkDs = static_cast<GSTextureVK*>(ds);
@@ -5437,6 +5545,9 @@ void GSDeviceVK::PSSetROVs(GSTexture* rt, GSTexture* ds, bool write_rt, bool wri
 	GSTextureVK* oldVkDs = m_tfx_textures[TFX_TEXTURE_DEPTH_ROV] != m_null_texture.get() ?
 	                           m_tfx_textures[TFX_TEXTURE_DEPTH_ROV] :
 	                           nullptr;
+
+	if (!GSConfig.HWROVBarriersVK || !(vkRt || vkDs))
+		m_rov_access_area = GSVector4i::zero();
 
 	if (!(vkRt || vkDs || oldVkRt || oldVkDs))
 		return;
@@ -5456,7 +5567,7 @@ void GSDeviceVK::PSSetROVs(GSTexture* rt, GSTexture* ds, bool write_rt, bool wri
 			PSSetShaderResource(TFX_TEXTURE_TEXTURE, nullptr, false);
 		}
 
-		if (write_rt)
+		if (config.ps.HasColorOutput())
 		{
 			vkRt->SetState(GSTexture::State::Dirty);
 		}
@@ -5480,7 +5591,7 @@ void GSDeviceVK::PSSetROVs(GSTexture* rt, GSTexture* ds, bool write_rt, bool wri
 			PSSetShaderResource(TFX_TEXTURE_TEXTURE, nullptr, false);
 		}
 
-		if (write_ds)
+		if (config.ps.HasDepthROVWrite())
 		{
 			vkDs->SetState(GSTexture::State::Dirty);
 		}
@@ -5504,6 +5615,40 @@ void GSDeviceVK::PSSetROVs(GSTexture* rt, GSTexture* ds, bool write_rt, bool wri
 
 	if (GSConfig.HWROVBarriersVK)
 	{
+		// ROV shaders read and write only at gl_FragCoord.xy. Disjoint draws using
+		// the same storage images can share a barrier until their regions overlap.
+		// In full ROV mode, share only draws with separate color and depth images and independent sampled inputs.
+		const bool full_rov_pair = vkRt && vkDs && vkRt != vkDs && !config.ps.tex_is_fb &&
+			config.tex != vkRt && config.tex != vkDs && config.pal != vkRt && config.pal != vkDs;
+		const bool track_area = (vkRt || vkDs) && GSConfig.HWOrderedAlphaTest && IsDeviceNVIDIA() &&
+			(!GSConfig.HWROV || full_rov_pair);
+		GSVector4i area = GSVector4i::zero();
+		if (track_area)
+		{
+			// Both storage images use coherent accesses at gl_FragCoord inside the
+			// shader's ordered pixel interlock. Its scope covers this single subpass.
+			if ((m_shared_rov_interlock || !m_rov_access_area.rempty()) && InRenderPass() && !m_current_render_target && !m_current_depth_target &&
+				vkRt && vkDs && vkRt != vkDs && oldVkRt == vkRt && oldVkDs == vkDs &&
+				config.ps.HasColorROV() && config.ps.HasDepthROV() &&
+				vkRt->GetLayout() == GSTextureVK::Layout::ReadWriteImage && vkDs->GetLayout() == GSTextureVK::Layout::ReadWriteImage)
+			{
+				m_rov_access_area = GSVector4i::zero();
+				m_shared_rov_interlock = true;
+				return;
+			}
+
+			area = config.scissor;
+			if (config.topology == GSHWDrawConfig::Topology::Triangle && config.vs.expand == GSHWDrawConfig::VSExpand::None)
+				area = area.rintersect(config.drawarea);
+
+			if (!area.rempty() && !m_rov_access_area.rempty() && InRenderPass() && vkRt == oldVkRt && vkDs == oldVkDs &&
+				area.rintersect(m_rov_access_area).rempty())
+			{
+				m_rov_access_area = m_rov_access_area.runion(area);
+				return;
+			}
+		}
+
 		// This is to fix issues with some systems that seem to require barriers even with FSI.
 		// Adds a barriers to the UAVs before every draw. Can result in a large performance hit.
 		if ((vkRt || vkDs) && InRenderPass())
@@ -5525,6 +5670,7 @@ void GSDeviceVK::PSSetROVs(GSTexture* rt, GSTexture* ds, bool write_rt, bool wri
 				tex->TransitionSubresourcesToLayout(GetCurrentCommandBuffer(), 0, 1, tex->GetLayout(), tex->GetLayout());
 			}
 		}
+		m_rov_access_area = area;
 	}
 }
 
@@ -5719,9 +5865,26 @@ void GSDeviceVK::EndRenderPass()
 		return;
 
 	m_current_render_pass = VK_NULL_HANDLE;
+	m_rov_access_area = GSVector4i::zero();
 	g_perfmon.Put(GSPerfMon::RenderPasses, 1);
 
 	vkCmdEndRenderPass(GetCurrentCommandBuffer());
+	if (m_shared_rov_interlock)
+	{
+		// Publish the coherent image writes before work outside the interlock scope.
+		VkMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+		barrier.srcStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+		barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+		barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+		VkDependencyInfo dependency = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+		dependency.memoryBarrierCount = 1;
+		dependency.pMemoryBarriers = &barrier;
+		vkCmdPipelineBarrier2KHR(GetCurrentCommandBuffer(), &dependency);
+		g_perfmon.Put(GSPerfMon::Barriers, 1);
+		g_perfmon.Put(GSPerfMon::BarriersROV, 1);
+		m_shared_rov_interlock = false;
+	}
 }
 
 void GSDeviceVK::EndPresentRenderPass()
@@ -6404,7 +6567,7 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 		PSSetShaderResource(TFX_TEXTURE_DEPTH, nullptr, false);
 	}
 
-	PSSetROVs(draw_rt_rov, draw_ds_rov, config.ps.HasColorOutput(), config.ps.HasDepthROVWrite());
+	PSSetROVs(draw_rt_rov, draw_ds_rov, config);
 
 	OMSetRenderTargets(draw_rt, draw_ds, config.scissor, static_cast<FeedbackLoopFlag>(pipe.feedback_loop_flags), rtsize);
 
@@ -6594,6 +6757,10 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
 	pipe.topology = static_cast<u32>(config.topology);
 	pipe.rt = config.rt != nullptr && !config.ps.HasColorROV();
 	pipe.ds = config.ds != nullptr && !config.ps.HasDepthROV();
+	// Texture and palette reads may leave the pixel interlock only when neither aliases a writable target.
+	pipe.independent_color_source = (config.ps.HasColorROV() || config.ps.HasDepthROV()) &&
+		(!config.tex || (config.tex != config.rt && config.tex != config.ds)) &&
+		(!config.pal || (config.pal != config.rt && config.pal != config.ds));
 	pipe.feedback_loop_flags = FeedbackLoopFlag_None;
 	if (m_features.texture_barrier && (config.require_one_barrier || config.require_full_barrier))
 	{

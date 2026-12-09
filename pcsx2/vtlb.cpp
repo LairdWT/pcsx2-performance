@@ -390,6 +390,11 @@ int vtlb_memSafeCmpBytes(u32 mem, const void* src, u32 size)
 	return 0;
 }
 
+bool vtlb_IsDirectMapped(u32 address)
+{
+	return vtlbdata.vmap && !vtlbdata.vmap[address >> VTLB_PAGE_BITS].isHandler(address);
+}
+
 bool vtlb_memSafeReadBytes(u32 mem, void* dst, u32 size)
 {
 	// can memcpy so long as pages aren't crossed

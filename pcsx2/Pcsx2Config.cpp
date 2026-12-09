@@ -367,7 +367,8 @@ void Pcsx2Config::SpeedhackOptions::Set(SpeedHack id, int value)
 
 bool Pcsx2Config::SpeedhackOptions::operator==(const SpeedhackOptions& right) const
 {
-	return OpEqu(bitset) && OpEqu(EECycleRate) && OpEqu(EECycleSkip);
+	return OpEqu(bitset) && OpEqu(EECycleRate) && OpEqu(EECycleSkip) && OpEqu(IOPClockRate) &&
+		OpEqu(VU0ClockRate) && OpEqu(VU1ClockRate) && OpEqu(DiscReadRate) && OpEqu(DiscSeekRate) && OpEqu(DiscWorkerDelay);
 }
 
 bool Pcsx2Config::SpeedhackOptions::operator!=(const SpeedhackOptions& right) const
@@ -378,6 +379,7 @@ bool Pcsx2Config::SpeedhackOptions::operator!=(const SpeedhackOptions& right) co
 Pcsx2Config::SpeedhackOptions::SpeedhackOptions()
 {
 	DisableAll();
+	DiscWorkerDelay = DEFAULT_DISC_WORKER_DELAY;
 
 	// Set recommended speedhacks to enabled by default. They'll still be off globally on resets.
 	WaitLoop = true;
@@ -391,6 +393,12 @@ Pcsx2Config::SpeedhackOptions& Pcsx2Config::SpeedhackOptions::DisableAll()
 	bitset = 0;
 	EECycleRate = 0;
 	EECycleSkip = 0;
+	IOPClockRate = 0;
+	VU0ClockRate = 0;
+	VU1ClockRate = 0;
+	DiscReadRate = 0;
+	DiscSeekRate = 0;
+	DiscWorkerDelay = 0;
 
 	return *this;
 }
@@ -401,7 +409,27 @@ void Pcsx2Config::SpeedhackOptions::LoadSave(SettingsWrapper& wrap)
 
 	SettingsWrapBitfield(EECycleRate);
 	SettingsWrapBitfield(EECycleSkip);
+	SettingsWrapBitfield(IOPClockRate);
+	SettingsWrapBitfield(VU0ClockRate);
+	SettingsWrapBitfield(VU1ClockRate);
+	int read_rate = DiscReadRate;
+	int seek_rate = DiscSeekRate;
+	int worker_delay = DiscWorkerDelay;
+	SettingsWrapEntryEx(read_rate, "DiscReadRate");
+	SettingsWrapEntryEx(seek_rate, "DiscSeekRate");
+	SettingsWrapEntryEx(worker_delay, "DiscWorkerDelay");
+	DiscWorkerDelay = (worker_delay >= 0 && worker_delay < static_cast<int>(DISC_WORKER_DELAYS_US.size())) ?
+		static_cast<u8>(worker_delay) : DEFAULT_DISC_WORKER_DELAY;
+	DiscReadRate = (read_rate >= 0 && read_rate <= DISC_RATE_MAX) ? static_cast<u8>(read_rate) : 0;
+	DiscSeekRate = (seek_rate >= 0 && seek_rate <= DISC_RATE_MAX) ? static_cast<u8>(seek_rate) : 0;
+	if (VU0ClockRate > 4)
+		VU0ClockRate = 0;
+	if (VU1ClockRate > 3)
+		VU1ClockRate = 0;
+	if (IOPClockRate > 3)
+		IOPClockRate = 0;
 	SettingsWrapBitBool(fastCDVD);
+	SettingsWrapBitBool(FastGraphicsDMA);
 	SettingsWrapBitBool(IntcStat);
 	SettingsWrapBitBool(WaitLoop);
 	SettingsWrapBitBool(vuFlagHack);
@@ -603,6 +631,7 @@ Pcsx2Config::CpuOptions::CpuOptions()
 	VU0FPCR = DEFAULT_VU_FP_CONTROL_REGISTER;
 	VU1FPCR = DEFAULT_VU_FP_CONTROL_REGISTER;
 	ExtraMemory = false;
+	EnhancedHardware = false;
 }
 
 void Pcsx2Config::CpuOptions::ApplySanityCheck()
@@ -632,6 +661,7 @@ void Pcsx2Config::CpuOptions::LoadSave(SettingsWrapper& wrap)
 	read_fpcr(VU1FPCR, "VU1");
 
 	SettingsWrapBitBool(ExtraMemory);
+	SettingsWrapBitBool(EnhancedHardware);
 
 	Recompiler.LoadSave(wrap);
 }
@@ -755,6 +785,9 @@ Pcsx2Config::GSOptions::GSOptions()
 	Mipmap = true;
 	HWMipmap = true;
 	HWAccurateAlphaTest = false;
+	HWOrderedAlphaTest = false;
+	HWAdaptiveTextureCache = false;
+	HWDirectDisplayField = false;
 	HWAA1 = false;
 	UseDebugBlend = false;
 	HWROV = false;
@@ -811,6 +844,7 @@ bool Pcsx2Config::GSOptions::OptionsAreEqual(const GSOptions& right) const
 	return (
 		OpEqu(bitsets[0]) &&
 		OpEqu(bitsets[1]) &&
+		OpEqu(GuestTexturePort) &&
 
 		OpEqu(InterlaceMode) &&
 		OpEqu(LinearPresent) &&
@@ -1058,6 +1092,9 @@ void Pcsx2Config::GSOptions::LoadSave(SettingsWrapper& wrap)
 
 	SettingsWrapBitBoolEx(HWMipmap, "hw_mipmap");
 	SettingsWrapBitBool(HWAccurateAlphaTest);
+	SettingsWrapBitBool(HWOrderedAlphaTest);
+	SettingsWrapBitBool(HWAdaptiveTextureCache);
+	SettingsWrapBitBool(HWDirectDisplayField);
 	SettingsWrapBitBool(HWAA1);
 	SettingsWrapBitBool(UseDebugBlend);
 	SettingsWrapBitBool(HWROV);
@@ -1999,6 +2036,7 @@ void Pcsx2Config::LoadSaveCore(SettingsWrapper& wrap)
 	SettingsWrapBitBool(CdvdVerboseReads);
 	SettingsWrapBitBool(CdvdDumpBlocks);
 	SettingsWrapBitBool(CdvdPrecache);
+	SettingsWrapBitBool(CdvdBackgroundPrecache);
 	SettingsWrapBitBool(EnablePatches);
 	SettingsWrapBitBool(EnableCheats);
 	SettingsWrapBitBool(EnablePINE);

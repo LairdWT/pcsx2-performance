@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "pcsx2/Host.h"
 #include "pcsx2/Input/InputManager.h"
@@ -252,8 +253,14 @@ namespace QtHost
 	/// Executes a function on the UI thread.
 	void RunOnUIThread(const std::function<void()>& func, bool block = false);
 
+	struct AvailableLanguage
+	{
+		const QString display_name;
+		const QString code;
+	};
+
 	/// Returns a list of supported languages and codes (suffixes for translation files).
-	std::vector<std::pair<QString, QString>> GetAvailableLanguageList();
+	std::vector<AvailableLanguage> GetAvailableLanguageList();
 
 	/// Call when the language changes.
 	void InstallTranslator(QWidget* dialog_parent);

@@ -184,6 +184,17 @@ D3D_SHADER_MODEL GSDevice12::DetectShaderModelSupport()
 	return D3D_SHADER_MODEL_5_1;
 }
 
+std::optional<GSDevice::LocalMemoryBudget> GSDevice12::GetLocalMemoryBudget() const
+{
+	if (!m_adapter)
+		return std::nullopt;
+	const auto adapter = m_adapter.try_query<IDXGIAdapter3>();
+	DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
+	if (!adapter || FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
+		return std::nullopt;
+	return LocalMemoryBudget{info.CurrentUsage, info.Budget};
+}
+
 u32 GSDevice12::GetAdapterVendorID() const
 {
 	if (!m_adapter)

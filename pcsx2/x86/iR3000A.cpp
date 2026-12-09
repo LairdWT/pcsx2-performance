@@ -713,7 +713,7 @@ static void psxRecompileIrxImport()
 
 	const std::string libname = iopMemReadString(import_table + 12, 8);
 
-	irxHLE hle = irxImportHLE(libname, index);
+	irxHLE hle = irxImportHLE(libname, index, import_table);
 #ifdef PCSX2_DEVBUILD
 	const irxDEBUG debug = irxImportDebug(libname, index);
 	const char* funcname = irxImportFuncname(libname, index);
@@ -1210,6 +1210,42 @@ static void iPsxAddEECycles(u32 blockCycles)
 	xSUB(ptr32[&psxRegs.iopCycleEE], eax);
 }
 
+// Charge elapsed peripheral ticks to both clocks. Keep the fractional instruction
+// cost across compiled blocks, including syscall and fall-through exits.
+static void iPsxChargeCycles(u32 instruction_cycles)
+{
+	if (EmuConfig.Speedhacks.IOPClockRate == 0 || (psxHu32(HW_ICFG) & 8))
+	{
+		xADD(ptr64[&psxRegs.cycle], instruction_cycles);
+		iPsxAddEECycles(instruction_cycles);
+		return;
+	}
+
+	const u32 divisor = Pcsx2Config::SpeedhackOptions::ProcessorClockMultiplier(EmuConfig.Speedhacks.IOPClockRate);
+	const u32 whole = instruction_cycles / divisor;
+	const u32 remainder = instruction_cycles % divisor;
+	if (remainder)
+	{
+		xADD(ptr32[&iopClockPhase], remainder);
+		xCMP(ptr32[&iopClockPhase], divisor);
+		xForwardJB8 skip_tick;
+		xSUB(ptr32[&iopClockPhase], divisor);
+		xADD(ptr64[&psxRegs.cycle], 1);
+		xSUB(ptr32[&psxRegs.iopCycleEE], 8);
+		skip_tick.SetTarget();
+	}
+	if (whole)
+	{
+		xADD(ptr64[&psxRegs.cycle], whole);
+		xSUB(ptr32[&psxRegs.iopCycleEE], whole * 8);
+	}
+	else
+	{
+		// Branch tests consume these flags even if this block cost zero whole ticks.
+		xCMP(ptr32[&psxRegs.iopCycleEE], 0);
+	}
+}
+
 static void iPsxBranchTest(u32 newpc, u32 cpuBranch)
 {
 	u32 blockCycles = psxScaleBlockCycles();
@@ -1240,15 +1276,11 @@ static void iPsxBranchTest(u32 newpc, u32 cpuBranch)
 	}
 	else
 	{
-		xMOV(r12, ptr64[&psxRegs.cycle]);
-		xADD(r12, blockCycles);
-		xMOV(ptr64[&psxRegs.cycle], r12); // update cycles
-
-		// jump if iopCycleEE <= 0  (iop's timeslice timed out, so time to return control to the EE)
-		iPsxAddEECycles(blockCycles);
+		iPsxChargeCycles(blockCycles);
 		xJLE(iopExitRecompiledCode);
 
 		// check if an event is pending
+		xMOV(r12, ptr64[&psxRegs.cycle]);
 		xSUB(r12, ptr64[&psxRegs.iopNextEventCycle]);
 		xForwardJS<u8> nointerruptpending;
 
@@ -1295,8 +1327,7 @@ void rpsxSYSCALL()
 	xCMP(ptr32[&psxRegs.pc], psxpc - 4);
 	j8Ptr[0] = JE8(0);
 
-	xADD(ptr64[&psxRegs.cycle], psxScaleBlockCycles());
-	iPsxAddEECycles(psxScaleBlockCycles());
+	iPsxChargeCycles(psxScaleBlockCycles());
 	JMP32((uptr)iopDispatcherReg - ((uptr)x86Ptr + 5));
 
 	// jump target for skipping blockCycle updates
@@ -1317,8 +1348,7 @@ void rpsxBREAK()
 
 	xCMP(ptr32[&psxRegs.pc], psxpc - 4);
 	j8Ptr[0] = JE8(0);
-	xADD(ptr64[&psxRegs.cycle], psxScaleBlockCycles());
-	iPsxAddEECycles(psxScaleBlockCycles());
+	iPsxChargeCycles(psxScaleBlockCycles());
 	JMP32((uptr)iopDispatcherReg - ((uptr)x86Ptr + 5));
 	x86SetJ8(j8Ptr[0]);
 
@@ -1818,8 +1848,7 @@ StartRecomp:
 			pxAssert(!link_next_block);
 		else
 		{
-			xADD(ptr64[&psxRegs.cycle], psxScaleBlockCycles());
-			iPsxAddEECycles(psxScaleBlockCycles());
+			iPsxChargeCycles(psxScaleBlockCycles());
 		}
 
 		if (link_next_block || !psxbranch)

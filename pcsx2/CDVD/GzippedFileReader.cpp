@@ -240,6 +240,11 @@ int GzippedFileReader::ReadChunk(void* dst, s64 chunkID)
 	return extract(m_src, m_index, file_offset, static_cast<unsigned char*>(dst), read_len, &m_z_state);
 }
 
+u64 GzippedFileReader::GetImageSize() const
+{
+	return m_index ? m_index->uncompressed_size : 0;
+}
+
 u32 GzippedFileReader::GetBlockCount() const
 {
 	return (m_index->uncompressed_size + (m_blocksize - 1)) / m_blocksize;

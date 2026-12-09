@@ -172,6 +172,7 @@ extern void cdvdReset();
 extern void cdvdVsync();
 extern void cdvdActionInterrupt();
 extern void cdvdSectorReady();
+bool cdvdIsImageDataRead();
 extern void cdvdReadInterrupt();
 
 // We really should not have a function with the exact same name as a callback except for case!

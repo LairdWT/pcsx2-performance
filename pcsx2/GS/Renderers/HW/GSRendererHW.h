@@ -16,7 +16,7 @@ MULTI_ISA_DEF(void GSRendererHWPopulateFunctions(GSRendererHW& renderer);)
 
 class GSHwHack;
 
-enum ClearType
+enum ClearType : u8
 {
 	NotClear,
 	NormalClear,
@@ -85,11 +85,16 @@ private:
 		Color,
 		Depth
 	};
+	struct DrawTargetSuppression
+	{
+		bool& no_render_target;
+		bool& no_depth_stencil;
+	};
 
 	void ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, u32 clear_value, LocalMemoryClearTarget target);
-	bool DetectDoubleHalfClear(bool& no_rt, bool& no_ds);
-	bool DetectStripedDoubleClear(bool& no_rt, bool& no_ds);
-	bool DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_mask);
+	bool DetectDoubleHalfClear(const DrawTargetSuppression suppression);
+	bool DetectStripedDoubleClear(const DrawTargetSuppression suppression);
+	bool DetectRedundantBufferClear(const DrawTargetSuppression suppression, const u32 fm_mask);
 	bool TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Target* ds, bool preserve_rt_color, bool preserve_depth);
 	void SetNewFRAME(u32 bp, u32 bw, u32 psm);
 	void SetNewZBUF(u32 bp, u32 psm);
@@ -113,14 +118,14 @@ private:
 	using PS_ATST = GSShader::PS_ATST;
 	using PS_AFAIL = GSShader::PS_AFAIL;
 
-	enum class CLUTDrawTestResult
+	enum class CLUTDrawTestResult : u8
 	{
 		NotCLUTDraw,
 		CLUTDrawOnCPU,
 		CLUTDrawOnGPU,
 	};
 
-	enum ShuffleProcessing
+	enum ShuffleProcessing : u8
 	{
 		SHUFFLE_READ = 1,
 		SHUFFLE_WRITE,
@@ -137,7 +142,7 @@ private:
 	};
 
 	// Internal enum for classifying texture shuffles.
-	enum class TextureShuffleType
+	enum class TextureShuffleType : u8
 	{
 		None,
 		Copy,
@@ -153,7 +158,7 @@ private:
 	};
 
 	// Enum for determining which channels to read/write in a texture shuffle.
-	enum TextureShuffleChannels : u32
+	enum TextureShuffleChannels : u16
 	{
 		TextureShuffleChannels_None = 0x0,
 		TextureShuffleChannels_RedToBlue = 0x1,
@@ -166,25 +171,25 @@ private:
 		TextureShuffleChannels_AlphaCopy = 0x80,
 		TextureShuffleChannels_BlueToAlpha = 0x100,
 
-		TextureShuffleChannels_ReadRed = TextureShuffleChannels_RedToBlue | TextureShuffleChannels_RedCopy,
-		TextureShuffleChannels_ReadGreen = TextureShuffleChannels_GreenToAlpha | TextureShuffleChannels_GreenCopy,
-		TextureShuffleChannels_ReadBlue = TextureShuffleChannels_BlueToRed | TextureShuffleChannels_BlueCopy |
+		TextureShuffleChannels_ReadRed = static_cast<u32>(TextureShuffleChannels_RedToBlue) | TextureShuffleChannels_RedCopy,
+		TextureShuffleChannels_ReadGreen = static_cast<u32>(TextureShuffleChannels_GreenToAlpha) | TextureShuffleChannels_GreenCopy,
+		TextureShuffleChannels_ReadBlue = static_cast<u32>(TextureShuffleChannels_BlueToRed) | TextureShuffleChannels_BlueCopy |
 			TextureShuffleChannels_BlueToAlpha,
-		TextureShuffleChannels_ReadAlpha = TextureShuffleChannels_AlphaToGreen | TextureShuffleChannels_AlphaCopy,
+		TextureShuffleChannels_ReadAlpha = static_cast<u32>(TextureShuffleChannels_AlphaToGreen) | TextureShuffleChannels_AlphaCopy,
 
-		TextureShuffleChannels_WriteRed = TextureShuffleChannels_BlueToRed | TextureShuffleChannels_RedCopy,
-		TextureShuffleChannels_WriteGreen = TextureShuffleChannels_AlphaToGreen | TextureShuffleChannels_GreenCopy,
-		TextureShuffleChannels_WriteBlue = TextureShuffleChannels_RedToBlue | TextureShuffleChannels_BlueCopy,
-		TextureShuffleChannels_WriteAlpha = TextureShuffleChannels_GreenToAlpha | TextureShuffleChannels_AlphaCopy |
+		TextureShuffleChannels_WriteRed = static_cast<u32>(TextureShuffleChannels_BlueToRed) | TextureShuffleChannels_RedCopy,
+		TextureShuffleChannels_WriteGreen = static_cast<u32>(TextureShuffleChannels_AlphaToGreen) | TextureShuffleChannels_GreenCopy,
+		TextureShuffleChannels_WriteBlue = static_cast<u32>(TextureShuffleChannels_RedToBlue) | TextureShuffleChannels_BlueCopy,
+		TextureShuffleChannels_WriteAlpha = static_cast<u32>(TextureShuffleChannels_GreenToAlpha) | TextureShuffleChannels_AlphaCopy |
 			TextureShuffleChannels_BlueToAlpha,
 
-		TextureShuffleChannels_ReadRedGreen = TextureShuffleChannels_ReadRed | TextureShuffleChannels_ReadGreen,
-		TextureShuffleChannels_ReadBlueAlpha = TextureShuffleChannels_ReadBlue | TextureShuffleChannels_ReadAlpha,
+		TextureShuffleChannels_ReadRedGreen = static_cast<u32>(TextureShuffleChannels_ReadRed) | TextureShuffleChannels_ReadGreen,
+		TextureShuffleChannels_ReadBlueAlpha = static_cast<u32>(TextureShuffleChannels_ReadBlue) | TextureShuffleChannels_ReadAlpha,
 
-		TextureShuffleChannels_WriteRedGreen = TextureShuffleChannels_WriteRed | TextureShuffleChannels_WriteGreen,
-		TextureShuffleChannels_WriteBlueAlpha = TextureShuffleChannels_WriteBlue | TextureShuffleChannels_WriteAlpha,
+		TextureShuffleChannels_WriteRedGreen = static_cast<u32>(TextureShuffleChannels_WriteRed) | TextureShuffleChannels_WriteGreen,
+		TextureShuffleChannels_WriteBlueAlpha = static_cast<u32>(TextureShuffleChannels_WriteBlue) | TextureShuffleChannels_WriteAlpha,
 
-		TextureShuffleChannels_ShuffleAcross = TextureShuffleChannels_RedToBlue | TextureShuffleChannels_GreenToAlpha |
+		TextureShuffleChannels_ShuffleAcross = static_cast<u32>(TextureShuffleChannels_RedToBlue) | TextureShuffleChannels_GreenToAlpha |
 			TextureShuffleChannels_BlueToRed | TextureShuffleChannels_AlphaToGreen |
 			TextureShuffleChannels_BlueToAlpha,
 
@@ -245,7 +250,14 @@ private:
 
 	void ResetStates();
 	void HandleFlatShadedVertices();
-	void SetupIA(float target_scale, float sx, float sy, bool req_vert_backup, const bool no_rt);
+	struct IASetupParameters
+	{
+		float target_scale;
+		GSVector2 vertex_scale;
+		bool require_vertex_backup;
+		bool no_render_target;
+	};
+	void SetupIA(const IASetupParameters input);
 	void EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
 	u32 EmulateChannelShuffle(const GSTextureCache::Target* src, bool test_only, GSTextureCache::Target* rt = nullptr);
 	void EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptions& date_options, GSTextureCache::Target* rt,
@@ -262,13 +274,31 @@ private:
 
 	void EmulateZbuffer(const GSTextureCache::Target* ds);
 	void EmulateAA1();
-	static void GetAlphaTestConfigPS(const u32 atst, const u8 aref, const bool invert_test, PS_ATST& ps_atst_out, float& aref_out);
+	struct AlphaTestParameters
+	{
+		u32 test;
+		u8 reference;
+		bool invert;
+	};
+	struct AlphaTestOutputs
+	{
+		PS_ATST& shader_test;
+		float& reference;
+	};
+	static void GetAlphaTestConfigPS(const AlphaTestParameters input, const AlphaTestOutputs outputs);
 	void EmulateAlphaTest(DATEOptions& date_options);
 	void EmulateAlphaTestSecondPass();
 	void ConfigureDepthFeedback(bool rov_depth = false);
 
+	struct AlphaRangeOutputs
+	{
+		int& blend_minimum;
+		int& blend_maximum;
+		int& new_render_target_minimum;
+		int& new_render_target_maximum;
+	};
 	void CalculateAlphaRange(GSTextureCache::Target* rt, GSTextureCache::Target* ds, DATEOptions& date_options,
-		int& blend_alpha_min, int& blend_alpha_max, int& rt_new_alpha_min, int& rt_new_alpha_max);
+		const AlphaRangeOutputs& outputs);
 	struct AlphaScalingSource
 	{
 		const GSTextureCache::Source* sampled_source = nullptr;
@@ -284,6 +314,22 @@ private:
 	[[nodiscard]] AlphaScalingResult DetermineAlphaScaling(GSTextureCache::Target& rt, const AlphaScalingSource& source, const int rt_new_alpha_max);
 
 	bool EmulateDATEEarlyFail(DATEOptions& date, GSTextureCache::Target* rt);
+	enum class DATEFullBarrierReason : u8
+	{
+		FramebufferFetch,
+		CoverageAlpha,
+		NoOverlap,
+		TextureShuffle,
+		ComplexAlphaTest,
+		AlphaRange
+	};
+	enum class DATEStencilReason : u8
+	{
+		AlphaRange,
+		Fallback
+	};
+	void EnableDATEFullBarrier(DATEOptions& date_options, const DATEFullBarrierReason reason);
+	void EnableDATEStencil(DATEOptions& date_options, const DATEStencilReason reason);
 	void EmulateDATESelectMethod(DATEOptions& date, GSTextureCache::Target* rt, int& blend_alpha_min, int& blend_alpha_max);
 	void EmulateDATEGetConfig(DATEOptions& date, bool scale_rt_alpha, GSDevice::RecycledTexture& temp_ds);
 
@@ -320,7 +366,13 @@ private:
 
 	static u32 Convert32BitTo16BitMask(u32 m);
 
-	static GSVector4i GetDrawRectForPages(u32 bw, u32 psm, u32 num_pages);
+	struct PageDrawParameters
+	{
+		u32 buffer_width;
+		u32 pixel_storage_mode;
+		u32 page_count;
+	};
+	static GSVector4i GetDrawRectForPages(const PageDrawParameters input);
 	bool IsSinglePageDraw() const;
 	bool TryToResolveSinglePageFramebuffer(GIFRegFRAME& FRAME, bool only_next_draw);
 
@@ -404,7 +456,7 @@ public:
 	void ExpandLineIndices();
 	GSVector4 RealignTargetTextureCoordinate(const GSTextureCache::Source* tex);
 	GSVector4i ComputeBoundingBoxRT(const GSVector2i& rtsize, float rtscale);
-	GSVector4i ComputeBoundingBoxTex(const GSVector2i& texsize, const GSVector4i& coverage, const GSVector4i& region, float texscale);
+	GSVector4i ComputeBoundingBoxTex(const GSVector2i& texsize, const GSVector4i& texture_coverage_rect, const GSVector4i& region, float texscale);
 	void MergeSprite(GSTextureCache::Source* tex);
 	float GetTextureScaleFactor() override;
 	GSVector2i GetValidSize(const GSTextureCache::Source* tex = nullptr, const bool is_shuffle = false);
@@ -414,7 +466,7 @@ public:
 	void UpdateSettings(const Pcsx2Config::GSOptions& old_config) override;
 	void VSync(u32 field, bool registers_written, bool idle_frame) override;
 
-	GSTexture* GetOutput(int i, float& scale, int& y_offset) override;
+	GSTexture* GetOutput(int i, float& output_display_scale, int& y_offset) override;
 	GSTexture* GetFeedbackOutput(float& scale) override;
 	void InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r) override;
 	void InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r, bool clut = false) override;
@@ -439,7 +491,7 @@ public:
 	void HandleManualDeswizzle();
 
 	/// Offsets the current draw, used for RT-in-RT. Offsets are relative to the *current* FBP, not the new FBP.
-	void OffsetDraw(s32 fbp_offset, s32 zbp_offset, s32 xoffset, s32 yoffset);
+	void OffsetDraw(s32 fbp_offset, s32 draw_depth_page_offset, s32 xoffset, s32 yoffset);
 
 	/// Replaces vertices with the specified fullscreen quad.
 	void ReplaceVerticesWithSprite(const GSVector4i& unscaled_rect, const GSVector4i& unscaled_uv_rect,

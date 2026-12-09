@@ -138,6 +138,12 @@ public:
 		}
 	}
 
+	// Returns mutable element data for an index produced and owned by this list.
+	PCSX2_FORCE_INLINE T& MutableData(const u16 index)
+	{
+		return m_buffer[index].data;
+	}
+
 	PCSX2_FORCE_INLINE const FastListIterator<T> begin() const
 	{
 		return FastListIterator<T>(this, FirstIndex());

@@ -600,7 +600,14 @@ std::string R5900DebugInterface::disasm(u32 address, bool simplify)
 
 bool R5900DebugInterface::isValidAddress(u32 addr)
 {
-	u32 lopart = addr & 0xfFFffFF;
+	const u32 lopart = addr & 0x0fffffff;
+	const u32 segment = addr >> 28;
+	if (lopart >= Ps2MemSize::MainRam && lopart < Ps2MemSize::ExposedRam &&
+		(segment == 0 || segment == 2 || segment == 3 || segment == 8 || segment == 0xa))
+	{
+		// User mirrors become available when the ELF loader maps extended RAM.
+		return vtlb_IsDirectMapped(addr);
+	}
 
 	// get rid of ee ram mirrors
 	switch (addr >> 28)

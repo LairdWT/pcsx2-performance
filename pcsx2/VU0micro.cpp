@@ -11,6 +11,26 @@
 
 using namespace R5900;
 
+// Keep legacy VU0/EE coupling and title fixes identical across both micro cores.
+u64 vu0LegacyElapsedCycles(u64 cycles)
+{
+	const s8 rate = EmuConfig.Speedhacks.EECycleRate;
+	if (EmuConfig.Speedhacks.VU0ClockRate || rate == 0 || (rate > 0 && EmuConfig.Gamefixes.VUSyncHack))
+		return cycles;
+	if (rate >= 4)
+		return cycles ? std::max<u64>(1, cycles / rate) : 0;
+	switch (std::min(static_cast<int>(rate), static_cast<int>(cycles)))
+	{
+		case -3: return static_cast<u64>(cycles * 2.0f);
+		case -2: return static_cast<u64>(cycles * 1.6666667f);
+		case -1: return static_cast<u64>(cycles * 1.3333333f);
+		case 1: return static_cast<u64>(cycles / 1.3f);
+		case 2: return static_cast<u64>(cycles / 1.8f);
+		case 3: return static_cast<u64>(cycles / 3.0f);
+		default: return cycles;
+	}
+}
+
 // This is called by the COP2 as per the CTC instruction
 void vu0ResetRegs()
 {

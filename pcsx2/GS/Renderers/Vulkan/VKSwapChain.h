@@ -67,6 +67,7 @@ public:
 
 	VkFormat GetTextureFormat() const;
 	VkResult AcquireNextImage();
+	VkResult Present(VkQueue queue, const VkPresentInfoKHR& info);
 	void ReleaseCurrentImage();
 	void ResetImageAcquireResult();
 
@@ -83,6 +84,9 @@ private:
 	static std::optional<VkSurfaceFormatKHR> SelectSurfaceFormat(VkSurfaceKHR surface);
 
 	bool CreateSwapChain();
+	bool SupportsScanoutTiming() const;
+	void StartScanoutTiming();
+	void ReadScanoutTiming();
 	void DestroySwapChain();
 	void DestroySwapChainImages();
 
@@ -93,6 +97,11 @@ private:
 		VkSemaphore available_semaphore;
 		VkSemaphore rendering_finished_semaphore;
 	};
+
+	static constexpr u32 TIMING_QUEUE_SIZE = 64;
+	std::optional<u64> m_timing_domain;
+	std::array<u64, TIMING_QUEUE_SIZE> m_submit_ticks{};
+	u64 m_present_id = 0;
 
 	WindowInfo m_window_info;
 

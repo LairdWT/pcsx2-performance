@@ -4,14 +4,18 @@
 #include "ThreadedFileReader.h"
 #include "Host.h"
 
+#include "common/Console.h"
 #include "common/Error.h"
 #include "common/HostSys.h"
 #include "common/Path.h"
 #include "common/ProgressCallback.h"
 #include "common/SmallString.h"
 #include "common/Threading.h"
+#include "common/Timer.h"
 
 #include <cstring>
+#include <limits>
+#include <new>
 
 // Make sure buffer size is bigger than the cutoff where PCSX2 emulates a seek
 // If buffers are smaller than that, we can't keep up with linear reads
@@ -24,8 +28,10 @@ ThreadedFileReader::ThreadedFileReader()
 
 ThreadedFileReader::~ThreadedFileReader()
 {
-	m_quit = true;
-	(void)std::lock_guard<std::mutex>{m_mtx};
+	{
+		std::lock_guard lock(m_mtx);
+		m_quit = true;
+	}
 	m_condition.notify_one();
 	m_readThread.join();
 	for (auto& buffer : m_buffer)
@@ -61,11 +67,17 @@ void ThreadedFileReader::Loop()
 
 	while (true)
 	{
-		while (!m_requestSize && !m_quit)
+		while (!m_requestSize && !m_warming && !m_quit)
 			m_condition.wait(lock);
 
 		if (m_quit)
 			return;
+
+		if (!m_requestSize)
+		{
+			WarmOneChunk(lock);
+			continue;
+		}
 
 		u64 requestOffset;
 		u32 requestSize;
@@ -224,6 +236,14 @@ bool ThreadedFileReader::TryCachedRead(void*& buffer, u64& offset, u32& size, co
 {
 	// Run through twice so that if m_buffer[1] contains the first half and m_buffer[0] contains the second half it still works
 	m_amtRead = 0;
+	if (size && offset <= m_warmedBytes && size <= m_warmedBytes - offset)
+	{
+		m_amtRead = static_cast<int>(CopyBlocks(buffer, m_imageCache.get() + offset, size));
+		m_cacheHitBytes += m_amtRead;
+		size = 0;
+		return true;
+	}
+
 	u64 end = 0;
 	bool allDone = false;
 	for (int i = 0; i < static_cast<int>(std::size(m_buffer) * 2); i++)
@@ -249,6 +269,85 @@ bool ThreadedFileReader::TryCachedRead(void*& buffer, u64& offset, u32& size, co
 			allDone = true;
 	}
 	return allDone;
+}
+
+bool ThreadedFileReader::IsSectorCached(u32 sector)
+{
+	const u32 size = InternalBlockSize();
+	const u64 offset = static_cast<u64>(sector) * size + m_dataoffset;
+	std::lock_guard<std::mutex> lock(m_mtx);
+	const u64 resident = std::max(m_warmedBytes, GetDecodedPrecacheBytes());
+	return size && offset <= resident && size <= resident - offset;
+}
+
+void ThreadedFileReader::StartBackgroundPrecache()
+{
+	std::lock_guard lock(m_mtx);
+	const u64 size = GetImageSize();
+	if (!size || m_imageCache)
+		return;
+
+	// Some codecs always write a full final hunk, including its padding.
+	const Chunk last = ChunkForOffset(size - 1);
+	if (last.chunkID < 0 || last.offset >= size || last.length > std::numeric_limits<u64>::max() - last.offset)
+		return;
+	const u64 capacity = std::max(size, last.offset + last.length);
+	Error error;
+	if (capacity > std::numeric_limits<size_t>::max())
+		return;
+	if (!CheckAvailableMemoryForPrecaching(capacity, &error))
+	{
+		Console.Warning("Background disc cache skipped: %s", error.GetDescription().c_str());
+		return;
+	}
+
+	m_imageCapacity = static_cast<size_t>(capacity);
+	m_imageCache.reset(new (std::nothrow) u8[m_imageCapacity]);
+	if (!m_imageCache)
+	{
+		Console.Warning("Background disc cache allocation failed.");
+		return;
+	}
+	m_imageSize = size;
+	m_warming = true;
+	m_condition.notify_one();
+}
+
+void ThreadedFileReader::WarmOneChunk(std::unique_lock<std::mutex>& lock)
+{
+	// Foreground reads and this worker share the codec. Yield after every chunk.
+	const u64 offset = m_warmedBytes;
+	const Chunk chunk = ChunkForOffset(offset);
+	int count = 0;
+	if (chunk.chunkID >= 0 && chunk.offset == offset && chunk.length && chunk.length <= m_imageCapacity - offset)
+	{
+		m_running = true;
+		lock.unlock();
+		const auto start = Common::Timer::GetCurrentValue();
+		count = ReadChunk(m_imageCache.get() + offset, chunk.chunkID);
+		const auto elapsed = Common::Timer::GetCurrentValue() - start;
+		lock.lock();
+		m_warmReadTicks += elapsed;
+		m_running = false;
+		m_condition.notify_all();
+	}
+
+	const u64 needed = std::min<u64>(chunk.length, m_imageSize - offset);
+	if (count <= 0 || static_cast<u64>(count) < needed)
+	{
+		Console.Warning("Background disc read stopped at byte %llu.", static_cast<unsigned long long>(offset));
+		m_warming = false;
+	}
+	else
+	{
+		m_warmedBytes += needed;
+		if (m_warmedBytes == m_imageSize)
+		{
+			m_warming = false;
+			Console.WriteLn("Background disc cache ready (%.1f MiB, %.1f ms reading and decoding).",
+				static_cast<double>(m_imageSize) / Size1MiB, Common::Timer::ConvertValueToMilliseconds(m_warmReadTicks));
+		}
+	}
 }
 
 bool ThreadedFileReader::Precache(ProgressCallback* progress, Error* error)
@@ -291,6 +390,8 @@ bool ThreadedFileReader::Open(std::string filename, Error* error)
 
 int ThreadedFileReader::ReadSync(void* pBuffer, u32 sector, u32 count)
 {
+	if (m_imageCache && m_requestPtr.load(std::memory_order_acquire))
+		CancelRead();
 	u32 blocksize = InternalBlockSize();
 	u64 offset = (u64)sector * (u64)blocksize + m_dataoffset;
 	u32 size = count * blocksize;
@@ -338,13 +439,23 @@ void ThreadedFileReader::CancelAndWaitUntilStopped(void)
 	// Prevent the last request being picked up, if there was one.
 	// m_requestCancelled just stops the current decompress.
 	m_requestSize = 0;
+	m_warming = false;
 
 	while (m_running)
 		m_condition.wait(lock);
+	// A request queued while the worker was warming may never have started.
+	if (m_requestPtr.load(std::memory_order_relaxed))
+	{
+		m_amtRead = 0;
+		m_requestPtr.store(nullptr, std::memory_order_release);
+		m_condition.notify_all();
+	}
 }
 
 void ThreadedFileReader::BeginRead(void* pBuffer, u32 sector, u32 count)
 {
+	if (m_imageCache && m_requestPtr.load(std::memory_order_acquire))
+		CancelRead();
 	s32 blocksize = InternalBlockSize();
 	u64 offset = (u64)sector * (u64)blocksize + m_dataoffset;
 	u32 size = count * blocksize;
@@ -395,6 +506,15 @@ void ThreadedFileReader::Close(void)
 	CancelAndWaitUntilStopped();
 	for (auto& buf : m_buffer)
 		buf.size.store(0, std::memory_order_relaxed);
+	if (m_imageCache)
+	{
+		Console.WriteLn("Background disc cache closed (%.1f MiB warmed, %.1f MiB served).",
+			static_cast<double>(m_warmedBytes) / Size1MiB, static_cast<double>(m_cacheHitBytes) / Size1MiB);
+		m_imageCache.reset();
+		m_warmedBytes = 0;
+		m_cacheHitBytes = 0;
+		m_warmReadTicks = 0;
+	}
 	Close2();
 }
 

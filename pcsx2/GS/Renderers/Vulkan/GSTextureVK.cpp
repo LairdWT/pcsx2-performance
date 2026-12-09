@@ -954,6 +954,9 @@ void GSDownloadTextureVK::CopyFromTexture(
 	pxAssert(src_level < static_cast<u32>(vkTex->GetMipmapLevels()));
 	pxAssert((drc.left == 0 && drc.top == 0) || !use_transfer_pitch);
 
+	if (drc.rempty())
+		return;
+
 	u32 copy_offset, copy_size, copy_rows;
 	m_current_pitch = GetTransferPitch(use_transfer_pitch ? static_cast<u32>(drc.width()) : m_width,
 		GSDeviceVK::GetInstance()->GetBufferCopyRowPitchAlignment());
@@ -1003,6 +1006,7 @@ void GSDownloadTextureVK::CopyFromTexture(
 	buffer_info.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	buffer_info.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	buffer_info.buffer = m_buffer;
+	buffer_info.offset = copy_offset;
 	buffer_info.size = copy_size;
 
 	VkDependencyInfo barrier_info = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -1017,19 +1021,25 @@ void GSDownloadTextureVK::CopyFromTexture(
 	}
 
 	m_copy_fence_counter = GSDeviceVK::GetInstance()->GetCurrentFenceCounter();
-	m_needs_cache_invalidate = true;
+	m_invalidate_begin = std::min<VkDeviceSize>(m_invalidate_begin, copy_offset);
+	m_invalidate_end = std::max(m_invalidate_end, VkDeviceSize(copy_offset) + copy_size);
 	m_needs_flush = true;
 }
 
 bool GSDownloadTextureVK::Map(const GSVector4i& read_rc)
 {
 	// Always mapped, but we might need to invalidate the cache.
-	if (m_needs_cache_invalidate)
+	if (m_invalidate_begin < m_invalidate_end)
 	{
-		u32 copy_offset, copy_size, copy_rows;
-		GetTransferSize(read_rc, &copy_offset, &copy_size, &copy_rows);
-		vmaInvalidateAllocation(GSDeviceVK::GetInstance()->GetAllocator(), m_allocation, copy_offset, copy_size);
-		m_needs_cache_invalidate = false;
+		const VkResult result = vmaInvalidateAllocation(GSDeviceVK::GetInstance()->GetAllocator(), m_allocation,
+			m_invalidate_begin, m_invalidate_end - m_invalidate_begin);
+		if (result != VK_SUCCESS)
+		{
+			LOG_VULKAN_ERROR(result, "vmaInvalidateAllocation() failed");
+			return false;
+		}
+		m_invalidate_begin = VK_WHOLE_SIZE;
+		m_invalidate_end = 0;
 	}
 
 	return true;

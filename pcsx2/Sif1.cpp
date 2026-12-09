@@ -13,6 +13,108 @@ _sif sif1;
 static bool done = false;
 static bool sif1_dma_stall = false;
 
+namespace
+{
+	int PendingEEWriteWords()
+	{
+		if (sif1ch.qwc != 0)
+		{
+			return 4;
+		}
+		// A forwarded chain tag contributes only its upper 64 bits.
+		const bool forwards_tag = !sif1.ee.end && sif1ch.chcr.MOD != NORMAL_MODE && sif1ch.chcr.TTE;
+		return forwards_tag ? 2 : 0;
+	}
+
+	int MinimumIOPReadWords()
+	{
+		return sif1.iop.counter > 0 ? std::min(sif1.iop.counter, 4) : 4;
+	}
+
+	struct Sif1Window
+	{
+		u64 producer_space_cycles = 0;
+		u64 consumer_payload_cycles = 0;
+		u64 consumer_tag_cycles = 0;
+		u64 stall_address_cycles = 0;
+		u64 observed_cycles = 0;
+		u64 written_words = 0;
+		u64 read_words = 0;
+		u32 written_tags = 0;
+		u32 read_tags = 0;
+		u32 ee_irqs = 0;
+		u32 iop_irqs = 0;
+		s32 start_words = 0;
+		s32 peak_words = 0;
+	};
+
+	Sif1Window s_flow;
+	u64 s_flow_cycle = 0;
+	bool s_flow_started = false;
+	bool s_wait_space = false;
+	bool s_wait_payload = false;
+	bool s_wait_tag = false;
+	bool s_wait_address = false;
+
+	void AdvanceFlowClock()
+	{
+		const u64 now = cpuRegs.cycle;
+		if (s_flow_started)
+		{
+			const u64 delta = now - s_flow_cycle;
+			s_flow.observed_cycles += delta;
+			s_flow.producer_space_cycles += s_wait_space ? delta : 0;
+			s_flow.consumer_payload_cycles += s_wait_payload ? delta : 0;
+			s_flow.consumer_tag_cycles += s_wait_tag ? delta : 0;
+			s_flow.stall_address_cycles += s_wait_address ? delta : 0;
+		}
+		else
+		{
+			s_flow.start_words = sif1.fifo.size;
+			s_flow.peak_words = sif1.fifo.size;
+			s_flow_started = true;
+		}
+		s_flow_cycle = now;
+	}
+
+	void RecordFifoWaits()
+	{
+		const bool ee_active = sif1.ee.busy && sif1ch.chcr.STR;
+		s_wait_address = ee_active && sif1_dma_stall;
+		s_wait_space = ee_active && !s_wait_address && sif1.fifo.sif_free() < PendingEEWriteWords();
+		const bool lacks_input = sif1.iop.busy && sif1.fifo.size < MinimumIOPReadWords();
+		s_wait_payload = lacks_input && sif1.iop.counter > 0;
+		s_wait_tag = lacks_input && !sif1.iop.end && sif1.iop.counter == 0;
+	}
+}
+
+void DmaProfile::ResetSif1()
+{
+	s_flow = {};
+	s_flow_started = false;
+	s_wait_space = false;
+	s_wait_payload = false;
+	s_wait_tag = false;
+	s_wait_address = false;
+}
+
+void DmaProfile::SampleSif1(u32 frame, bool end_window)
+{
+	AdvanceFlowClock();
+	RecordFifoWaits();
+	if (end_window)
+	{
+		Console.WriteLnFmt("SIF1 flow end_frame={} ee_cycles={} space={} payload_wait={} tag_wait={} address_wait={} "
+			"start_words={} end_words={} peak_words={} written_words={} read_words={} forwarded_tags={} read_tags={} ee_irqs={} iop_irqs={}",
+			frame, s_flow.observed_cycles, s_flow.producer_space_cycles, s_flow.consumer_payload_cycles, s_flow.consumer_tag_cycles,
+			s_flow.stall_address_cycles, s_flow.start_words, sif1.fifo.size, s_flow.peak_words, s_flow.written_words, s_flow.read_words,
+			s_flow.written_tags, s_flow.read_tags, s_flow.ee_irqs, s_flow.iop_irqs);
+		s_flow = {};
+		s_flow.start_words = sif1.fifo.size;
+		s_flow.peak_words = sif1.fifo.size;
+	}
+}
+
 static PCSX2_FORCE_INLINE void Sif1Init()
 {
 	SIF_LOG("SIF1 DMA start...");
@@ -39,6 +141,12 @@ static PCSX2_FORCE_INLINE bool WriteEEtoFifo()
 	}
 
 	sif1.fifo.write((u32*)ptag, writeSize << 2);
+	if (DmaProfile::enabled)
+	{
+		DmaProfile::Payload(DMAC_SIF1, writeSize * 16);
+		s_flow.written_words += writeSize * 4;
+		s_flow.peak_words = std::max(s_flow.peak_words, sif1.fifo.size);
+	}
 
 	sif1ch.madr += writeSize << 4;
 	hwDmacSrcTadrInc(sif1ch);
@@ -59,6 +167,10 @@ static PCSX2_FORCE_INLINE bool WriteFifoToIOP()
 	SIF_LOG("Sif 1 IOP doing transfer %04X to %08X", readSize, HW_DMA10_MADR);
 
 	sif1.fifo.read((u32*)iopPhysMem(hw_dma10.madr), readSize);
+	if (DmaProfile::enabled)
+	{
+		s_flow.read_words += readSize;
+	}
 	psxCpu->Clear(hw_dma10.madr, readSize);
 	hw_dma10.madr += readSize << 2;
 	sif1.iop.cycles += readSize >> 2; // fixme: should be >> 4
@@ -86,6 +198,11 @@ static PCSX2_FORCE_INLINE bool ProcessEETag()
 	{
 		Console.WriteLn("SIF1 TTE");
 		sif1.fifo.write((u32*)ptag + 2, 2);
+		if (DmaProfile::enabled)
+		{
+			++s_flow.written_tags;
+			s_flow.peak_words = std::max(s_flow.peak_words, sif1.fifo.size);
+		}
 	}
 
 	SIF_LOG("%s", ptag->tag_to_str().c_str());
@@ -107,6 +224,10 @@ static PCSX2_FORCE_INLINE bool SIFIOPReadTag()
 {
 	// Read a tag.
 	sif1.fifo.read((u32*)&sif1.iop.data, 4);
+	if (DmaProfile::enabled)
+	{
+		++s_flow.read_tags;
+	}
 	//sif1words = (sif1words + 3) & 0xfffffffc; // Round up to nearest 4.
 	SIF_LOG("SIF 1 IOP: dest chain tag madr:%08X wc:%04X id:%X irq:%d",
 		sif1data & 0xffffff, sif1words, sif1tag.ID, sif1tag.IRQ);
@@ -220,10 +341,7 @@ static PCSX2_FORCE_INLINE void HandleEETransfer()
 			}
 			//DevCon.Warning("SIF1 stall control Not Implemented"); // STD == fromSIF1
 		}
-		if (sif1.fifo.sif_free() > 0)
-		{
-			WriteEEtoFifo();
-		}
+		WriteEEtoFifo();
 	}
 }
 
@@ -262,10 +380,30 @@ static PCSX2_FORCE_INLINE void Sif1End()
 	DMA_LOG("SIF1 DMA End");
 }
 
+static bool CanServiceSif1EE()
+{
+	if (!sif1ch.chcr.STR)
+	{
+		return true;
+	}
+	const bool chain_finished = sif1.ee.end && sif1ch.qwc == 0;
+	if (chain_finished)
+	{
+		return true;
+	}
+	// Other tag and normal-mode work keeps its existing one-free-word admission rule.
+	return sif1.fifo.sif_free() >= std::max(1, PendingEEWriteWords());
+}
+
 // Transfer EE to IOP, putting data in the fifo as an intermediate step.
 PCSX2_FORCE_INLINE void SIF1Dma()
 {
 	int BusyCheck = 0;
+	if (DmaProfile::enabled)
+	{
+		AdvanceFlowClock();
+		RecordFifoWaits();
+	}
 
 	if (sif1_dma_stall)
 	{
@@ -284,7 +422,7 @@ PCSX2_FORCE_INLINE void SIF1Dma()
 
 		if (sif1.ee.busy && !sif1_dma_stall)
 		{
-			if (sif1.fifo.sif_free() > 0 || (sif1.ee.end && sif1ch.qwc == 0))
+			if (CanServiceSif1EE())
 			{
 				BusyCheck++;
 				HandleEETransfer();
@@ -293,7 +431,8 @@ PCSX2_FORCE_INLINE void SIF1Dma()
 
 		if (sif1.iop.busy)
 		{
-			if (sif1.fifo.size >= 4 || (sif1.iop.end && sif1.iop.counter == 0))
+			// Payload may end with fewer words than an IOP tag requires.
+			if (sif1.fifo.size >= MinimumIOPReadWords() || (sif1.iop.end && sif1.iop.counter == 0))
 			{
 				BusyCheck++;
 				HandleIOPTransfer();
@@ -302,17 +441,29 @@ PCSX2_FORCE_INLINE void SIF1Dma()
 
 	} while (/*!done &&*/ BusyCheck > 0);
 
+	if (DmaProfile::enabled)
+	{
+		RecordFifoWaits();
+	}
 	Sif1End();
 }
 
 PCSX2_FORCE_INLINE void sif1Interrupt()
 {
+	if (DmaProfile::enabled)
+	{
+		++s_flow.iop_irqs;
+	}
 	HW_DMA10_CHCR &= ~0x01000000; //reset TR flag
 	psxDmaInterrupt2(3);
 }
 
 PCSX2_FORCE_INLINE void EEsif1Interrupt()
 {
+	if (DmaProfile::enabled)
+	{
+		++s_flow.ee_irqs;
+	}
 	hwDmacIrq(DMAC_SIF1);
 	sif1ch.chcr.STR = false;
 }

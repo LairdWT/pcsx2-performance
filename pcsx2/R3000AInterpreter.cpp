@@ -239,7 +239,13 @@ static PCSX2_FORCE_INLINE void execI()
 	PSXCPU_LOG("%s", disR3000AF(psxRegs.code, psxRegs.pc));
 
 	psxRegs.pc += 4;
-	psxRegs.cycle++;
+	if (EmuConfig.Speedhacks.IOPClockRate == 0 || (psxHu32(HW_ICFG) & 8))
+		psxRegs.cycle++;
+	else if (++iopClockPhase >= Pcsx2Config::SpeedhackOptions::ProcessorClockMultiplier(EmuConfig.Speedhacks.IOPClockRate))
+	{
+		iopClockPhase = 0;
+		psxRegs.cycle++;
+	}
 
 	psxBSC[psxRegs.code >> 26]();
 }

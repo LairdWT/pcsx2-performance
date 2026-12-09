@@ -25,6 +25,7 @@ public:
 
 	void Close2(void) override;
 	uint GetBlockCount(void) const override;
+	u64 GetImageSize() const override { return file_size; }
 
 private:
 	bool ParseTOC(u64* out_frame_count);

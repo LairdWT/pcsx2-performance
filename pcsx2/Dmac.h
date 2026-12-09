@@ -622,6 +622,20 @@ extern void FireMFIFOEmpty();
 extern bool hwMFIFOWrite(u32 addr, const u128* data, uint size_qwc);
 extern void hwMFIFOResume();
 extern void hwDmacSrcTadrInc(DMACh& dma);
+
+// EE-thread measurements enabled by PCSX2_DMA_PROFILE=1.
+namespace DmaProfile
+{
+	enum class Block { PathBusy, FifoFull, VuBusy };
+	extern bool enabled;
+	void Reset();
+	void Vsync(u32 frame);
+	void ResetSif1();
+	void SampleSif1(u32 frame, bool end_window);
+	void Dispatch(u32 event);
+	void Payload(u32 event, u32 bytes);
+	void Blocked(u32 event, Block reason);
+}
 extern bool hwDmacSrcChainWithStack(DMACh& dma, int id);
 extern bool hwDmacSrcChain(DMACh& dma, int id);
 

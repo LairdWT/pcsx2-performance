@@ -1528,6 +1528,9 @@ protected:
 	GSTexture* m_weavebob = nullptr;
 	GSTexture* m_blend = nullptr;
 	GSTexture* m_mad = nullptr;
+	GSVector2i m_mad_output_size{0, 0};
+	int m_mad_index = 0;
+	int m_mad_fields = 0;
 	GSTexture* m_target_tmp = nullptr;
 	GSTexture* m_current = nullptr;
 	GSTexture* m_cas = nullptr;
@@ -1541,6 +1544,8 @@ protected:
 	virtual GSTexture* CreateSurface(GSTexture::Usage usage, int width, int height, int levels, GSTexture::Format format) = 0;
 
 	virtual void DoMerge(GSTexture* sTex[3], GSVector4* sRect, GSTexture* dTex, GSVector4* dRect, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c, const Filter filter) = 0;
+	virtual bool DoMergeDisplayField(GSTexture* source, const GSVector4& src, const GSVector4& dst, GSTexture* history,
+		const GSVector2i& size, int index, u32 background) { return false; }
 	virtual void DoInterlace(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect, ShaderInterlace shader, Filter filter, const InterlaceConstantBuffer& cb) = 0;
 	virtual void DoFXAA(GSTexture* sTex, GSTexture* dTex) = 0;
 	virtual void DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[4]) = 0;
@@ -1604,6 +1609,13 @@ public:
 	/// Returns the maximum number of mipmap levels for a given texture size.
 	static int GetMipmapLevelsForSize(int width, int height);
 
+	struct LocalMemoryBudget
+	{
+		u64 usage;
+		u64 budget;
+	};
+	virtual std::optional<LocalMemoryBudget> GetLocalMemoryBudget() const { return std::nullopt; }
+
 	PCSX2_FORCE_INLINE u64 GetPoolMemoryUsage() const { return m_pool_memory_usage; }
 
 	PCSX2_FORCE_INLINE FeatureSupport Features() const { return m_features; }
@@ -1618,7 +1630,7 @@ public:
 	PCSX2_FORCE_INLINE bool IsPresentThrottleAllowed() const { return m_allow_present_throttle; }
 
 	PCSX2_FORCE_INLINE GSTexture* GetCurrent() const { return m_current; }
-	PCSX2_FORCE_INLINE GSTexture* GetMAD() const { return m_mad; }
+	void ClearMADHistory();
 
 	void Recycle(GSTexture* t);
 
@@ -1735,8 +1747,8 @@ public:
 	/// The provided list should be sorted by texture, the implementations only check if it's the same as the last.
 	virtual void DrawMultiStretchRects(const MultiStretchRect* rects, u32 num_rects, GSTexture* dTex, ShaderConvertSelector shader = ShaderConvert::COPY);
 
-	/// Sorts a MultiStretchRect list for optimal batching.
-	static void SortMultiStretchRects(MultiStretchRect* rects, u32 num_rects);
+	/// Batch disjoint copies by source and filter. A preload must precede any overlays.
+	static void SortMultiStretchRects(MultiStretchRect* rects, u32 num_rects, GSTexture* preload);
 
 	/// Updates a GPU CLUT texture from a source texture.
 	virtual void UpdateCLUTTexture(GSTexture* sTex, float sScale, u32 offsetX, u32 offsetY, GSTexture* dTex, u32 dOffset, u32 dSize) = 0;
@@ -1752,8 +1764,15 @@ public:
 	virtual void ClearSamplerCache() = 0;
 
 	void ClearCurrent();
-	void Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const GSVector2i& fs, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c);
-	void Interlace(const GSVector2i& ds, int field, int mode, float yoffset);
+	struct InterlaceOptions
+	{
+		int field;
+		int mode;
+		float yoffset;
+		int native_height;
+	};
+	void Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const GSVector2i& fs,
+		const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c, std::optional<InterlaceOptions> interlace);
 	void FXAA();
 	void ShadeBoost();
 	void Resize(int width, int height);

@@ -1572,14 +1572,16 @@ void SaveStateSelectorUI::InitializeListEntry(const std::string& serial, u32 crc
 	li->summary = GetSaveStateTimestampSummary(sd.ModificationTime);
 	li->filename = Path::GetFileName(path);
 
-	u32 screenshot_width, screenshot_height;
-	std::vector<u32> screenshot_pixels;
-	if (SaveState_ReadScreenshot(path, &screenshot_width, &screenshot_height, &screenshot_pixels))
+	const std::optional<SaveStateScreenshotData> screenshot = SaveState_ReadScreenshot(path);
+	if (screenshot.has_value())
 	{
+		const int screenshot_width = static_cast<int>(screenshot->width);
+		const int screenshot_height = static_cast<int>(screenshot->height);
+		const int screenshot_pitch = static_cast<int>(sizeof(u32) * static_cast<size_t>(screenshot->width));
 		li->preview_texture =
 			std::unique_ptr<GSTexture>(g_gs_device->CreateTexture(screenshot_width, screenshot_height, 1, GSTexture::Format::Color));
 		if (!li->preview_texture || !li->preview_texture->Update(GSVector4i(0, 0, screenshot_width, screenshot_height),
-										screenshot_pixels.data(), sizeof(u32) * screenshot_width))
+										screenshot->pixels.data(), screenshot_pitch))
 		{
 			Console.Error("Failed to upload save state image to GPU");
 			if (li->preview_texture)

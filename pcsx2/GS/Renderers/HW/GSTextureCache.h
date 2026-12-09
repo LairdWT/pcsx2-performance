@@ -22,7 +22,7 @@ class GSTextureCache
 public:
 	friend GSHwHack;
 
-	enum
+	enum : u8
 	{
 		RenderTarget,
 		DepthStencil
@@ -32,20 +32,20 @@ public:
 
 	constexpr static GSVector4 FullSrcRect = GSVector4::cxpr(0.0f, 0.0f, 1.0f, 1.0f);
 
-	constexpr static bool CheckOverlap(const u32 a_bp, const u32 a_bp_end, const u32 b_bp, const u32 b_bp_end) noexcept
+	constexpr static bool CheckOverlap(const u32 a_bp, const u32 first_block_range_end, const u32 second_block_range_start, const u32 b_bp_end) noexcept
 	{
-		u32 b_bp_start_synced = b_bp;
+		u32 b_bp_start_synced = second_block_range_start;
 		u32 b_bp_end_synced = b_bp_end;
 
 		// Check for wrapping
-		if (a_bp_end > GS_MAX_BLOCKS && b_bp_end < a_bp)
+		if (first_block_range_end > GS_MAX_BLOCKS && b_bp_end < a_bp)
 		{
 			b_bp_start_synced += GS_MAX_BLOCKS;
 			b_bp_end_synced += GS_MAX_BLOCKS;
 		}
 
-		const bool valid = a_bp <= a_bp_end && b_bp_start_synced <= b_bp_end_synced;
-		const bool overlap = a_bp <= b_bp_end_synced && a_bp_end >= b_bp_start_synced;
+		const bool valid = a_bp <= first_block_range_end && b_bp_start_synced <= b_bp_end_synced;
+		const bool overlap = a_bp <= b_bp_end_synced && first_block_range_end >= b_bp_start_synced;
 		return valid && overlap;
 	}
 
@@ -54,19 +54,19 @@ public:
 		u64 bits;
 
 		bool HasX() const { return static_cast<u32>(bits) != 0; }
-		bool HasY() const { return static_cast<u32>(bits >> 32) != 0; }
+		bool HasY() const { return static_cast<u32>(bits >> 32u) != 0; }
 		bool HasEither() const { return (bits != 0); }
 
 		void ClearX() { bits &= ~0xFFFFFFFFULL; }
 		void ClearY() { bits &= 0xFFFFFFFFULL; }
 
-		void SetX(s32 min, s32 max) { bits |= (static_cast<u64>(static_cast<u16>(min)) | (static_cast<u64>(static_cast<u16>(max) << 16))); }
-		void SetY(s32 min, s32 max) { bits |= ((static_cast<u64>(static_cast<u16>(min)) << 32) | (static_cast<u64>(static_cast<u16>(max)) << 48)); }
+		void SetX(s32 min, s32 max) { bits |= (static_cast<u64>(static_cast<u16>(min)) | (static_cast<u64>(static_cast<u16>(max)) << 16u)); }
+		void SetY(s32 min, s32 max) { bits |= ((static_cast<u64>(static_cast<u16>(min)) << 32u) | (static_cast<u64>(static_cast<u16>(max)) << 48u)); }
 
 		s32 GetMinX() const { return static_cast<s16>(bits); }
-		s32 GetMaxX() const { return static_cast<s16>((bits >> 16) & 0xFFFFu); }
-		s32 GetMinY() const { return static_cast<s16>((bits >> 32) & 0xFFFFu); }
-		s32 GetMaxY() const { return static_cast<s16>(bits >> 48); }
+		s32 GetMaxX() const { return static_cast<s16>((bits >> 16u) & 0xFFFFu); }
+		s32 GetMinY() const { return static_cast<s16>((bits >> 32u) & 0xFFFFu); }
+		s32 GetMaxY() const { return static_cast<s16>(bits >> 48u); }
 
 		s32 GetWidth() const { return (GetMaxX() - GetMinX()); }
 		s32 GetHeight() const { return (GetMaxY() - GetMinY()); }
@@ -133,17 +133,28 @@ public:
 		std::pair<u8, u8> alpha_minmax;
 		bool valid_alpha_minmax;
 		bool is_replacement;
+		bool reused = false;
 	};
 
 	using HashCacheMap = std::unordered_map<HashCacheKey, HashCacheEntry, HashCacheKeyHash>;
+
+	struct SurfaceOverlapParams
+	{
+		u32 first_range_start;
+		u32 first_range_end;
+		u32 compared_base_block;
+		u32 compared_buffer_width;
+		u32 compared_pixel_storage_mode;
+		GSVector4i compared_rect;
+	};
 
 	class Surface : public GSAlignedClass<32>
 	{
 	protected:
 		Surface();
-		~Surface();
+		~Surface() = default;
 
-		bool OverlapsHelper(u32 start_block0, u32 end_block0, u32 bp, u32 bw, u32 psm, const GSVector4i& rect) const;
+		bool OverlapsHelper(const SurfaceOverlapParams& params) const;
 
 	public:
 		GSTexture* m_texture = nullptr;
@@ -231,6 +242,36 @@ public:
 		GSVector4i rect_since;
 	};
 
+	struct TargetCreateParams
+	{
+		GIFRegTEX0 texture_register;
+		GSVector2i unscaled_size;
+		float scale;
+		int target_type;
+		bool clear;
+	};
+
+	struct TargetValidChannelParams
+	{
+		u32 pixel_storage_mode;
+		u32 framebuffer_mask;
+	};
+
+	enum class TargetOldTextureDisposition : u8
+	{
+		Recycle,
+		Delete,
+		Keep
+	};
+
+	struct TargetResizeParams
+	{
+		GSVector2i unscaled_size;
+		bool require_new_rect = false;
+		GSVector4i new_rect = GSVector4i::zero();
+		TargetOldTextureDisposition old_texture_disposition = TargetOldTextureDisposition::Recycle;
+	};
+
 	class Target : public Surface
 	{
 	public:
@@ -260,7 +301,7 @@ public:
 		Target(GIFRegTEX0 TEX0, int type, const GSVector2i& unscaled_size, float scale, GSTexture* texture);
 		~Target();
 
-		static Target* Create(GIFRegTEX0 TEX0, int w, int h, float scale, int type, bool clear);
+		static Target* Create(const TargetCreateParams& params);
 
 		bool OverlapsValid(u32 bp, u32 bw, u32 psm, const GSVector4i& rect) const;
 
@@ -282,10 +323,10 @@ public:
 		void UpdateIfDirtyIntersects(const GSVector4i& rc);
 
 		/// Updates the valid alpha flag, based on PSM and fbmsk.
-		void UpdateValidChannels(u32 psm, u32 fbmsk);
+		void UpdateValidChannels(const TargetValidChannelParams& params);
 
 		/// Resizes target texture, DOES NOT RESCALE.
-		bool ResizeTexture(int new_unscaled_width, int new_unscaled_height, bool recycle_old = true, bool require_new_rect = false, GSVector4i new_rect = GSVector4i::zero(), bool keep_old = false);
+		bool ResizeTexture(const TargetResizeParams& params);
 
 	private:
 		void UpdateTextureDebugName();
@@ -293,6 +334,13 @@ public:
 
 	class Source : public Surface
 	{
+		struct SourceFlushParams
+		{
+			u32 rectangle_count;
+			int layer;
+			const GSOffset& offset;
+		};
+
 		struct
 		{
 			GSVector4i* rect;
@@ -302,7 +350,7 @@ public:
 		void PreloadLevel(int level);
 
 		void Write(const GSVector4i& r, int layer, const GSOffset& off);
-		void Flush(u32 count, int layer, const GSOffset& off);
+		void Flush(const SourceFlushParams& params);
 
 	public:
 		HashCacheEntry* m_from_hash_cache = nullptr;
@@ -373,6 +421,12 @@ public:
 		void Clear(); // Clears m_maps, thus deletes Palette objects
 	};
 
+	struct SourceTextureSwapParams
+	{
+		GSTexture* previous_texture;
+		GSTexture* replacement_texture;
+	};
+
 	class SourceMap
 	{
 	public:
@@ -380,7 +434,7 @@ public:
 		std::array<FastList<Source*>, GS_MAX_PAGES> m_map;
 
 		void Add(Source* s, const GIFRegTEX0& TEX0);
-		void SwapTexture(GSTexture* old_tex, GSTexture* new_tex);
+		void SwapTexture(const SourceTextureSwapParams& params);
 		void RemoveAll();
 		void RemoveAt(Source* s);
 	};
@@ -441,6 +495,17 @@ protected:
 	HashCacheMap m_hash_cache;
 	u64 m_hash_cache_memory_usage = 0;
 	u64 m_hash_cache_replacement_memory_usage = 0;
+	std::optional<u64> m_hash_cache_budget;
+	u32 m_budget_sample_countdown = 0;
+	struct
+	{
+		u64 samples = 0;
+		u64 peak_cache_bytes = 0;
+		u64 min_cache_budget = 0;
+		u64 late_hits = 0;
+		u64 rejected = 0;
+		u64 pressure_evictions = 0;
+	} m_adaptive_stats;
 
 	FastList<Target*> m_dst[2];
 	FastList<TargetHeightElem> m_target_heights;
@@ -454,6 +519,14 @@ protected:
 	constexpr static size_t S_SURFACE_OFFSET_CACHE_MAX_SIZE = std::numeric_limits<u16>::max();
 	std::unordered_map<SurfaceOffsetKey, SurfaceOffset, SurfaceOffsetKeyHash, SurfaceOffsetKeyEqual> m_surface_offset_cache;
 
+	struct PrivateColorImage
+	{
+		std::shared_ptr<Palette> palette;
+		std::unique_ptr<GSTexture> texture;
+	};
+	std::array<PrivateColorImage, 2> m_private_color_images;
+	std::unique_ptr<GSTexture> m_private_index_image;
+	u64 m_private_index_generation = 0;
 	Source* m_temporary_source = nullptr; // invalidated after the draw
 	GSTexture* m_temporary_z = nullptr; // invalidated after the draw
 	TempZAddress m_temporary_z_info;
@@ -478,10 +551,10 @@ protected:
 	bool PrepareDownloadTexture(u32 width, u32 height, GSTexture::Format format, std::unique_ptr<GSDownloadTexture>* tex);
 
 	HashCacheEntry* LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region);
-	HashCacheMap::iterator RemoveFromHashCache(HashCacheMap::iterator it);
-	void AgeHashCache();
+	HashCacheMap::iterator RemoveFromHashCache(HashCacheMap::iterator it, bool release);
+	void AgeHashCache(bool advance_age = true);
 
-	static void PreloadTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region, GSLocalMemory& mem, bool paltex, GSTexture* tex, u32 level, std::pair<u8, u8>* alpha_minmax);
+	static void PreloadTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region, GSLocalMemory& mem, bool paltex, GSTexture* tex, int level, std::pair<u8, u8>* alpha_minmax);
 	static HashType HashTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region);
 
 	// TODO: virtual void Write(Source* s, const GSVector4i& r) = 0;
@@ -510,6 +583,8 @@ public:
 
 	PCSX2_FORCE_INLINE u64 GetHashCacheMemoryUsage() const { return m_hash_cache_memory_usage; }
 	PCSX2_FORCE_INLINE u64 GetHashCacheReplacementMemoryUsage() const { return m_hash_cache_replacement_memory_usage; }
+	void UpdateHashCacheBudget();
+	const std::optional<u64>& GetHashCacheBudget() const { return m_hash_cache_budget; }
 	PCSX2_FORCE_INLINE u64 GetTotalHashCacheMemoryUsage() const { return (m_hash_cache_memory_usage + m_hash_cache_replacement_memory_usage); }
 	PCSX2_FORCE_INLINE u64 GetSourceMemoryUsage() const { return m_source_memory_usage; }
 	PCSX2_FORCE_INLINE u64 GetTargetMemoryUsage() const { return m_target_memory_usage; }
@@ -522,18 +597,22 @@ public:
 	void ResizeTarget(Target* t, GSVector4i rect, u32 tbp, u32 psm, u32 tbw);
 	static bool FullRectDirty(Target* target, u32 rgba_mask);
 	static bool FullRectDirty(Target* target);
-	bool CanTranslate(u32 bp, u32 bw, u32 spsm, GSVector4i r, u32 dbp, u32 dpsm, u32 dbw);
-	GSVector4i TranslateAlignedRectByPage(u32 tbp, u32 tebp, u32 tbw, u32 tpsm, GSVector4i t_r, u32 sbp, u32 spsm, u32 sbw, GSVector4i src_r, bool is_invalidation = false);
+	bool CanTranslate(u32 bp, u32 bw, u32 can_translate_source_pixel_storage_mode, GSVector4i r, u32 dbp,
+		u32 can_translate_destination_pixel_storage_mode, u32 dbw);
+	GSVector4i TranslateAlignedRectByPage(u32 tbp, u32 tebp, u32 aligned_translation_target_buffer_width, u32 tpsm,
+		GSVector4i t_r, u32 sbp, u32 aligned_translation_source_pixel_storage_mode, u32 sbw, GSVector4i src_r,
+		bool is_invalidation = false);
 	GSVector4i TranslateAlignedRectByPage(Target* t, u32 sbp, u32 spsm, u32 sbw, GSVector4i src_r, bool is_invalidation = false);
 	void DirtyRectByPage(u32 sbp, u32 spsm, u32 sbw, Target* t, GSVector4i src_r);
 	void DirtyRectByPageOld(u32 sbp, u32 spsm, u32 sbw, Target* t, GSVector4i src_r);
+	Source* LookupPrivateSource(const GSState::PrivateIndexedTexture& atlas, u64 generation, const GIFRegTEX0& tex0, const GIFRegTEXA& texa);
 	GSTexture* LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, const GSVector2i& size);
 	std::shared_ptr<Palette> LookupPaletteObject(const u32* clut, u16 pal, bool need_gs_texture);
 
 	Source* LookupSource(const bool is_color, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const GSVector2i* lod, const bool possible_shuffle, const bool linear, const GIFRegFRAME& frame, bool req_color = true, bool req_alpha = true);
 	Source* LookupDepthSource(const bool is_depth, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const bool possible_shuffle, const bool linear, const GIFRegFRAME& frame, bool req_color = true, bool req_alpha = true, bool palette = false);
 
-	Target* FindTargetOverlap(Target* target, int type, int psm);
+	Target* FindTargetOverlap(Target* target, int type, int overlap_pixel_storage_mode);
 	void CombineAlignedInsideTargets(Target* target, GSTextureCache::Source* src = nullptr);
 
 private:
@@ -549,23 +628,46 @@ public:
 
 	Target* LookupDisplayTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, bool is_feedback);
 
-	Target* LookupDrawTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, int type, bool used = true, u32 fbmask = 0,
+	Target* LookupDrawTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, int draw_target_type, bool used = true, u32 fbmask = 0,
 		bool preload = GSConfig.PreloadFrameWithGSData, bool preserve_rgb = true, bool preserve_alpha = true,
 		const GSVector4i draw_rc = GSVector4i::zero(), bool is_shuffle = false, bool possible_clear = false, bool preserve_scale = false, GSTextureCache::Source* src = nullptr, GSTextureCache::Target* ds = nullptr, int offset = -1);
 
+	struct ExactTargetLookupParams
+	{
+		u32 base_block;
+		u32 buffer_width;
+		int target_type;
+		u32 range_end_block;
+	};
+
+	struct SharedBitsTargetLookupParams
+	{
+		u32 base_block;
+		u32 pixel_storage_mode;
+	};
+
 	/// Looks up a target in the cache, and only returns it if the BP/BW match exactly.
-	Target* GetExactTarget(u32 BP, u32 BW, int type, u32 end_bp);
-	Target* GetTargetWithSharedBits(u32 BP, u32 PSM) const;
+	Target* GetExactTarget(const ExactTargetLookupParams& params);
+	Target* GetTargetWithSharedBits(const SharedBitsTargetLookupParams& params) const;
 	Target* FindOverlappingTarget(GSTextureCache::Target* target) const;
 	Target* FindOverlappingTarget(u32 BP, u32 end_bp) const;
 	Target* FindOverlappingTarget(u32 BP, u32 BW, u32 PSM, GSVector4i rc) const;
 
+	struct HeightCacheLookupParams
+	{
+		u32 base_block;
+		u32 buffer_width;
+		u32 pixel_storage_mode;
+		u32 maximum_age = std::numeric_limits<u32>::max();
+		bool move_to_front = true;
+	};
+
 	GSVector2i GetTargetSize(u32 bp, u32 fbw, u32 psm, s32 min_width, s32 min_height, bool can_expand = true);
-	bool HasTargetInHeightCache(u32 bp, u32 fbw, u32 psm, u32 max_age = std::numeric_limits<u32>::max(), bool move_front = true);
+	bool HasTargetInHeightCache(const HeightCacheLookupParams& params);
 	bool Has32BitTarget(u32 bp);
 
-	void InvalidateContainedTargets(u32 start_bp, u32 end_bp, u32 write_psm = PSMCT32, u32 write_bw = 1, u32 fb_mask = 0x00000000, bool ignore_exact = false);
-	void InvalidateVideoMemType(int type, u32 bp, u32 write_psm = PSMCT32, u32 write_fbmsk = 0, bool dirty_only = false);
+	void InvalidateContainedTargets(u32 start_bp, u32 contained_range_end_block, u32 write_psm = PSMCT32, u32 write_bw = 1, u32 write_framebuffer_mask = 0x00000000, bool ignore_exact = false);
+	void InvalidateVideoMemType(int type, u32 invalidation_base_block, u32 write_pixel_storage_mode = PSMCT32, u32 write_fbmsk = 0, bool dirty_only = false);
 	void InvalidateVideoMemSubTarget(GSTextureCache::Target* rt);
 	void InvalidateVideoMem(const GSOffset& off, const GSVector4i& r, bool target = true);
 	void InvalidateLocalMem(const GSOffset& off, const GSVector4i& r, bool full_flush = false);
@@ -578,19 +680,40 @@ public:
 		HashCacheEntry* hc_entry, bool new_texture_is_shared);
 
 	/// Converts single color value to depth using the specified shader expression.
-	static float ConvertColorToDepth(u32 c, u32 src_bpp, u32 dst_bpp);
+	static float ConvertColorToDepth(u32 c, u32 color_depth_source_bits_per_pixel, u32 dst_bpp);
 
 	/// Converts single depth value to colour using the specified shader expression.
-	static u32 ConvertDepthToColor(float d, u32 dst_bpp);
+	static u32 ConvertDepthToColor(float d, u32 depth_color_destination_bits_per_pixel);
 
 	/// Copies RGB channels from depth target to a color target.
 	bool CopyRGBFromDepthToColor(Target* dst, Target* depth_src);
 
+	struct PageMoveParams
+	{
+		u32 source_base_block;
+		u32 destination_base_block;
+		u32 buffer_width;
+		u32 pixel_storage_mode;
+		GSVector4i source_rect;
+		GSVector4i destination_rect;
+	};
+
+	struct CopyPagesParams
+	{
+		const Target* source_target;
+		u32 source_buffer_width;
+		u32 source_page_offset;
+		const Target* destination_target;
+		u32 destination_buffer_width;
+		u32 destination_page_offset;
+		u32 page_count;
+		ShaderConvert shader = ShaderConvert::COPY;
+	};
+
 	bool Move(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h);
 	bool ShuffleMove(u32 BP, u32 BW, u32 PSM, int sx, int sy, int dx, int dy, int w, int h);
-	bool PageMove(u32 SBP, u32 DBP, u32 BW, u32 PSM, int sx, int sy, int dx, int dy, int w, int h);
-	void CopyPages(Target* src, u32 sbw, u32 src_offset, Target* dst, u32 dbw, u32 dst_offset, u32 num_pages,
-		ShaderConvert shader = ShaderConvert::COPY);
+	bool PageMove(const PageMoveParams& params);
+	void CopyPages(const CopyPagesParams& params);
 
 	void IncAge();
 
@@ -602,7 +725,7 @@ public:
 	void AttachPaletteToSource(Source* s, u16 pal, bool need_gs_texture, bool update_alpha_minmax);
 	void AttachPaletteToSource(Source* s, GSTexture* gpu_clut);
 	SurfaceOffset ComputeSurfaceOffset(const GSOffset& off, const GSVector4i& r, const Target* t);
-	SurfaceOffset ComputeSurfaceOffset(const uint32_t bp, const uint32_t bw, const uint32_t psm, const GSVector4i& r, const Target* t);
+	SurfaceOffset ComputeSurfaceOffset(const SurfaceOffsetKeyElem& source, const Target* target);
 	SurfaceOffset ComputeSurfaceOffset(const SurfaceOffsetKey& sok);
 
 	/// Invalidates a temporary source, a partial copy only created from the current RT/DS for the current draw.
@@ -610,8 +733,7 @@ public:
 	void SetTemporaryZ(GSTexture* temp_z);
 	GSTexture* GetTemporaryZ();
 	TempZAddress GetTemporaryZInfo();
-	void SetTemporaryZInfo(u32 address, u32 offset, u32 rt_offset);
-	void SetTemporaryZInfo(TempZAddress address_info);
+	void SetTemporaryZInfo(const TempZAddress& address_info);
 	/// Invalidates a temporary Z, a partial copy only created from the current DS for the current draw when Z is not offset but RT is.
 	void InvalidateTemporaryZ();
 

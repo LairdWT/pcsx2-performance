@@ -1280,96 +1280,16 @@ void iFlushCall(int flushtype)
 #endif
 }
 
-// Note: scaleblockcycles() scales s_nBlockCycles respective to the EECycleRate value for manipulating the cycles of current block recompiling.
-// s_nBlockCycles is 3 bit fixed point.  Divide by 8 when done!
-// Scaling blocks under 40 cycles seems to produce countless problem, so let's try to avoid them.
-
-#define DEFAULT_SCALED_BLOCKS() (s_nBlockCycles >> 3)
-
-static u32 scaleblockcycles_calculation()
-{
-	const bool lowcycles = (s_nBlockCycles <= 40);
-	const s8 cyclerate = EmuConfig.Speedhacks.EECycleRate;
-	u32 scale_cycles = 0;
-
-	if (cyclerate == 0 || lowcycles || cyclerate < -99 || cyclerate > 3)
-		scale_cycles = DEFAULT_SCALED_BLOCKS();
-
-	else if (cyclerate > 1)
-		scale_cycles = s_nBlockCycles >> (2 + cyclerate);
-
-	else if (cyclerate == 1)
-		scale_cycles = DEFAULT_SCALED_BLOCKS() / 1.3f; // Adds a mild 30% increase in clockspeed for value 1.
-
-	else if (cyclerate == -1) // the mildest value.
-		// These values were manually tuned to yield mild speedup with high compatibility
-		scale_cycles = (s_nBlockCycles <= 80 || s_nBlockCycles > 168 ? 5 : 7) * s_nBlockCycles / 32;
-
-	else
-		scale_cycles = ((5 + (-2 * (cyclerate + 1))) * s_nBlockCycles) >> 5;
-
-	// Ensure block cycle count is never less than 1.
-	return (scale_cycles < 1) ? 1 : scale_cycles;
-}
-
 static u32 scaleblockcycles()
 {
-	const u32 scaled = scaleblockcycles_calculation();
-
-#if 0 // Enable this to get some runtime statistics about the scaling result in practice
-	static u32 scaled_overall = 0, unscaled_overall = 0;
-	if (g_resetEeScalingStats)
-	{
-		scaled_overall = unscaled_overall = 0;
-		g_resetEeScalingStats = false;
-	}
-	u32 unscaled = DEFAULT_SCALED_BLOCKS();
-	if (!unscaled) unscaled = 1;
-
-	scaled_overall += scaled;
-	unscaled_overall += unscaled;
-	float ratio = static_cast<float>(unscaled_overall) / scaled_overall;
-
-	DevCon.WriteLn(L"Unscaled overall: %d,  scaled overall: %d,  relative EE clock speed: %d %%",
-	               unscaled_overall, scaled_overall, static_cast<int>(100 * ratio));
-#endif
-
-	return scaled;
+	return ScaleEEBlockCycles(s_nBlockCycles, EmuConfig.Speedhacks.EECycleRate).elapsed;
 }
+
 u32 scaleblockcycles_clear()
 {
-	u32 scaled = scaleblockcycles_calculation();
-
-#if 0 // Enable this to get some runtime statistics about the scaling result in practice
-	static u32 scaled_overall = 0, unscaled_overall = 0;
-	if (g_resetEeScalingStats)
-	{
-		scaled_overall = unscaled_overall = 0;
-		g_resetEeScalingStats = false;
-	}
-	u32 unscaled = DEFAULT_SCALED_BLOCKS();
-	if (!unscaled) unscaled = 1;
-
-	scaled_overall += scaled;
-	unscaled_overall += unscaled;
-	float ratio = static_cast<float>(unscaled_overall) / scaled_overall;
-
-	DevCon.WriteLn(L"Unscaled overall: %d,  scaled overall: %d,  relative EE clock speed: %d %%",
-		unscaled_overall, scaled_overall, static_cast<int>(100 * ratio));
-#endif
-	const s8 cyclerate = EmuConfig.Speedhacks.EECycleRate;
-	const bool lowcycles = (s_nBlockCycles <= 40);
-
-	if (!lowcycles && cyclerate > 1)
-	{
-		s_nBlockCycles &= (0x1 << (cyclerate + 2)) - 1;
-	}
-	else
-	{
-		s_nBlockCycles &= 0x7;
-	}
-
-	return scaled;
+	const EEBlockTiming timing = ScaleEEBlockCycles(s_nBlockCycles, EmuConfig.Speedhacks.EECycleRate);
+	s_nBlockCycles = timing.remainder;
+	return timing.elapsed;
 }
 
 // Generates dynarec code for Event tests followed by a block dispatch (branch).

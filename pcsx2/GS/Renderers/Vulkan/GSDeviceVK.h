@@ -43,6 +43,7 @@ public:
 		bool vk_ext_full_screen_exclusive : 1;
 		bool vk_ext_line_rasterization : 1;
 		bool vk_swapchain_maintenance1 : 1;
+		bool vk_present_timing : 1;
 		bool vk_swapchain_maintenance1_is_khr : 1;
 		bool vk_khr_driver_properties : 1;
 		bool vk_khr_shader_non_semantic_info : 1;
@@ -55,6 +56,7 @@ public:
 	PCSX2_FORCE_INLINE VkInstance GetVulkanInstance() const { return m_instance; }
 	PCSX2_FORCE_INLINE VkPhysicalDevice GetPhysicalDevice() const { return m_physical_device; }
 	PCSX2_FORCE_INLINE VkDevice GetDevice() const { return m_device; }
+	std::optional<LocalMemoryBudget> GetLocalMemoryBudget() const override;
 	PCSX2_FORCE_INLINE VmaAllocator GetAllocator() const { return m_allocator; }
 	PCSX2_FORCE_INLINE u32 GetGraphicsQueueFamilyIndex() const { return m_graphics_queue_family_index; }
 	PCSX2_FORCE_INLINE u32 GetPresentQueueFamilyIndex() const { return m_present_queue_family_index; }
@@ -350,6 +352,7 @@ public:
 				u32 rt : 1;
 				u32 ds : 1;
 				u32 feedback_loop_flags : 3;
+				u32 independent_color_source : 1;
 			};
 
 			u32 key;
@@ -439,7 +442,8 @@ private:
 	std::vector<VkPipeline> m_convert;
 	std::array<VkPipeline, static_cast<int>(PresentShader::Count)> m_present{};
 	std::array<VkPipeline, 2> m_merge{};
-	std::array<VkPipeline, NUM_INTERLACE_SHADERS> m_interlace{};
+	static constexpr int DIRECT_FIELD_PIPELINE = NUM_INTERLACE_SHADERS;
+	std::array<VkPipeline, NUM_INTERLACE_SHADERS + 1> m_interlace{};
 	VkPipeline m_colclip_setup_pipelines[2][2] = {}; // [depth][feedback_loop]
 	VkPipeline m_colclip_finish_pipelines[2][2] = {}; // [depth][feedback_loop]
 	VkRenderPass m_primid_image_setup_render_passes[2][2] = {}; // [depth][clear]
@@ -458,7 +462,7 @@ private:
 	}
 
 	std::unordered_map<u32, VkShaderModule> m_tfx_vertex_shaders;
-	std::unordered_map<GSHWDrawConfig::PSSelector, VkShaderModule, GSHWDrawConfig::PSSelectorHash>
+	std::array<std::unordered_map<GSHWDrawConfig::PSSelector, VkShaderModule, GSHWDrawConfig::PSSelectorHash>, 2>
 		m_tfx_fragment_shaders;
 	std::unordered_map<PipelineSelector, VkPipeline, PipelineSelectorHash> m_tfx_pipelines;
 
@@ -487,6 +491,8 @@ private:
 
 	void DoMerge(GSTexture* sTex[3], GSVector4* sRect, GSTexture* dTex, GSVector4* dRect, const GSRegPMODE& PMODE,
 		const GSRegEXTBUF& EXTBUF, u32 c, const Filter filter) final;
+	bool DoMergeDisplayField(GSTexture* source, const GSVector4& src, const GSVector4& dst, GSTexture* history,
+		const GSVector2i& size, int index, u32 background) override;
 	void DoInterlace(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect,
 		ShaderInterlace shader, Filter filter, const InterlaceConstantBuffer& cb) final;
 	void DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float params[4]) final;
@@ -499,7 +505,7 @@ private:
 	void ClearSamplerCache() final;
 
 	VkShaderModule GetTFXVertexShader(GSHWDrawConfig::VSSelector sel);
-	VkShaderModule GetTFXFragmentShader(const GSHWDrawConfig::PSSelector& sel);
+	VkShaderModule GetTFXFragmentShader(const GSHWDrawConfig::PSSelector& sel, bool independent_color_source);
 	VkPipeline CreateTFXPipeline(const PipelineSelector& p);
 	VkPipeline GetTFXPipeline(const PipelineSelector& p);
 
@@ -629,7 +635,7 @@ public:
 	void IASetIndexBuffer(const void* index, size_t count);
 	void VSSetIndexBuffer(const void* index, size_t count);
 
-	void PSSetROVs(GSTexture* rt, GSTexture* ds, bool write_rt, bool write_ds);
+	void PSSetROVs(GSTexture* rt, GSTexture* ds, const GSHWDrawConfig& config);
 	void PSSetShaderResource(int i, GSTexture* sr, bool check_state, ResourceType type = ResourceType::SRV);
 	void PSSetSampler(GSHWDrawConfig::SamplerSelector sel);
 
@@ -759,6 +765,8 @@ private:
 	GSTextureVK* m_current_depth_target = nullptr;
 	VkFramebuffer m_current_framebuffer = VK_NULL_HANDLE;
 	VkRenderPass m_current_render_pass = VK_NULL_HANDLE;
+	GSVector4i m_rov_access_area = GSVector4i::zero();
+	bool m_shared_rov_interlock = false;
 	GSVector4i m_current_render_pass_area = GSVector4i::zero();
 
 	GSVector4i m_scissor = GSVector4i::zero();

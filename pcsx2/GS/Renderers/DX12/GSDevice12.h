@@ -100,6 +100,7 @@ public:
 	PCSX2_FORCE_INLINE D3D12MA::Allocator* GetAllocator() const { return m_allocator.get(); }
 
 	/// Returns the PCI vendor ID of the device, if known.
+	std::optional<LocalMemoryBudget> GetLocalMemoryBudget() const override;
 	u32 GetAdapterVendorID() const;
 
 	bool UseEnhancedBarriers() const { return m_enhanced_barriers; }

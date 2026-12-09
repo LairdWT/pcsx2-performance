@@ -134,6 +134,14 @@ protected:
 	bool m_paused = false;
 
 private:
+	// Written only by the playback callback and reported after the device closes.
+	u64 m_playbackCallbacks = 0;
+	u64 m_queuedFrameSum = 0;
+	u64 m_playbackFrames = 0;
+	u64 m_missingFrames = 0;
+	u64 m_refillFrames = 0;
+	u64 m_underruns = 0;
+
 	static constexpr u32 AVERAGING_BUFFER_SIZE = 256;
 	static constexpr u32 AVERAGING_WINDOW = 50;
 	static constexpr u32 STRETCH_RESET_THRESHOLD = 5;

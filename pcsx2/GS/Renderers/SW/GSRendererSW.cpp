@@ -9,6 +9,9 @@
 #include "common/HostSys.h"
 #include "common/StringUtil.h"
 
+#include <atomic>
+#include <span>
+
 MULTI_ISA_UNSHARED_IMPL;
 
 GSRenderer* CURRENT_ISA::makeGSRendererSW(int threads)
@@ -335,10 +338,12 @@ void GSRendererSW::Draw()
 	SharedData* sd = static_cast<SharedData*>(data.get());
 
 	sd->primclass = m_vt.m_primclass;
-	sd->buff = (u8*)m_vertex_heap.alloc(sizeof(GSVertexSW) * ((m_vertex->next + 1) & ~1) + sizeof(u32) * m_index->tail, 64);
-	sd->vertex = (GSVertexSW*)sd->buff;
+	sd->buff = static_cast<u8*>(m_vertex_heap.alloc(sizeof(GSVertexSW) * ((m_vertex->next + 1) & ~1) + sizeof(u32) * m_index->tail, 64));
+	GSVertexSW* const mutable_vertices = reinterpret_cast<GSVertexSW*>(sd->buff);
+	sd->vertex = mutable_vertices;
 	sd->vertex_count = m_vertex->next;
-	sd->index = (u16*)(sd->buff + sizeof(GSVertexSW) * ((m_vertex->next + 1) & ~1));
+	u16* const mutable_indices = reinterpret_cast<u16*>(sd->buff + sizeof(GSVertexSW) * ((m_vertex->next + 1) & ~1));
+	sd->index = mutable_indices;
 	sd->index_count = m_index->tail;
 	sd->scanmsk_value = m_draw_env->SCANMSK.MSK;
 
@@ -347,9 +352,9 @@ void GSRendererSW::Draw()
 	// If you have both GS_SPRITE_CLASS && m_vt.m_eq.q, it will depends on the first part of the 'OR'
 	u32 q_div = !IsMipMapActive() && ((m_vt.m_eq.q && m_vt.m_min.t.z != 1.0f) || (!m_vt.m_eq.q && m_vt.m_primclass == GS_SPRITE_CLASS));
 
-	GSVertexSW::s_cvb[m_vt.m_primclass][PRIM->TME][PRIM->FST][q_div](m_context, sd->vertex, m_vertex->buff, m_vertex->next);
+	GSVertexSW::s_cvb[m_vt.m_primclass][PRIM->TME][PRIM->FST][q_div](m_context, mutable_vertices, m_vertex->buff, m_vertex->next);
 
-	std::memcpy(sd->index, m_index->buff, sizeof(u16) * m_index->tail);
+	std::memcpy(mutable_indices, m_index->buff, sizeof(u16) * m_index->tail);
 
 	GSVector4i scissor = context->scissor.in;
 	GSVector4i bbox;
@@ -378,7 +383,7 @@ void GSRendererSW::Draw()
 	sd->bbox = bbox;
 	sd->frame = g_perfmon.GetFrame();
 
-	if (!GetScanlineGlobalData(sd))
+	if (!GetScanlineGlobalData(sd, std::span<GSVertexSW>(mutable_vertices, m_vertex->next)))
 	{
 		return;
 	}
@@ -550,7 +555,7 @@ void GSRendererSW::Queue(GSRingHeap::SharedPtr<GSRasterizerData>& item)
 	{
 		GSScanlineGlobalData& gd = ((SharedData*)item.get())->global;
 
-		fprintf(s_fp, "[%d] queue %05x %d (%d) %05x %d (%d) %05x %d %dx%d (%d %d %d) | %u %d %d\n",
+		fprintf(s_fp, "[%u] queue %05x %d (%d) %05x %d (%d) %05x %d %dx%d (%d %d %d) | %u %d %d\n",
 			sd->counter,
 			m_context->FRAME.Block(), m_context->FRAME.PSM, gd.sel.fwrite,
 			m_context->ZBUF.Block(), m_context->ZBUF.PSM, gd.sel.zwrite,
@@ -917,7 +922,7 @@ bool GSRendererSW::CheckSourcePages(SharedData* sd)
 	return false;
 }
 
-bool GSRendererSW::GetScanlineGlobalData(SharedData* data)
+bool GSRendererSW::GetScanlineGlobalData(SharedData* const data, const std::span<GSVertexSW> mutable_vertices)
 {
 	GSScanlineGlobalData& gd = data->global;
 
@@ -1051,17 +1056,23 @@ bool GSRendererSW::GetScanlineGlobalData(SharedData* data)
 
 			GSVector4i r = GetTextureMinMax(TEX0, context->CLAMP, gd.sel.ltf, true).coverage;
 
-			GSTextureCacheSW::Texture* t = m_tc->Lookup(TEX0, env.TEXA);
-
-			if (t == NULL)
+			data->m_private_atlas = GetBoundPrivateTexture(context->TEX0);
+			if (data->m_private_atlas)
 			{
-				pxAssert(0);
-				return false;
+				g_perfmon.Put(GSPerfMon::PrivateTextureBinds, 1);
+				TEX0 = context->TEX0;
+				gd.tex[0] = data->m_private_atlas->indices.data();
+				gd.sel.tw = TEX0.TW - 3;
+				mipmap = false;
 			}
-
-			data->SetSource(t, r, 0);
-
-			gd.sel.tw = t->m_tw - 3;
+			else
+			{
+				GSTextureCacheSW::Texture* t = m_tc->Lookup(TEX0, env.TEXA);
+				if (!t)
+					return false;
+				data->SetSource(t, r, 0);
+				gd.sel.tw = t->m_tw - 3;
+			}
 
 			if (mipmap)
 			{
@@ -1176,7 +1187,7 @@ bool GSRendererSW::GetScanlineGlobalData(SharedData* data)
 
 					GSVector4 half(0x8000, 0x8000);
 
-					GSVertexSW* RESTRICT v = data->vertex;
+					GSVertexSW* const RESTRICT v = mutable_vertices.data();
 
 					for (int i = 0, j = data->vertex_count; i < j; i++)
 					{
@@ -1425,6 +1436,9 @@ GSRendererSW::SharedData::SharedData()
 
 	global.clut = NULL;
 	global.dimx = NULL;
+
+	if constexpr (LOG)
+		start = GetCPUTicks();
 }
 
 GSRendererSW::SharedData::~SharedData()
@@ -1438,9 +1452,9 @@ GSRendererSW::SharedData::~SharedData()
 
 	if constexpr (LOG)
 	{
-		fprintf(s_fp, "[%d] done t=%" PRId64 " p=%d | %d %d %d | %08x_%08x\n",
+		fprintf(s_fp, "[%u] done t=%" PRId64 " p=%d | %d %d %d | %08x_%08x\n",
 			counter,
-			GetCPUTicks() - start, pixels,
+			GetCPUTicks() - start, pixels.load(std::memory_order_relaxed),
 			primclass, vertex_count, index_count,
 			global.sel.hi, global.sel.lo);
 		fflush(s_fp);
