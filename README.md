@@ -1,8 +1,19 @@
 # PCSX2 Performance Fork
 
-See [fork changes, measurements and build notes](FORK.md).
+An unofficial PCSX2 fork focused on shorter load times and steadier gameplay for PS1 and PS2 games. Optional settings relax console timing to improve the play experience.
 
-# PCSX2
+## Technical changes
+
+- **Disc I/O.** Configurable virtual read and seek rates, an adjustable read-worker delay, and optional background disc precaching.
+- **Emotion Engine.** Clock settings up to 600%, with fixes to signed division and x86 instruction encoding in the recompiler.
+- **Vulkan.** An optional raster-ordered alpha path batches compatible draws to reduce synchronization. The fork also fixes GPU readback synchronization and FXAA edge handling.
+- **Memory and DMA.** A smaller host address-space reservation for IOP RAM, alongside fixes for DMA transfers that cross memory or descriptor boundaries.
+
+Development used static analysis, AI assistance, and repeatable benchmarks. The measurements include per-run frame times and test settings.
+
+[Windows preview](https://github.com/LairdWT/pcsx2-performance/releases/tag/preview-1) | [Recorded measurements](FORK.md#measurements) | [Build notes](FORK.md#source-and-builds)
+
+# Upstream PCSX2
 
 ![Windows Build Status](https://img.shields.io/github/actions/workflow/status/PCSX2/pcsx2/windows_build_matrix.yml?label=%F0%9F%96%A5%EF%B8%8F%20Windows%20Builds)
 ![Linux Build Status](https://img.shields.io/github/actions/workflow/status/PCSX2/pcsx2/linux_build_matrix.yml?label=%F0%9F%90%A7%20Linux%20Builds)
