@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
-#define _PC_ // disables MIPS opcode macros.
+#define MIPS_PC // disables MIPS opcode macros.
 
 #include "R3000A.h"
 #include "Common.h"
@@ -28,7 +28,9 @@ PCSX2_FORCE_INLINE bool WriteFifoSingleWord()
 
 	sif2.fifo.write((u32*)&psxHu32(HW_PS1_GPU_DATA), 1);
 	if (sif2.fifo.size > 0)
+	{
 		psxHu32(0x1000f300) &= ~0x4000000;
+	}
 	return true;
 }
 
@@ -43,9 +45,13 @@ PCSX2_FORCE_INLINE bool ReadFifoSingleWord()
 	sif2.fifo.read((u32*)&ptag[0], 1);
 	psHu32(0x1000f3e0) = ptag[0];
 	if (sif2.fifo.size == 0)
+	{
 		psxHu32(0x1000f300) |= 0x4000000;
+	}
 	if (sif2.iop.busy && sif2.fifo.size <= 8)
+	{
 		SIF2Dma();
+	}
 	return true;
 }
 
@@ -86,17 +92,20 @@ static PCSX2_FORCE_INLINE bool WriteIOPtoFifo()
 
 	SIF_LOG("Write IOP to Fifo: +++++++++++ %lX of %lX", writeSize, sif2.iop.counter);
 
-	sif2.fifo.write((u32*)iopPhysMem(hw_dma2.madr), writeSize);
-	hw_dma2.madr += writeSize << 2;
+	sif2.fifo.writeFromIop(hw_dma2.madr, writeSize);
 
 	// iop is 1/8th the clock rate of the EE and psxcycles is in words (not quadwords).
 	sif2.iop.cycles += (writeSize >> 2) /* * BIAS*/; // fixme : should be >> 4
 	sif2.iop.counter -= writeSize;
 	//PSX_INT(IopEvt_SIF2, sif2.iop.cycles);
 	if (sif2.iop.counter == 0)
+	{
 		hw_dma2.madr = sif2data & 0xffffff;
+	}
 	if (sif2.fifo.size > 0)
+	{
 		psxHu32(0x1000f300) &= ~0x4000000;
+	}
 	return true;
 }
 
@@ -142,7 +151,9 @@ static PCSX2_FORCE_INLINE bool ProcessIOPTag()
 	//sif2.iop.data = *(sifData *)iopPhysMem(hw_dma2.madr); //comment this out and replace words below
 	// Process DMA tag at hw_dma9.tadr
 	if (HW_DMA2_CHCR & 0x400)
+	{
 		DevCon.Warning("First bit %x", sif2.iop.data.data);
+	}
 
 	sif2.iop.data.words = sif2.iop.data.data >> 24; // Round up to nearest 4.
 
@@ -301,7 +312,9 @@ static PCSX2_FORCE_INLINE void HandleIOPTransfer()
 			WriteIOPtoFifo();
 		}
 		else
+		{
 			DevCon.Warning("Nothing free!");
+		}
 	}
 }
 

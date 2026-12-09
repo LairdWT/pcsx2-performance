@@ -65,13 +65,21 @@ PCSX2_FORCE_INLINE void VifUnpackSSE_Dynarec::SetMasks(int cS) const
 		VIF_LOG("Merging Cols");
 		xMOVAPS(colRegs[0], ptr128[vifPtr + (sptr)offsetof(vifStruct, MaskCol)]);
 		if ((cS >= 2) && (m3 & 0x0000ff00))
+		{
 			xPSHUF.D(colRegs[1], colRegs[0], _v1);
+		}
 		if ((cS >= 3) && (m3 & 0x00ff0000))
+		{
 			xPSHUF.D(colRegs[2], colRegs[0], _v2);
+		}
 		if ((cS >= 4) && (m3 & 0xff000000))
+		{
 			xPSHUF.D(colRegs[3], colRegs[0], _v3);
+		}
 		if ((cS >= 1) && (m3 & 0x000000ff))
+		{
 			xPSHUF.D(colRegs[0], colRegs[0], _v0);
+		}
 	}
 	//if (doMask||doMode) loadRowCol((nVifStruct&)v);
 }
@@ -105,7 +113,9 @@ void VifUnpackSSE_Dynarec::doMaskWrite(const xRegisterSSE& regX) const
 		u32 m5 = ~(m2 | m3 | m4) & 0xf;
 
 		if (!doMask)
+		{
 			m5 = 0xf;
+		}
 
 		if (m5 < 0xf)
 		{
@@ -119,7 +129,9 @@ void VifUnpackSSE_Dynarec::doMaskWrite(const xRegisterSSE& regX) const
 				mVUmergeRegs(tmpReg, rowReg, m5);
 				xPADD.D(regX, tmpReg);
 				if (doMode == 2)
+				{
 					mVUmergeRegs(rowReg, regX, m5);
+				}
 			}
 		}
 		else
@@ -132,15 +144,21 @@ void VifUnpackSSE_Dynarec::doMaskWrite(const xRegisterSSE& regX) const
 			{
 				xPADD.D(regX, rowReg);
 				if (doMode == 2)
+				{
 					xMOVAPS(rowReg, regX);
+				}
 			}
 		}
 	}
 
 	if (doMask && m4) // Merge Write Protect
+	{
 		mVUsaveReg(regX, ptr32[dstIndirect], m4 ^ 0xf, false);
+	}
 	else
+	{
 		xMOVAPS(ptr32[dstIndirect], regX);
+	}
 }
 
 void VifUnpackSSE_Dynarec::writeBackRow() const
@@ -163,7 +181,9 @@ static void ShiftDisplacementWindow(xAddressVoid& addr, const xRegisterLong& mod
 		addr -= 0xf0;
 	}
 	if (addImm)
+	{
 		xADD(modReg, addImm);
+	}
 }
 
 void VifUnpackSSE_Dynarec::ModUnpack(int upknum, bool PostOp)
@@ -233,7 +253,9 @@ void VifUnpackSSE_Dynarec::ProcessMasks()
 	inputMasked = false;
 
 	if (!doMask)
+	{
 		return;
+	}
 
 	const int cc = std::min(vCL, 3);
 	const u32 full_mask = (vB.mask >> (cc * 8)) & 0xff;
@@ -281,11 +303,17 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 
 		const int cS = isFill ? blockSize : cycleSize;
 		if ((cS >= 2) && (m3 & 0x0000ff00))
+		{
 			colRegs[1] = xRegisterSSE(regsUsed++);
+		}
 		if ((cS >= 3) && (m3 & 0x00ff0000))
+		{
 			colRegs[2] = xRegisterSSE(regsUsed++);
+		}
 		if ((cS >= 4) && (m3 & 0xff000000))
+		{
 			colRegs[3] = xRegisterSSE(regsUsed++);
+		}
 		// Column 0 already accounted for
 	}
 
@@ -296,7 +324,9 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 	{
 		rowReg = xRegisterSSE(regsUsed);
 		if (regsUsed - 6 >= 0)
+		{
 			nonVolatileRegs[regsUsed - 6] = rowReg;
+		}
 		regsUsed++;
 	}
 
@@ -313,7 +343,9 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 	{
 		tmpReg = xRegisterSSE(regsUsed);
 		if (regsUsed - 6 >= 0)
+		{
 			nonVolatileRegs[regsUsed - 6] = tmpReg;
+		}
 		regsUsed++;
 	}
 
@@ -322,7 +354,9 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 	{
 		zeroReg = xRegisterSSE(regsUsed);
 		if (regsUsed - 6 >= 0)
+		{
 			nonVolatileRegs[regsUsed - 6] = zeroReg;
+		}
 		regsUsed++;
 	}
 
@@ -332,7 +366,9 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 	{
 		xSUB(rsp, 8 + 16 * regsUsed);
 		for (int i = 0; i < regsUsed; i++)
+		{
 			xMOVAPS(ptr128[rsp + 16 * i], nonVolatileRegs[i]);
+		}
 	}
 #else
 	colRegs[0] = xmm2;
@@ -349,14 +385,18 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 
 
 	if (needXmmZero)
+	{
 		xXOR.PS(zeroReg, zeroReg);
+	}
 
 	while (vNum)
 	{
 		ShiftDisplacementWindow(dstIndirect, arg1reg);
 
 		if (UnpkNoOfIterations == 0)
+		{
 			ShiftDisplacementWindow(srcIndirect, arg2reg); //Don't need to do this otherwise as we arent reading the source.
+		}
 
 		// Determine if reads/processing can be skipped.
 		ProcessMasks();
@@ -373,7 +413,9 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 
 			vNum--;
 			if (++vCL == blockSize)
+			{
 				vCL = 0;
+			}
 		}
 		else if (isFill)
 		{
@@ -385,7 +427,9 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 
 			vNum--;
 			if (++vCL == blockSize)
+			{
 				vCL = 0;
+			}
 		}
 		else
 		{
@@ -395,14 +439,18 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 	}
 
 	if (doMode >= 2)
+	{
 		writeBackRow();
+	}
 
 #ifdef _WIN32
 	// Restore non-volatile registers
 	if (regsUsed > 0)
 	{
 		for (int i = 0; i < regsUsed; i++)
+		{
 			xMOVAPS(nonVolatileRegs[i], ptr128[rsp + 16 * i]);
+		}
 		xADD(rsp, 8 + 16 * regsUsed);
 	}
 #endif
@@ -474,7 +522,9 @@ _vifT PCSX2_FORCE_INLINE void dVifUnpack(const u8* data, bool isFill)
 
 	u32 key1 = (static_cast<u32>(vifRegs.cycle.wl) << 24) | (static_cast<u32>(vifRegs.cycle.cl) << 16) | (static_cast<u32>(vif.start_aligned & 0xFF) << 8) | (static_cast<u32>(vifRegs.mode) & 0xFF);
 	if ((upkType & 0xf) != 9)
+	{
 		key1 &= 0xFFFF01FF;
+	}
 
 	// Zero out the mask parameter if it's unused -- games leave random junk
 	// values here which cause false recblock cache misses.
@@ -493,7 +543,9 @@ _vifT PCSX2_FORCE_INLINE void dVifUnpack(const u8* data, bool isFill)
 	// Seach in cache before trying to compile the block
 	nVifBlock* b = v.vifBlocks.find(block);
 	if (!b) [[unlikely]]
+	{
 		b = dVifCompile<idx>(block, isFill);
+	}
 
 	{ // Execute the block
 		const VURegs& VU = vuRegs[idx];
@@ -511,7 +563,7 @@ _vifT PCSX2_FORCE_INLINE void dVifUnpack(const u8* data, bool isFill)
 		{
 			VIF_LOG("Running Interpreter Block: nVif%x - VU Mem Ptr Overflow; falling back to interpreter. Start = %x End = %x num = %x, wl = %x, cl = %x",
 				v.idx, vif.tag.addr, vif.tag.addr + (block.num * 16), block.num, block.wl, block.cl);
-			_nVifUnpack(idx, data, vifRegs.mode, isFill);
+			nVifUnpack(idx, data, vifRegs.mode, isFill);
 		}
 	}
 }

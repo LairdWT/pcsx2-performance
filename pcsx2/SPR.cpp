@@ -18,18 +18,22 @@ static void TestClearVUs(u32 madr, u32 qwc, bool isWrite)
 		// Access to VU memory is only allowed when the VU is stopped
 		// Use Psychonauts for testing
 
-		if ((madr < 0x11008000) && (VU0.VI[REG_VPU_STAT].UL & 0x1))
+		if ((madr < 0x11008000) && (VU0.VI[REG_VPU_STAT].UL & 0x1u))
 		{
-			_vu0FinishMicro();
+			vu0FinishMicro();
 			//Catch up VU1 too
 			CpuVU1->ExecuteBlock(0);
 		}
-		if ((madr >= 0x11008000) && (VU0.VI[REG_VPU_STAT].UL & 0x100) && (!THREAD_VU1 || !isWrite))
+		if ((madr >= 0x11008000) && (VU0.VI[REG_VPU_STAT].UL & 0x100u) && (!THREAD_VU1 || !isWrite))
 		{
 			if (THREAD_VU1)
+			{
 				vu1Thread.WaitVU();
+			}
 			else
+			{
 				CpuVU1->Execute(vu1RunCycles);
+			}
 			cpuRegs.cycle = VU1.cycle;
 			//Catch up VU0 too
 			CpuVU0->ExecuteBlock(0);
@@ -41,10 +45,10 @@ static void TestClearVUs(u32 madr, u32 qwc, bool isWrite)
 			{
 				DbgCon.Warning("scratch pad clearing vu0");
 
-				CpuVU0->Clear(madr & 0xfff, qwc * 16);
+				CpuVU0->Clear(madr & 0xfffu, qwc * 16);
 			}
 
-			if (((madr & 0xff0) + (qwc * 16)) > 0x1000)
+			if (((madr & 0xff0u) + (qwc * 16)) > 0x1000)
 			{
 				DevCon.Warning("Warning! SPR%d Crossing in to VU0 Micro Mirror address! Start MADR = %x, End MADR = %x", isWrite ? 0 : 1, madr, madr + (qwc * 16));
 			}
@@ -55,13 +59,13 @@ static void TestClearVUs(u32 madr, u32 qwc, bool isWrite)
 			{
 				DbgCon.Warning("scratch pad clearing vu1");
 
-				CpuVU1->Clear(madr & 0x3fff, qwc * 16);
+				CpuVU1->Clear(madr & 0x3fffu, qwc * 16);
 			}
 		}
 		else if (madr >= 0x11004000 && madr < 0x11008000)
 		{
 			// SPR trying to write to to VU0 Mem mirror address.
-			if (((madr & 0xff0) + (qwc * 16)) > 0x1000)
+			if (((madr & 0xff0u) + (qwc * 16)) > 0x1000)
 			{
 				DevCon.Warning("Warning! SPR%d Crossing in to VU0 Mem Mirror address! Start MADR = %x, End MADR = %x", isWrite ? 0 : 1, madr, madr + (qwc * 16));
 			}
@@ -69,13 +73,13 @@ static void TestClearVUs(u32 madr, u32 qwc, bool isWrite)
 	}
 }
 
-static void memcpy_to_spr(u32 dst, u8* src, size_t size)
+static void memcpy_to_spr(u32 dst, const u8* src, size_t size)
 {
-	dst &= Size16KiB - 1;
+	dst &= static_cast<u32>(Size16KiB - 1);
 
 	if (dst + size >= Size16KiB)
 	{
-		size_t end = Size16KiB - dst;
+		const size_t end = Size16KiB - dst;
 		memcpy(&psSu128(dst), src, end);
 
 		src += end;
@@ -89,11 +93,11 @@ static void memcpy_to_spr(u32 dst, u8* src, size_t size)
 
 static void memcpy_from_spr(u8* dst, u32 src, size_t size)
 {
-	src &= Size16KiB - 1;
+	src &= static_cast<u32>(Size16KiB - 1);
 
 	if (src + size >= Size16KiB)
 	{
-		size_t end = Size16KiB - src;
+		const size_t end = Size16KiB - src;
 		memcpy(dst, &psSu128(src), end);
 
 		dst += end;
@@ -105,15 +109,19 @@ static void memcpy_from_spr(u8* dst, u32 src, size_t size)
 	}
 }
 
-int _SPR0chain()
+int SPR0chainImpl()
 {
 	tDMA_TAG* pMem;
 	int partialqwc = 0;
 	if (spr0ch.qwc == 0)
+	{
 		return 0;
+	}
 	pMem = SPRdmaGetAddr(spr0ch.madr, true);
 	if (pMem == NULL)
+	{
 		return -1;
+	}
 
 	if (spr0ch.madr >= dmacRegs.rbor.ADDR && spr0ch.madr < (dmacRegs.rbor.ADDR + dmacRegs.rbsr.RMSK + 16u))
 	{
@@ -121,21 +129,23 @@ int _SPR0chain()
 		{
 			spr0ch.madr += spr0ch.qwc << 4;
 			spr0ch.sadr += spr0ch.qwc << 4;
-			spr0ch.sadr &= 0x3FFF; // Limited to 16K
+			spr0ch.sadr &= 0x3FFFu; // Limited to 16K
 			spr0ch.qwc = 0;
 		}
 		else
 		{
-			partialqwc = std::min(spr0ch.qwc, 0x400 - ((spr0ch.sadr & 0x3fff) >> 4));
+			partialqwc = static_cast<int>(std::min(spr0ch.qwc, 0x400u - ((spr0ch.sadr & 0x3fffu) >> 4)));
 
-			if ((spr0ch.madr & ~dmacRegs.rbsr.RMSK) != dmacRegs.rbor.ADDR)
+			if ((spr0ch.madr & ~static_cast<u32>(dmacRegs.rbsr.RMSK)) != dmacRegs.rbor.ADDR)
+			{
 				Console.WriteLn("SPR MFIFO Write outside MFIFO area");
+			}
 
 			hwMFIFOWrite(spr0ch.madr, &psSu128(spr0ch.sadr), partialqwc);
-			spr0ch.madr += partialqwc << 4;
+			spr0ch.madr += static_cast<u32>(partialqwc) << 4;
 			spr0ch.madr = dmacRegs.rbor.ADDR + (spr0ch.madr & dmacRegs.rbsr.RMSK);
-			spr0ch.sadr += partialqwc << 4;
-			spr0ch.sadr &= 0x3FFF; // Limited to 16K
+			spr0ch.sadr += static_cast<u32>(partialqwc) << 4;
+			spr0ch.sadr &= 0x3FFFu; // Limited to 16K
 			spr0ch.qwc -= partialqwc;
 		}
 		spr0finished = true;
@@ -145,21 +155,21 @@ int _SPR0chain()
 
 		// Taking an arbitary small value for games which like to check the QWC/MADR instead of STR, so get most of
 		// the cycle delay out of the way before the end.
-		partialqwc = std::min(spr0ch.qwc, 0x400 - ((spr0ch.sadr & 0x3fff) >> 4));
-		memcpy_from_spr((u8*)pMem, spr0ch.sadr, partialqwc * 16);
+		partialqwc = static_cast<int>(std::min(spr0ch.qwc, 0x400u - ((spr0ch.sadr & 0x3fffu) >> 4)));
+		memcpy_from_spr((u8*)pMem, spr0ch.sadr, static_cast<size_t>(partialqwc) * 16);
 
 		// Clear VU mem also!
 		TestClearVUs(spr0ch.madr, partialqwc, true);
 
-		spr0ch.madr += partialqwc << 4;
-		spr0ch.sadr += partialqwc << 4;
-		spr0ch.sadr &= 0x3FFF; // Limited to 16K
+		spr0ch.madr += static_cast<u32>(partialqwc) << 4;
+		spr0ch.sadr += static_cast<u32>(partialqwc) << 4;
+		spr0ch.sadr &= 0x3FFFu; // Limited to 16K
 		spr0ch.qwc -= partialqwc;
 	}
 
 	if (spr0ch.qwc == 0 && dmacRegs.ctrl.STS == STS_fromSPR)
 	{
-		if (spr0ch.chcr.MOD == NORMAL_MODE || ((spr0ch.chcr.TAG >> 28) & 0x7) == TAG_CNTS)
+		if (spr0ch.chcr.MOD == NORMAL_MODE || spr0ch.chcr.tag().ID == TAG_CNTS)
 		{
 			//DevCon.Warning("SPR0 %s Stall Control", spr0ch.chcr.MOD == NORMAL_MODE ? "Normal" : "Chain");
 			dmacRegs.stadr.ADDR = spr0ch.madr; // Copy MADR to DMAC_STADR stall addr register
@@ -171,19 +181,21 @@ int _SPR0chain()
 
 PCSX2_FORCE_INLINE void SPR0chain()
 {
-	const int cycles = _SPR0chain() * BIAS;
+	const int cycles = SPR0chainImpl() * BIAS;
 	CPU_INT(DMAC_FROM_SPR, cycles);
 }
 
-void _SPR0interleave()
+void SPR0interleave()
 {
 	int qwc = spr0ch.qwc;
 	int tqwc = dmacRegs.sqwc.TQWC;
-	const int sqwc = dmacRegs.sqwc.SQWC;
+	const int sqwc = static_cast<int>(dmacRegs.sqwc.SQWC);
 	tDMA_TAG* pMem;
 
 	if (tqwc == 0)
+	{
 		tqwc = qwc;
+	}
 	//Console.WriteLn("dmaSPR0 interleave");
 	SPR_LOG("SPR0 interleave size=%d, tqwc=%d, sqwc=%d, addr=%lx sadr=%lx",
 		spr0ch.qwc, tqwc, sqwc, spr0ch.madr, spr0ch.sadr);
@@ -196,8 +208,10 @@ void _SPR0interleave()
 		qwc -= spr0ch.qwc;
 		pMem = SPRdmaGetAddr(spr0ch.madr, true);
 
-		if (spr0ch.qwc > (0x400 - ((spr0ch.sadr & 0x3fff) >> 4)))
+		if (spr0ch.qwc > (0x400u - ((spr0ch.sadr & 0x3fffu) >> 4)))
+		{
 			DevCon.Warning("Warning! Interleave on SPR0 going outside of SPR memory!");
+		}
 
 		switch (dmacRegs.ctrl.MFD)
 		{
@@ -212,9 +226,11 @@ void _SPR0interleave()
 				TestClearVUs(spr0ch.madr, spr0ch.qwc, true);
 				memcpy_from_spr((u8*)pMem, spr0ch.sadr, spr0ch.qwc * 16);
 				break;
+			default:
+				break;
 		}
 		spr0ch.sadr += spr0ch.qwc * 16;
-		spr0ch.sadr &= 0x3FFF; // Limited to 16K
+		spr0ch.sadr &= 0x3FFFu; // Limited to 16K
 		spr0ch.madr += (sqwc + spr0ch.qwc) * 16;
 	}
 	if (dmacRegs.ctrl.STS == STS_fromSPR)
@@ -225,7 +241,7 @@ void _SPR0interleave()
 	spr0ch.qwc = 0;
 }
 
-static PCSX2_FORCE_INLINE void _dmaSPR0()
+static PCSX2_FORCE_INLINE void dmaSPR0Impl()
 {
 	// Transfer Dn_QWC from SPR to Dn_MADR
 	switch (spr0ch.chcr.MOD)
@@ -253,7 +269,7 @@ static PCSX2_FORCE_INLINE void _dmaSPR0()
 			// Destination Chain Mode
 			ptag = (tDMA_TAG*)&psSu32(spr0ch.sadr);
 			spr0ch.sadr += 16;
-			spr0ch.sadr &= 0x3FFF; // Limited to 16K
+			spr0ch.sadr &= 0x3FFFu; // Limited to 16K
 
 			spr0ch.unsafeTransfer(ptag);
 
@@ -278,6 +294,9 @@ static PCSX2_FORCE_INLINE void _dmaSPR0()
 				case TAG_END: // End - Transfer QWC following the tag
 					done = true;
 					break;
+
+				default:
+					break;
 			}
 
 			SPR0chain();
@@ -296,7 +315,7 @@ static PCSX2_FORCE_INLINE void _dmaSPR0()
 		//case INTERLEAVE_MODE:
 		default:
 		{
-			_SPR0interleave();
+			SPR0interleave();
 			spr0finished = true;
 			break;
 		}
@@ -308,7 +327,7 @@ void SPRFROMinterrupt()
 
 	if (!spr0finished || spr0ch.qwc > 0)
 	{
-		_dmaSPR0();
+		dmaSPR0Impl();
 
 		// The qwc check is simply because having data still to transfer from the packet can freak games out if they do a d.tadr == s.madr check
 		// and there is still data to come over (FF12 ingame menu)
@@ -362,25 +381,29 @@ PCSX2_FORCE_INLINE static void SPR1transfer(const void* data, int qwc)
 
 	memcpy_to_spr(spr1ch.sadr, (u8*)data, qwc * 16);
 	spr1ch.sadr += qwc * 16;
-	spr1ch.sadr &= 0x3FFF; // Limited to 16K
+	spr1ch.sadr &= 0x3FFFu; // Limited to 16K
 }
 
 
 
-int _SPR1chain()
+int SPR1chainImpl()
 {
 	tDMA_TAG* pMem;
 
 	if (spr1ch.qwc == 0)
+	{
 		return 0;
+	}
 
 	pMem = SPRdmaGetAddr(spr1ch.madr, false);
 	if (pMem == NULL)
+	{
 		return -1;
+	}
 	int partialqwc = 0;
 	// Taking an arbitary small value for games which like to check the QWC/MADR instead of STR, so get most of
 	// the cycle delay out of the way before the end.
-	partialqwc = std::min(spr1ch.qwc, 0x400u);
+	partialqwc = static_cast<int>(std::min(spr1ch.qwc, 0x400u));
 
 	SPR1transfer(pMem, partialqwc);
 	spr1ch.madr += partialqwc * 16;
@@ -394,19 +417,21 @@ int _SPR1chain()
 PCSX2_FORCE_INLINE void SPR1chain()
 {
 	int cycles = 0;
-	cycles = _SPR1chain() * BIAS;
+	cycles = SPR1chainImpl() * BIAS;
 	CPU_INT(DMAC_TO_SPR, cycles);
 }
 
-void _SPR1interleave()
+void SPR1interleave()
 {
 	int qwc = spr1ch.qwc;
 	int tqwc = dmacRegs.sqwc.TQWC;
-	const int sqwc = dmacRegs.sqwc.SQWC;
+	const int sqwc = static_cast<int>(dmacRegs.sqwc.SQWC);
 	tDMA_TAG* pMem;
 
 	if (tqwc == 0)
+	{
 		tqwc = qwc;
+	}
 	SPR_LOG("SPR1 interleave size=%d, tqwc=%d, sqwc=%d, addr=%lx sadr=%lx",
 		spr1ch.qwc, tqwc, sqwc, spr1ch.madr, spr1ch.sadr);
 	CPU_INT(DMAC_TO_SPR, qwc * BIAS);
@@ -417,14 +442,14 @@ void _SPR1interleave()
 		pMem = SPRdmaGetAddr(spr1ch.madr, false);
 		memcpy_to_spr(spr1ch.sadr, (u8*)pMem, spr1ch.qwc * 16);
 		spr1ch.sadr += spr1ch.qwc * 16;
-		spr1ch.sadr &= 0x3FFF; // Limited to 16K
+		spr1ch.sadr &= 0x3FFFu; // Limited to 16K
 		spr1ch.madr += (sqwc + spr1ch.qwc) * 16;
 	}
 
 	spr1ch.qwc = 0;
 }
 
-void _dmaSPR1() // toSPR work function
+void dmaSPR1Impl() // toSPR work function
 {
 	switch (spr1ch.chcr.MOD)
 	{
@@ -487,7 +512,7 @@ void _dmaSPR1() // toSPR work function
 		//case INTERLEAVE_MODE:
 		default:
 		{
-			_SPR1interleave();
+			SPR1interleave();
 			spr1finished = true;
 			break;
 		}
@@ -520,7 +545,7 @@ void SPRTOinterrupt()
 	SPR_LOG("SPR1 Interrupt");
 	if (!spr1finished || spr1ch.qwc > 0)
 	{
-		_dmaSPR1();
+		dmaSPR1Impl();
 		return;
 	}
 
@@ -532,7 +557,9 @@ void SPRTOinterrupt()
 bool SaveStateBase::sprFreeze()
 {
 	if (!FreezeTag("SPRdma"))
+	{
 		return false;
+	}
 
 	Freeze(spr0finished);
 	Freeze(spr1finished);

@@ -13,7 +13,7 @@
 alignas(16) u8 g_RealGSMem[Ps2MemSize::GSregs];
 static bool s_GSRegistersWritten = false;
 
-void gsSetVideoMode(GS_VideoMode mode)
+void gsSetVideoMode(GS_VideoMode::Value mode)
 {
 	gsVideoMode = mode;
 	UpdateVSyncRate(false);
@@ -63,15 +63,21 @@ static PCSX2_FORCE_INLINE void gsCSRwrite(const tGS_CSR& csr)
 			GSSIGLBLID.SIGID = (GSSIGLBLID.SIGID & ~gifUnit.gsSIGNAL.data[1]) | (gifUnit.gsSIGNAL.data[0] & gifUnit.gsSIGNAL.data[1]);
 
 			if (!GSIMR.SIGMSK)
+			{
 				gsIrq();
+			}
 			CSRreg.SIGNAL = true; // Just to be sure :p
 		}
 		else
+		{
 			CSRreg.SIGNAL = false;
+		}
 		gifUnit.gsSIGNAL.queued = false;
 
 		if (resume)
+		{
 			gifUnit.Execute(false, true); // Resume paused transfers
+		}
 	}
 
 	if (csr.FINISH)
@@ -81,21 +87,29 @@ static PCSX2_FORCE_INLINE void gsCSRwrite(const tGS_CSR& csr)
 		gifUnit.gsFINISH.gsFINISHPending = false;
 	}
 	if (csr.HSINT)
+	{
 		CSRreg.HSINT = false;
+	}
 	if (csr.VSINT)
+	{
 		CSRreg.VSINT = false;
+	}
 	if (csr.EDWINT)
+	{
 		CSRreg.EDWINT = false;
+	}
 }
 
 static PCSX2_FORCE_INLINE void IMRwrite(u32 value)
 {
 	GUNIT_LOG("IMRwrite()");
 
-	if (CSRreg.GetInterruptMask() & (~value & GSIMR._u32) >> 8)
+	if (CSRreg.GetInterruptMask() & (~value & GSIMR._u32) >> 8u)
+	{
 		gsIrq();
+	}
 
-	GSIMR._u32 = (value & 0x1f00) | 0x6000;
+	GSIMR._u32 = (value & 0x1f00u) | 0x6000u;
 }
 
 PCSX2_FORCE_INLINE void gsWrite8(u32 mem, u8 value)
@@ -114,13 +128,13 @@ PCSX2_FORCE_INLINE void gsWrite8(u32 mem, u8 value)
 			gsCSRwrite(tGS_CSR((u32)value));
 			break;
 		case GS_CSR + 1: // GS_CSR
-			gsCSRwrite(tGS_CSR(((u32)value) << 8));
+			gsCSRwrite(tGS_CSR(((u32)value) << 8u));
 			break;
 		case GS_CSR + 2: // GS_CSR
-			gsCSRwrite(tGS_CSR(((u32)value) << 16));
+			gsCSRwrite(tGS_CSR(((u32)value) << 16u));
 			break;
 		case GS_CSR + 3: // GS_CSR
-			gsCSRwrite(tGS_CSR(((u32)value) << 24));
+			gsCSRwrite(tGS_CSR(((u32)value) << 24u));
 			break;
 
 		default:
@@ -147,12 +161,14 @@ PCSX2_FORCE_INLINE void gsWrite16(u32 mem, u16 value)
 			return; // do not write to MTGS memory
 
 		case GS_CSR + 2:
-			gsCSRwrite(tGS_CSR(((u32)value) << 16));
+			gsCSRwrite(tGS_CSR(((u32)value) << 16u));
 			return; // do not write to MTGS memory
 
 		case GS_IMR:
 			IMRwrite(value);
 			return; // do not write to MTGS memory
+		default:
+			break;
 	}
 
 	*(u16*)PS2GS_BASE(mem) = value;
@@ -163,7 +179,7 @@ PCSX2_FORCE_INLINE void gsWrite16(u32 mem, u16 value)
 
 PCSX2_FORCE_INLINE void gsWrite32(u32 mem, u32 value)
 {
-	pxAssume((mem & 3) == 0);
+	pxAssume((mem & 3u) == 0);
 	GIF_LOG("GS write 32 at %8.8lx with data %8.8lx", mem, value);
 
 	switch (mem)
@@ -175,6 +191,8 @@ PCSX2_FORCE_INLINE void gsWrite32(u32 mem, u32 value)
 		case GS_IMR:
 			IMRwrite(value);
 			return;
+		default:
+			break;
 	}
 
 	*(u32*)PS2GS_BASE(mem) = value;
@@ -185,7 +203,7 @@ PCSX2_FORCE_INLINE void gsWrite32(u32 mem, u32 value)
 
 void gsWrite64_generic(u32 mem, u64 value)
 {
-	GIF_LOG("GS Write64 at %8.8lx with data %8.8x_%8.8x", mem, (u32)(value >> 32), (u32)value);
+	GIF_LOG("GS Write64 at %8.8lx with data %8.8x_%8.8x", mem, (u32)(value >> 32u), (u32)value);
 
 	std::memcpy(PS2GS_BASE(mem), &value, sizeof(value));
 }
@@ -197,24 +215,28 @@ void gsWrite64_page_00(u32 mem, u64 value)
 	if (mem == GS_SMODE1 || mem == GS_SMODE2)
 	{
 		if (value != *(u64*)PS2GS_BASE(mem))
+		{
 			reqUpdate = true;
+		}
 	}
 
 	gsWrite64_generic(mem, value);
 
 	if (reqUpdate)
+	{
 		UpdateVSyncRate(false);
+	}
 }
 
 void gsWrite64_page_01(u32 mem, u64 value)
 {
-	GIF_LOG("GS Write64 at %8.8lx with data %8.8x_%8.8x", mem, (u32)(value >> 32), (u32)value);
+	GIF_LOG("GS Write64 at %8.8lx with data %8.8x_%8.8x", mem, (u32)(value >> 32u), (u32)value);
 
 	switch (mem)
 	{
 		case GS_BUSDIR:
 
-			gifUnit.stat.DIR = static_cast<u32>(value) & 1;
+			gifUnit.stat.DIR = static_cast<u32>(value) & 1u;
 			if (gifUnit.stat.DIR)
 			{ // Assume will do local->host transfer
 				gifUnit.stat.OPH = true; // Should we set OPH here?
@@ -236,6 +258,8 @@ void gsWrite64_page_01(u32 mem, u64 value)
 		case GS_IMR:
 			IMRwrite(static_cast<u32>(value));
 			return;
+		default:
+			break;
 	}
 
 	gsWrite64_generic(mem, value);
@@ -260,6 +284,8 @@ void TAKES_R128 gsWrite128_page_01(u32 mem, r128 value)
 		case GS_IMR:
 			IMRwrite(r128_to_u32(value));
 			return;
+		default:
+			break;
 	}
 
 	gsWrite128_generic(mem, value);
@@ -267,9 +293,11 @@ void TAKES_R128 gsWrite128_page_01(u32 mem, r128 value)
 
 void TAKES_R128 gsWrite128_generic(u32 mem, r128 value)
 {
+#ifdef PCSX2_DEVBUILD
 	alignas(16) const u128 uvalue = r128_to_u128(value);
 	GIF_LOG("GS Write128 at %8.8lx with data %8.8x_%8.8x_%8.8x_%8.8x", mem,
 		uvalue._u32[3], uvalue._u32[2], uvalue._u32[1], uvalue._u32[0]);
+#endif
 
 	r128_store(PS2GS_BASE(mem), value);
 }
@@ -278,24 +306,24 @@ PCSX2_FORCE_INLINE u8 gsRead8(u32 mem)
 {
 	GIF_LOG("GS read 8 from %8.8lx  value: %8.8lx", mem, *(u8*)PS2GS_BASE(mem));
 
-	switch (mem & ~0xF)
+	switch (mem & ~0xFu)
 	{
 		case GS_SIGLBLID:
 			return *(u8*)PS2GS_BASE(mem);
 		default: // Only SIGLBLID and CSR are readable, everything else mirrors CSR
-			return *(u8*)PS2GS_BASE(GS_CSR + (mem & 0xF));
+			return *(u8*)PS2GS_BASE(GS_CSR + (mem & 0xFu));
 	}
 }
 
 PCSX2_FORCE_INLINE u16 gsRead16(u32 mem)
 {
 	GIF_LOG("GS read 16 from %8.8lx  value: %8.8lx", mem, *(u16*)PS2GS_BASE(mem));
-	switch (mem & ~0xF)
+	switch (mem & ~0xFu)
 	{
 		case GS_SIGLBLID:
 			return *(u16*)PS2GS_BASE(mem);
 		default: // Only SIGLBLID and CSR are readable, everything else mirrors CSR
-			return *(u16*)PS2GS_BASE(GS_CSR + (mem & 0x7));
+			return *(u16*)PS2GS_BASE(GS_CSR + (mem & 0x7u));
 	}
 }
 
@@ -303,12 +331,12 @@ PCSX2_FORCE_INLINE u32 gsRead32(u32 mem)
 {
 	GIF_LOG("GS read 32 from %8.8lx  value: %8.8lx", mem, *(u32*)PS2GS_BASE(mem));
 
-	switch (mem & ~0xF)
+	switch (mem & ~0xFu)
 	{
 		case GS_SIGLBLID:
 			return *(u32*)PS2GS_BASE(mem);
 		default: // Only SIGLBLID and CSR are readable, everything else mirrors CSR
-			return *(u32*)PS2GS_BASE(GS_CSR + (mem & 0xC));
+			return *(u32*)PS2GS_BASE(GS_CSR + (mem & 0xCu));
 	}
 }
 
@@ -317,12 +345,12 @@ PCSX2_FORCE_INLINE u64 gsRead64(u32 mem)
 	// fixme - PS2GS_BASE(mem+4) = (g_RealGSMem+(mem + 4 & 0x13ff))
 	GIF_LOG("GS read 64 from %8.8lx  value: %8.8lx_%8.8lx", mem, *(u32*)PS2GS_BASE(mem + 4), *(u32*)PS2GS_BASE(mem));
 
-	switch (mem & ~0xF)
+	switch (mem & ~0xFu)
 	{
 		case GS_SIGLBLID:
 			return *(u64*)PS2GS_BASE(mem);
 		default: // Only SIGLBLID and CSR are readable, everything else mirrors CSR
-			return *(u64*)PS2GS_BASE(GS_CSR + (mem & 0x8));
+			return *(u64*)PS2GS_BASE(GS_CSR + (mem & 0x8u));
 	}
 }
 

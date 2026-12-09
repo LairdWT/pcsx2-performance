@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include <span>
+
 class alignas(16) GSVector4i
 {
 	static const GSVector4i m_xff[17];
@@ -427,10 +429,10 @@ public:
 #if _M_SSE >= 0x501
 		return GSVector4i(_mm_blend_epi32(m, v.m, mask));
 #else
-		constexpr int bit3 = ((mask & 8) * 3) << 3;
-		constexpr int bit2 = ((mask & 4) * 3) << 2;
-		constexpr int bit1 = ((mask & 2) * 3) << 1;
-		constexpr int bit0 = (mask & 1) * 3;
+		constexpr unsigned int bit3 = ((static_cast<unsigned int>(mask) & 8u) * 3u) << 3u;
+		constexpr unsigned int bit2 = ((static_cast<unsigned int>(mask) & 4u) * 3u) << 2u;
+		constexpr unsigned int bit1 = ((static_cast<unsigned int>(mask) & 2u) * 3u) << 1u;
+		constexpr unsigned int bit0 = (static_cast<unsigned int>(mask) & 1u) * 3u;
 		return blend16<bit3 | bit2 | bit1 | bit0>(v);
 #endif
 	}
@@ -441,20 +443,30 @@ public:
 	PCSX2_FORCE_INLINE GSVector4i smartblend(const GSVector4i& a) const
 	{
 		if (mask == 0)
+		{
 			return *this;
+		}
 		if (mask == 0xffffffff)
+		{
 			return a;
+		}
 
 		if (mask == 0x0000ffff)
-			return blend16<0x55>(a);
-		if (mask == 0xffff0000)
-			return blend16<0xaa>(a);
-
-		for (int i = 0; i < 32; i += 8)
 		{
-			u8 byte = (mask >> i) & 0xff;
+			return blend16<0x55>(a);
+		}
+		if (mask == 0xffff0000)
+		{
+			return blend16<0xaa>(a);
+		}
+
+		for (unsigned int i = 0; i < 32; i += 8)
+		{
+			const u8 byte = (mask >> i) & 0xffu;
 			if (byte != 0xff && byte != 0)
+			{
 				return blend(a, GSVector4i(mask));
+			}
 		}
 
 		return blend8(a, GSVector4i(mask));
@@ -1039,7 +1051,7 @@ public:
 	{
 		// pxor, ptest, je
 
-		GSVector4i t = *this ^ v;
+		const GSVector4i t = *this ^ v;
 
 		return _mm_testz_si128(t, t) != 0;
 	}
@@ -1191,7 +1203,9 @@ public:
 	PCSX2_FORCE_INLINE int extract32() const
 	{
 		if (i == 0)
+		{
 			return GSVector4i::store(*this);
+		}
 
 		return _mm_extract_epi32(m, i);
 	}
@@ -1206,7 +1220,9 @@ public:
 	PCSX2_FORCE_INLINE s64 extract64() const
 	{
 		if (i == 0)
+		{
 			return GSVector4i::storeq(*this);
+		}
 
 		return _mm_extract_epi64(m, i);
 	}
@@ -1700,9 +1716,13 @@ public:
 	PCSX2_FORCE_INLINE static void store(void* p, const GSVector4i& v)
 	{
 		if (aligned)
+		{
 			_mm_store_si128((__m128i*)p, v.m);
+		}
 		else
+		{
 			_mm_storeu_si128((__m128i*)p, v.m);
+		}
 	}
 
 	PCSX2_FORCE_INLINE static int store(const GSVector4i& v)
@@ -1715,16 +1735,19 @@ public:
 		return _mm_cvtsi128_si64(v.m);
 	}
 
-	PCSX2_FORCE_INLINE static void storent(void* RESTRICT dst, const void* RESTRICT src, size_t size)
+	PCSX2_FORCE_INLINE static void storent(void* RESTRICT dst, std::span<const u8> source)
 	{
-		const GSVector4i* s = (const GSVector4i*)src;
-		GSVector4i* d = (GSVector4i*)dst;
+		size_t size = source.size();
+		const GSVector4i* s = reinterpret_cast<const GSVector4i*>(source.data());
+		GSVector4i* d = static_cast<GSVector4i*>(dst);
 
 		if (size == 0)
+		{
 			return;
+		}
 
 		size_t i = 0;
-		size_t j = size >> 6;
+		const size_t j = size >> 6u;
 
 		for (; i < j; i++, s += 4, d += 4)
 		{
@@ -1734,20 +1757,22 @@ public:
 			storent(&d[3], s[3]);
 		}
 
-		size &= 63;
+		size &= 63u;
 
 		if (size == 0)
+		{
 			return;
+		}
 
 		memcpy(d, s, size);
 	}
 
 	PCSX2_FORCE_INLINE static void transpose(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d)
 	{
-		__m128 tmp0 = _mm_shuffle_ps(_mm_castsi128_ps(a.m), _mm_castsi128_ps(b.m), 0x44);
-		__m128 tmp2 = _mm_shuffle_ps(_mm_castsi128_ps(a.m), _mm_castsi128_ps(b.m), 0xEE);
-		__m128 tmp1 = _mm_shuffle_ps(_mm_castsi128_ps(c.m), _mm_castsi128_ps(d.m), 0x44);
-		__m128 tmp3 = _mm_shuffle_ps(_mm_castsi128_ps(c.m), _mm_castsi128_ps(d.m), 0xEE);
+		const __m128 tmp0 = _mm_shuffle_ps(_mm_castsi128_ps(a.m), _mm_castsi128_ps(b.m), 0x44);
+		const __m128 tmp2 = _mm_shuffle_ps(_mm_castsi128_ps(a.m), _mm_castsi128_ps(b.m), 0xEE);
+		const __m128 tmp1 = _mm_shuffle_ps(_mm_castsi128_ps(c.m), _mm_castsi128_ps(d.m), 0x44);
+		const __m128 tmp3 = _mm_shuffle_ps(_mm_castsi128_ps(c.m), _mm_castsi128_ps(d.m), 0xEE);
 		a = _mm_castps_si128(_mm_shuffle_ps(tmp0, tmp1, 0x88));
 		b = _mm_castps_si128(_mm_shuffle_ps(tmp0, tmp1, 0xDD));
 		c = _mm_castps_si128(_mm_shuffle_ps(tmp2, tmp3, 0x88));
@@ -1756,10 +1781,10 @@ public:
 
 	PCSX2_FORCE_INLINE static void mix4(GSVector4i& a, GSVector4i& b)
 	{
-		GSVector4i mask(_mm_set1_epi32(0x0f0f0f0f));
+		const GSVector4i mask(_mm_set1_epi32(0x0f0f0f0f));
 
-		GSVector4i c = (b << 4).blend(a, mask);
-		GSVector4i d = b.blend(a >> 4, mask);
+		const GSVector4i c = (b << 4).blend(a, mask);
+		const GSVector4i d = b.blend(a >> 4, mask);
 		a = c;
 		b = d;
 	}
@@ -1771,82 +1796,82 @@ public:
 		sw8(a, b, c, d);
 	}
 
-	PCSX2_FORCE_INLINE static void sw8(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d)
+	PCSX2_FORCE_INLINE static void sw8(GSVector4i& row0, GSVector4i& row1, GSVector4i& row2, GSVector4i& row3)
 	{
-		GSVector4i e = a;
-		GSVector4i f = c;
+		const GSVector4i e = row0;
+		const GSVector4i f = row2;
 
-		a = e.upl8(b);
-		c = e.uph8(b);
-		b = f.upl8(d);
-		d = f.uph8(d);
+		row0 = e.upl8(row1);
+		row2 = e.uph8(row1);
+		row1 = f.upl8(row3);
+		row3 = f.uph8(row3);
 	}
 
-	PCSX2_FORCE_INLINE static void sw16(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d)
+	PCSX2_FORCE_INLINE static void sw16(GSVector4i& row0, GSVector4i& row1, GSVector4i& row2, GSVector4i& row3)
 	{
-		GSVector4i e = a;
-		GSVector4i f = c;
+		const GSVector4i e = row0;
+		const GSVector4i f = row2;
 
-		a = e.upl16(b);
-		c = e.uph16(b);
-		b = f.upl16(d);
-		d = f.uph16(d);
+		row0 = e.upl16(row1);
+		row2 = e.uph16(row1);
+		row1 = f.upl16(row3);
+		row3 = f.uph16(row3);
 	}
 
-	PCSX2_FORCE_INLINE static void sw16rl(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d)
+	PCSX2_FORCE_INLINE static void sw16rl(GSVector4i& row0, GSVector4i& row1, GSVector4i& row2, GSVector4i& row3)
 	{
-		GSVector4i e = a;
-		GSVector4i f = c;
+		const GSVector4i e = row0;
+		const GSVector4i f = row2;
 
-		a = b.upl16(e);
-		c = e.uph16(b);
-		b = d.upl16(f);
-		d = f.uph16(d);
+		row0 = row1.upl16(e);
+		row2 = e.uph16(row1);
+		row1 = row3.upl16(f);
+		row3 = f.uph16(row3);
 	}
 
-	PCSX2_FORCE_INLINE static void sw16rh(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d)
+	PCSX2_FORCE_INLINE static void sw16rh(GSVector4i& row0, GSVector4i& row1, GSVector4i& row2, GSVector4i& row3)
 	{
-		GSVector4i e = a;
-		GSVector4i f = c;
+		const GSVector4i e = row0;
+		const GSVector4i f = row2;
 
-		a = e.upl16(b);
-		c = b.uph16(e);
-		b = f.upl16(d);
-		d = d.uph16(f);
+		row0 = e.upl16(row1);
+		row2 = row1.uph16(e);
+		row1 = f.upl16(row3);
+		row3 = row3.uph16(f);
 	}
 
-	PCSX2_FORCE_INLINE static void sw32(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d)
+	PCSX2_FORCE_INLINE static void sw32(GSVector4i& row0, GSVector4i& row1, GSVector4i& row2, GSVector4i& row3)
 	{
-		GSVector4i e = a;
-		GSVector4i f = c;
+		const GSVector4i e = row0;
+		const GSVector4i f = row2;
 
-		a = e.upl32(b);
-		c = e.uph32(b);
-		b = f.upl32(d);
-		d = f.uph32(d);
+		row0 = e.upl32(row1);
+		row2 = e.uph32(row1);
+		row1 = f.upl32(row3);
+		row3 = f.uph32(row3);
 	}
 
 	PCSX2_FORCE_INLINE static void sw32_inv(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d);
 
-	PCSX2_FORCE_INLINE static void sw64(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d)
+	PCSX2_FORCE_INLINE static void sw64(GSVector4i& row0, GSVector4i& row1, GSVector4i& row2, GSVector4i& row3)
 	{
-		GSVector4i e = a;
-		GSVector4i f = c;
+		const GSVector4i e = row0;
+		const GSVector4i f = row2;
 
-		a = e.upl64(b);
-		c = e.uph64(b);
-		b = f.upl64(d);
-		d = f.uph64(d);
+		row0 = e.upl64(row1);
+		row2 = e.uph64(row1);
+		row1 = f.upl64(row3);
+		row3 = f.uph64(row3);
 	}
 
-	PCSX2_FORCE_INLINE static bool compare16(const void* dst, const void* src, size_t size)
+	PCSX2_FORCE_INLINE static bool compare16(const void* lhs, const void* rhs, size_t size)
 	{
 		pxAssert((size & 15) == 0);
 
-		size >>= 4;
+		size >>= 4u;
 
-		GSVector4i* s = (GSVector4i*)src;
-		GSVector4i* d = (GSVector4i*)dst;
+		const GSVector4i* s = static_cast<const GSVector4i*>(rhs);
+		const GSVector4i* d = static_cast<const GSVector4i*>(lhs);
 
 		for (size_t i = 0; i < size; i++)
 		{
@@ -1859,21 +1884,21 @@ public:
 		return true;
 	}
 
-	PCSX2_FORCE_INLINE static bool compare64(const void* dst, const void* src, size_t size)
+	PCSX2_FORCE_INLINE static bool compare64(const void* lhs, const void* rhs, size_t size)
 	{
 		pxAssert((size & 63) == 0);
 
-		size >>= 6;
+		size >>= 6u;
 
-		GSVector4i* s = (GSVector4i*)src;
-		GSVector4i* d = (GSVector4i*)dst;
+		const GSVector4i* s = static_cast<const GSVector4i*>(rhs);
+		const GSVector4i* d = static_cast<const GSVector4i*>(lhs);
 
 		for (size_t i = 0; i < size; ++i)
 		{
 			GSVector4i v0 = (d[i * 4 + 0] == s[i * 4 + 0]);
-			GSVector4i v1 = (d[i * 4 + 1] == s[i * 4 + 1]);
+			const GSVector4i v1 = (d[i * 4 + 1] == s[i * 4 + 1]);
 			GSVector4i v2 = (d[i * 4 + 2] == s[i * 4 + 2]);
-			GSVector4i v3 = (d[i * 4 + 3] == s[i * 4 + 3]);
+			const GSVector4i v3 = (d[i * 4 + 3] == s[i * 4 + 3]);
 
 			v0 = v0 & v1;
 			v2 = v2 & v3;
@@ -1887,14 +1912,15 @@ public:
 		return true;
 	}
 
-	PCSX2_FORCE_INLINE static bool update(const void* dst, const void* src, size_t size)
+	PCSX2_FORCE_INLINE static bool update(void* dst, std::span<const u8> source)
 	{
+		size_t size = source.size();
 		pxAssert((size & 15) == 0);
 
-		size >>= 4;
+		size >>= 4u;
 
-		GSVector4i* s = (GSVector4i*)src;
-		GSVector4i* d = (GSVector4i*)dst;
+		const GSVector4i* s = reinterpret_cast<const GSVector4i*>(source.data());
+		GSVector4i* d = static_cast<GSVector4i*>(dst);
 
 		GSVector4i v = GSVector4i::xffffffff();
 
@@ -2094,7 +2120,7 @@ public:
 
 	PCSX2_FORCE_INLINE static GSVector4i broadcast16(u16 value)
 	{
-		return GSVector4i(_mm_set1_epi16(value));
+		return GSVector4i(_mm_set1_epi16(static_cast<short>(value <= 0x7fffu ? value : static_cast<int>(value) - 0x10000)));
 	}
 
 	PCSX2_FORCE_INLINE static GSVector4i zero() { return GSVector4i(_mm_setzero_si128()); }

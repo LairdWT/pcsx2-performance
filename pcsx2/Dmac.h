@@ -7,7 +7,7 @@
 #include "common/StringUtil.h"
 
 // Useful enums for some of the fields.
-enum pce_values
+enum pce_values : u8
 {
 	PCE_NOTHING = 0,
 	PCE_RESERVED,
@@ -16,7 +16,7 @@ enum pce_values
 };
 
 
-enum tag_id
+enum tag_id : u8
 {
 	TAG_CNTS = 0,
 	TAG_REFE = 0, // Transfer Packet According to ADDR field, clear STR, and end
@@ -29,7 +29,7 @@ enum tag_id
 	TAG_END // Transfer QWC following the tag
 };
 
-enum mfd_type
+enum mfd_type : u8
 {
 	NO_MFD = 0,
 	MFD_RESERVED,
@@ -37,7 +37,7 @@ enum mfd_type
 	MFD_GIF
 };
 
-enum sts_type
+enum sts_type : u8
 {
 	NO_STS = 0,
 	STS_SIF0,
@@ -45,7 +45,7 @@ enum sts_type
 	STS_fromIPU
 };
 
-enum std_type
+enum std_type : u8
 {
 	NO_STD = 0,
 	STD_VIF1,
@@ -53,7 +53,7 @@ enum std_type
 	STD_SIF1
 };
 
-enum LogicalTransferMode
+enum LogicalTransferMode : u8
 {
 	NORMAL_MODE = 0,
 	CHAIN_MODE,
@@ -89,7 +89,7 @@ union tDMA_TAG
 	tDMA_TAG() = default;
 
 	tDMA_TAG(u32 val) { _u32 = val; }
-	u16 upper() const { return (_u32 >> 16); }
+	u16 upper() const { return (_u32 >> 16u); }
 	u16 lower() const { return (u16)_u32; }
 	std::string tag_to_str() const
 	{
@@ -143,7 +143,7 @@ union tDMA_CHCR
 	void set_flags(u32 flags) { _u32 |= flags; }
 	void clear_flags(u32 flags) { _u32 &= ~flags; }
 	void reset() { _u32 = 0; }
-	u16 upper() const { return (_u32 >> 16); }
+	u16 upper() const { return (_u32 >> 16u); }
 	u16 lower() const { return (u16)_u32; }
 	std::string desc() const { return StringUtil::StdStringFromFormat("Chcr: 0x%x", _u32); }
 	tDMA_TAG tag() { return (tDMA_TAG)_u32; }
@@ -220,7 +220,7 @@ struct DMACh
 	std::string cmqt_to_str() const;
 };
 
-enum INTCIrqs
+enum INTCIrqs : u8
 {
 	INTC_GS = 0,
 	INTC_SBUS,
@@ -241,11 +241,11 @@ enum INTCIrqs
 
 enum dmac_conditions
 {
-	DMAC_STAT_SIS = (1 << 13), // stall condition
-	DMAC_STAT_MEIS = (1 << 14), // mfifo empty
-	DMAC_STAT_BEIS = (1 << 15), // bus error
-	DMAC_STAT_SIM = (1 << 29), // stall mask
-	DMAC_STAT_MEIM = (1 << 30) // mfifo mask
+	DMAC_STAT_SIS = (1u << 13u), // stall condition
+	DMAC_STAT_MEIS = (1u << 14u), // mfifo empty
+	DMAC_STAT_BEIS = (1u << 15u), // bus error
+	DMAC_STAT_SIM = (1u << 29u), // stall mask
+	DMAC_STAT_MEIM = (1u << 30u) // mfifo mask
 };
 
 //DMA interrupts & masks
@@ -512,14 +512,18 @@ union tDMAC_ADDR
 	{
 		ADDR = addr;
 		if (SPR)
+		{
 			ADDR &= (Ps2MemSize::Scratch - 1);
+		}
 	}
 
 	void IncrementQWC(uint incval = 1)
 	{
 		ADDR += incval;
 		if (SPR)
+		{
 			ADDR &= (Ps2MemSize::Scratch - 1);
+		}
 	}
 
 	std::string ToString(bool sprIsValid = true) const
@@ -626,7 +630,12 @@ extern void hwDmacSrcTadrInc(DMACh& dma);
 // EE-thread measurements enabled by PCSX2_DMA_PROFILE=1.
 namespace DmaProfile
 {
-	enum class Block { PathBusy, FifoFull, VuBusy };
+	enum class Block : u8
+	{
+		PathBusy,
+		FifoFull,
+		VuBusy
+	};
 	extern bool enabled;
 	void Reset();
 	void Vsync(u32 frame);
@@ -635,7 +644,7 @@ namespace DmaProfile
 	void Dispatch(u32 event);
 	void Payload(u32 event, u32 bytes);
 	void Blocked(u32 event, Block reason);
-}
+} // namespace DmaProfile
 extern bool hwDmacSrcChainWithStack(DMACh& dma, int id);
 extern bool hwDmacSrcChain(DMACh& dma, int id);
 

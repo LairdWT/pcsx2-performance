@@ -98,7 +98,7 @@ public:
 
 	PCSX2_FORCE_INLINE GSVector4(int x, int y, int z, int w)
 	{
-		GSVector4i v(x, y, z, w);
+		const GSVector4i v(x, y, z, w);
 
 		m = _mm_cvtepi32_ps(v.m);
 	}
@@ -141,7 +141,7 @@ public:
 
 #else
 
-		GSVector4i v((int)i);
+		const GSVector4i v((int)i);
 
 		*this = GSVector4(v);
 
@@ -150,7 +150,7 @@ public:
 
 	PCSX2_FORCE_INLINE explicit GSVector4(u32 u)
 	{
-		GSVector4i v((int)u);
+		const GSVector4i v((int)u);
 
 		*this = GSVector4(v) + (m_x4f800000 & GSVector4::cast(v.sra32<31>()));
 	}
@@ -247,7 +247,7 @@ public:
 
 	PCSX2_FORCE_INLINE GSVector4 rcpnr() const
 	{
-		GSVector4 v = rcp();
+		const GSVector4 v = rcp();
 
 		return (v + v) - (v * v) * *this;
 	}
@@ -284,12 +284,12 @@ public:
 		// The idea behind this algorithm is to split the float into two parts, log2(m * 2^e) => log2(m) + log2(2^e) => log2(m) + e,
 		// and then approximate the logarithm of the mantissa (it's 1.x when normalized, a nice short range).
 
-		GSVector4 one = m_one;
+		const GSVector4 one = m_one;
 
-		GSVector4i i = GSVector4i::cast(*this);
+		const GSVector4i i = GSVector4i::cast(*this);
 
-		GSVector4 e = GSVector4(((i << 1) >> 24) - GSVector4i::x0000007f());
-		GSVector4 m = GSVector4::cast((i << 9) >> 9) | one;
+		const GSVector4 e = GSVector4(((i << 1) >> 24) - GSVector4i::x0000007f());
+		const GSVector4 m = GSVector4::cast((i << 9) >> 9) | one;
 
 		GSVector4 p;
 
@@ -501,7 +501,7 @@ public:
 
 #else
 
-		__m128i a = _mm_castps_si128(m);
+		const __m128i a = _mm_castps_si128(m);
 
 		return _mm_testz_si128(a, a) != 0;
 
@@ -517,9 +517,13 @@ public:
 	PCSX2_FORCE_INLINE GSVector4 insert32(const GSVector4& v) const
 	{
 		if constexpr (src == dst)
-			return GSVector4(_mm_blend_ps(m, v.m, 1 << src));
+		{
+			return GSVector4(_mm_blend_ps(m, v.m, 1u << static_cast<unsigned int>(src)));
+		}
 		else
+		{
 			return GSVector4(_mm_insert_ps(m, v.m, _MM_MK_INSERTPS_NDX(src, dst, 0)));
+		}
 	}
 
 	template <int i>
@@ -560,7 +564,7 @@ public:
 
 	PCSX2_FORCE_INLINE static GSVector4 load(u32 u)
 	{
-		GSVector4i v = GSVector4i::load((int)u);
+		const GSVector4i v = GSVector4i::load((int)u);
 
 		return GSVector4(v) + (m_x4f800000 & GSVector4::cast(v.sra32<31>()));
 	}
@@ -590,9 +594,13 @@ public:
 	PCSX2_FORCE_INLINE static void store(void* p, const GSVector4& v)
 	{
 		if (aligned)
+		{
 			_mm_store_ps((float*)p, v.m);
+		}
 		else
+		{
 			_mm_storeu_ps((float*)p, v.m);
+		}
 	}
 
 	PCSX2_FORCE_INLINE static void store(float* p, const GSVector4& v)
@@ -600,34 +608,34 @@ public:
 		_mm_store_ss(p, v.m);
 	}
 
-	PCSX2_FORCE_INLINE static void expand(const GSVector4i& v, GSVector4& a, GSVector4& b, GSVector4& c, GSVector4& d)
+	PCSX2_FORCE_INLINE static void expand(const GSVector4i& v, GSVector4& byte0, GSVector4& byte1, GSVector4& byte2, GSVector4& byte3)
 	{
-		GSVector4i mask = GSVector4i::x000000ff();
+		const GSVector4i mask = GSVector4i::x000000ff();
 
-		a = GSVector4(v & mask);
-		b = GSVector4((v >> 8) & mask);
-		c = GSVector4((v >> 16) & mask);
-		d = GSVector4((v >> 24));
+		byte0 = GSVector4(v & mask);
+		byte1 = GSVector4((v >> 8) & mask);
+		byte2 = GSVector4((v >> 16) & mask);
+		byte3 = GSVector4((v >> 24));
 	}
 
-	PCSX2_FORCE_INLINE static void transpose(GSVector4& a, GSVector4& b, GSVector4& c, GSVector4& d)
+	PCSX2_FORCE_INLINE static void transpose(GSVector4& row0, GSVector4& row1, GSVector4& row2, GSVector4& row3)
 	{
-		GSVector4 v0 = a.xyxy(b);
-		GSVector4 v1 = c.xyxy(d);
+		const GSVector4 v0 = row0.xyxy(row1);
+		const GSVector4 v1 = row2.xyxy(row3);
 
-		GSVector4 e = v0.xzxz(v1);
-		GSVector4 f = v0.ywyw(v1);
+		const GSVector4 e = v0.xzxz(v1);
+		const GSVector4 f = v0.ywyw(v1);
 
-		GSVector4 v2 = a.zwzw(b);
-		GSVector4 v3 = c.zwzw(d);
+		const GSVector4 v2 = row0.zwzw(row1);
+		const GSVector4 v3 = row2.zwzw(row3);
 
-		GSVector4 g = v2.xzxz(v3);
-		GSVector4 h = v2.ywyw(v3);
+		const GSVector4 g = v2.xzxz(v3);
+		const GSVector4 h = v2.ywyw(v3);
 
-		a = e;
-		b = f;
-		c = g;
-		d = h;
+		row0 = e;
+		row1 = f;
+		row2 = g;
+		row3 = h;
 		/*
 		GSVector4 v0 = a.xyxy(b);
 		GSVector4 v1 = c.xyxy(d);

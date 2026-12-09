@@ -222,70 +222,43 @@ enum class GS_MIN_FILTER : uint8_t
 	Linear_Mipmap_Linear   = 5,
 };
 
-#define REG32(name) \
-	union name      \
-	{               \
-		u32 U32; \
-		struct {    \
-
-#define REG64(name)    \
-	union name         \
+#define GS_DEFINE_REG64(prefix, name) \
+	union prefix##name \
 	{                  \
 		u64 U64;    \
 		u32 U32[2]; \
 		void operator = (const GSVector4i& v) {GSVector4i::storel(this, v);} \
-		bool operator == (const union name& r) const {return static_cast<GSVector4i>(r).eq(*this);} \
-		bool operator != (const union name& r) const {return !static_cast<GSVector4i>(r).eq(*this);} \
+		bool operator == (const union prefix##name& r) const {return static_cast<GSVector4i>(r).eq(*this);} \
+		bool operator != (const union prefix##name& r) const {return !static_cast<GSVector4i>(r).eq(*this);} \
 		operator GSVector4i() const {return GSVector4i::loadl(this);} \
 		struct {
 
-#define REG128(name)   \
-	union name         \
+#define GS_DEFINE_REG128(prefix, name) \
+	union prefix##name \
 	{                  \
 		u64 U64[2]; \
 		u32 U32[4]; \
 		struct {
 
-#define REG32_(prefix, name) REG32(prefix##name)
-#define REG64_(prefix, name) REG64(prefix##name)
-#define REG128_(prefix, name) REG128(prefix##name)
+#define GS_REG_END }; };
+#define GS_REG_END2 };
 
-#define REG_END }; };
-#define REG_END2 };
+#define GS_REG_SET_END };
 
-#define REG32_SET(name) \
-union name          \
-{                   \
-	u32 u32;
-
-#define REG64_SET(name) \
-	union name          \
-	{                   \
-		u64 U64;     \
-		u32 U32[2];
-
-#define REG128_SET(name) \
-	union name           \
-	{                    \
-		u64 U64[2];   \
-		u32 U32[4];
-
-#define REG_SET_END };
-
-REG64_(GSReg, BGCOLOR)
+GS_DEFINE_REG64(GSReg, BGCOLOR)
 	u8 R;
 	u8 G;
 	u8 B;
 	u8 PAD_1[5];
-REG_END
+GS_REG_END
 
-REG64_(GSReg, BUSDIR)
+GS_DEFINE_REG64(GSReg, BUSDIR)
 	u32 DIR   :  1;
 	u32 PAD_1 : 31;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, CSR)
+GS_DEFINE_REG64(GSReg, CSR)
 	u32 rSIGNAL : 1;
 	u32 rFINISH : 1;
 	u32 rHSINT  : 1;
@@ -318,9 +291,9 @@ REG64_(GSReg, CSR)
 	u32 wFIFO   : 2;
 	u32 wREV    : 8;
 	u32 wID     : 8;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, DISPFB) // (-1/2)
+GS_DEFINE_REG64(GSReg, DISPFB) // (-1/2)
 	u32 FBP   :  9;
 	u32 FBW   :  6;
 	u32 PSM   :  5;
@@ -328,11 +301,11 @@ REG64_(GSReg, DISPFB) // (-1/2)
 	u32 DBX   : 11;
 	u32 DBY   : 11;
 	u32 PAD_2 : 10;
-REG_END2
+GS_REG_END2
 	u32 Block() const { return static_cast<u32>(FBP) << 5U; }
-REG_END2
+GS_REG_END2
 
-REG64_(GSReg, DISPLAY) // (-1/2)
+GS_DEFINE_REG64(GSReg, DISPLAY) // (-1/2)
 	u32 DX    : 12;
 	u32 DY    : 11;
 	u32 MAGH  :  4;
@@ -341,9 +314,9 @@ REG64_(GSReg, DISPLAY) // (-1/2)
 	u32 DW    : 12;
 	u32 DH    : 11;
 	u32 PAD_2 :  9;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, EXTBUF)
+GS_DEFINE_REG64(GSReg, EXTBUF)
 	u32 EXBP  : 14;
 	u32 EXBW  :  6;
 	u32 FBIN  :  2;
@@ -354,9 +327,9 @@ REG64_(GSReg, EXTBUF)
 	u32 WDX   : 11;
 	u32 WDY   : 11;
 	u32 PAD_2 : 10;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, EXTDATA)
+GS_DEFINE_REG64(GSReg, EXTDATA)
 	u32 SX    : 12;
 	u32 SY    : 11;
 	u32 SMPH  :  4;
@@ -365,15 +338,15 @@ REG64_(GSReg, EXTDATA)
 	u32 WW    : 12;
 	u32 WH    : 11;
 	u32 PAD_2 :  9;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, EXTWRITE)
+GS_DEFINE_REG64(GSReg, EXTWRITE)
 	u32 WRITE :  1;
 	u32 PAD_1 : 31;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, IMR)
+GS_DEFINE_REG64(GSReg, IMR)
 	u32 PAD_1     :  8;
 	u32 SIGMSK    :  1;
 	u32 FINISHMSK :  1;
@@ -382,9 +355,9 @@ REG64_(GSReg, IMR)
 	u32 EDWMSK    :  1;
 	u32 PAD_2     : 19;
 	u32 PAD_3     : 32;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, PMODE)
+GS_DEFINE_REG64(GSReg, PMODE)
 union
 {
 	struct
@@ -407,14 +380,14 @@ union
 		u32 PAD_3 : 32;
 	};
 };
-REG_END
+GS_REG_END
 
-REG64_(GSReg, SIGLBLID)
+GS_DEFINE_REG64(GSReg, SIGLBLID)
 	u32 SIGID;
 	u32 LBLID;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, SMODE1)
+GS_DEFINE_REG64(GSReg, SMODE1)
 	u32 RC     :  3;
 	u32 LC     :  7;
 	u32 T1248  :  2;
@@ -437,7 +410,7 @@ REG64_(GSReg, SMODE1)
 	u32 VCKSEL :  2;
 	u32 VHP    :  1;
 	u32 PAD_1  : 27;
-REG_END
+GS_REG_END
 
 /*
 
@@ -455,39 +428,42 @@ CLKSEL=1 CMOD=0 EX=0 GCONT=0 LC=32 NVCK=1 PCK2=0 PEHS=0 PEVS=0 PHS=0 PRST=1 PVS=
 
 */
 
-REG64_(GSReg, SMODE2)
+GS_DEFINE_REG64(GSReg, SMODE2)
 	u32 INT   :  1;
 	u32 FFMD  :  1;
 	u32 DPMS  :  2;
 	u32 PAD_2 : 28;
 	u32 PAD_3 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GSReg, SRFSH)
+GS_DEFINE_REG64(GSReg, SRFSH)
 	u32 DUMMY0;
 	// TODO
-REG_END
+GS_REG_END
 
-REG64_(GSReg, SYNCH1)
+GS_DEFINE_REG64(GSReg, SYNCH1)
 	u32 DUMMY0;
 	// TODO
-REG_END
+GS_REG_END
 
-REG64_(GSReg, SYNCH2)
+GS_DEFINE_REG64(GSReg, SYNCH2)
 	u32 DUMMY0;
 	// TODO
-REG_END
+GS_REG_END
 
-REG64_(GSReg, SYNCV)
+GS_DEFINE_REG64(GSReg, SYNCV)
 	u32 VFP  : 10; // Vertical Front Porchinterval (?s)
 	u32 VFPE : 10; // Vertical Front Porchinterval End (?s)
 	u32 VBP  : 12; // Vertical Back Porchinterval (?s)
 	u32 VBPE : 10; // Vertical Back Porchinterval End (?s)
 	u32 VDP  : 11; // Vertical Differential Phase
 	u32 VS   : 11; // Vertical Synchronization Timing
-REG_END
+GS_REG_END
 
-REG64_SET(GSReg)
+union GSReg
+{
+	u64 U64;
+	u32 U32[2];
 	GSRegBGCOLOR  BGCOLOR;
 	GSRegBUSDIR   BUSDIR;
 	GSRegCSR      CSR;
@@ -501,12 +477,16 @@ REG64_SET(GSReg)
 	GSRegSIGLBLID SIGLBLID;
 	GSRegSMODE1   SMODE1;
 	GSRegSMODE2   SMODE2;
-REG_SET_END
+GS_REG_SET_END
 
 //
 // GIFTag
 
-REG128(GIFTag)
+union GIFTag
+{
+	u64 U64[2];
+	u32 U32[4];
+	struct {
 	u32 NLOOP : 15;
 	u32 EOP   :  1;
 	u32 PAD_1 : 16;
@@ -516,11 +496,11 @@ REG128(GIFTag)
 	u32 FLG   :  2; // enum GIF_FLG
 	u32 NREG  :  4;
 	u64 REGS;
-REG_END
+GS_REG_END
 
 // GIFReg
 
-REG64_(GIFReg, ALPHA)
+GS_DEFINE_REG64(GIFReg, ALPHA)
 	u32 A     :  2;
 	u32 B     :  2;
 	u32 C     :  2;
@@ -528,7 +508,7 @@ REG64_(GIFReg, ALPHA)
 	u32 PAD_1 : 24;
 	u8 FIX;
 	u8 PAD_2[3];
-REG_END2
+GS_REG_END2
 	// opaque => output will be Cs/As/zero
 	PCSX2_FORCE_INLINE bool IsOpaque() const { return ((A == B || (C == 2 && FIX == 0)) && D == 0) || (A == 0 && B == D && C == 2 && FIX == 0x80); }
 	PCSX2_FORCE_INLINE bool IsOpaque(int amin, int amax) const { return ((A == B || amax == 0) && D == 0) || (A == 0 && B == D && amin == 0x80 && amax == 0x80); }
@@ -542,9 +522,9 @@ REG_END2
 	PCSX2_FORCE_INLINE bool IsUsingAs() const { return (A != B && C == 0); }
 
 	PCSX2_FORCE_INLINE bool IsBlack() const { return ((C == 2 && FIX == 0) || (A == 2 && A == B)) && D == 2; }
-REG_END2
+GS_REG_END2
 
-REG64_(GIFReg, BITBLTBUF)
+GS_DEFINE_REG64(GIFReg, BITBLTBUF)
 	u32 SBP   : 14;
 	u32 PAD_1 :  2;
 	u32 SBW   :  6;
@@ -557,9 +537,9 @@ REG64_(GIFReg, BITBLTBUF)
 	u32 PAD_5 :  2;
 	u32 DPSM  :  6;
 	u32 PAD_6 :  2;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, CLAMP)
+GS_DEFINE_REG64(GIFReg, CLAMP)
 union
 {
 	struct
@@ -581,15 +561,15 @@ union
 		u64 PAD_5 : 30;
 	};
 };
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, COLCLAMP)
+GS_DEFINE_REG64(GIFReg, COLCLAMP)
 	u32 CLAMP :  1;
 	u32 PAD_1 : 31;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, DIMX)
+GS_DEFINE_REG64(GIFReg, DIMX)
 	s32   DM00 : 3;
 	s32 PAD_00 : 1;
 	s32   DM01 : 3;
@@ -622,37 +602,37 @@ REG64_(GIFReg, DIMX)
 	s32 PAD_32 : 1;
 	s32   DM33 : 3;
 	s32 PAD_33 : 1;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, DTHE)
+GS_DEFINE_REG64(GIFReg, DTHE)
 	u32 DTHE  :  1;
 	u32 PAD_1 : 31;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, FBA)
+GS_DEFINE_REG64(GIFReg, FBA)
 	u32 FBA   :  1;
 	u32 PAD_1 : 31;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, FINISH)
+GS_DEFINE_REG64(GIFReg, FINISH)
 	u32 PAD_1[2];
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, FOG)
+GS_DEFINE_REG64(GIFReg, FOG)
 	u8 PAD_1[7];
 	u8 F;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, FOGCOL)
+GS_DEFINE_REG64(GIFReg, FOGCOL)
 	u8 FCR;
 	u8 FCG;
 	u8 FCB;
 	u8 PAD_1[5];
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, FRAME)
+GS_DEFINE_REG64(GIFReg, FRAME)
 	u32 FBP   : 9;
 	u32 PAD_1 : 7;
 	u32 FBW   : 6;
@@ -660,21 +640,21 @@ REG64_(GIFReg, FRAME)
 	u32 PSM   : 6;
 	u32 PAD_3 : 2;
 	u32 FBMSK;
-REG_END2
+GS_REG_END2
 	u32 Block() const { return static_cast<u32>(FBP) << 5U; }
-REG_END2
+GS_REG_END2
 
-REG64_(GIFReg, HWREG)
+GS_DEFINE_REG64(GIFReg, HWREG)
 	u32 DATA_LOWER;
 	u32 DATA_UPPER;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, LABEL)
+GS_DEFINE_REG64(GIFReg, LABEL)
 	u32 ID;
 	u32 IDMSK;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, MIPTBP1)
+GS_DEFINE_REG64(GIFReg, MIPTBP1)
 	u64 TBP1 : 14;
 	u64 TBW1 :  6;
 	u64 TBP2 : 14;
@@ -682,9 +662,9 @@ REG64_(GIFReg, MIPTBP1)
 	u64 TBP3 : 14;
 	u64 TBW3 :  6;
 	u64 PAD0 :  4;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, MIPTBP2)
+GS_DEFINE_REG64(GIFReg, MIPTBP2)
 	u64 TBP4 : 14;
 	u64 TBW4 :  6;
 	u64 TBP5 : 14;
@@ -692,19 +672,19 @@ REG64_(GIFReg, MIPTBP2)
 	u64 TBP6 : 14;
 	u64 TBW6 :  6;
 	u64 PAD0 :  4;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, NOP)
+GS_DEFINE_REG64(GIFReg, NOP)
 	u32 PAD0[2];
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, PABE)
+GS_DEFINE_REG64(GIFReg, PABE)
 	u32 PABE  :  1;
 	u32 PAD_1 : 31;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, PRIM)
+GS_DEFINE_REG64(GIFReg, PRIM)
 	u32 PRIM  :  3;
 	u32 IIP   :  1;
 	u32 TME   :  1;
@@ -716,9 +696,9 @@ REG64_(GIFReg, PRIM)
 	u32 FIX   :  1;
 	u32 PAD_1 : 21;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, PRMODE)
+GS_DEFINE_REG64(GIFReg, PRMODE)
 	u32 PAD_PRIM :  3;
 	u32 IIP   :  1;
 	u32 TME   :  1;
@@ -730,29 +710,29 @@ REG64_(GIFReg, PRMODE)
 	u32 FIX   :  1;
 	u32 PAD_2 : 21;
 	u32 PAD_3 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, PRMODECONT)
+GS_DEFINE_REG64(GIFReg, PRMODECONT)
 	u32 AC    :  1;
 	u32 PAD_1 : 31;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, RGBAQ)
+GS_DEFINE_REG64(GIFReg, RGBAQ)
 	u8 R;
 	u8 G;
 	u8 B;
 	u8 A;
 	float Q;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, SCANMSK)
+GS_DEFINE_REG64(GIFReg, SCANMSK)
 	u32 MSK   :  2;
 	u32 PAD_1 : 30;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, SCISSOR)
+GS_DEFINE_REG64(GIFReg, SCISSOR)
 	u32 SCAX0 : 11;
 	u32 PAD_1 :  5;
 	u32 SCAX1 : 11;
@@ -761,19 +741,19 @@ REG64_(GIFReg, SCISSOR)
 	u32 PAD_3 :  5;
 	u32 SCAY1 : 11;
 	u32 PAD_4 :  5;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, SIGNAL)
+GS_DEFINE_REG64(GIFReg, SIGNAL)
 	u32 ID;
 	u32 IDMSK;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, ST)
+GS_DEFINE_REG64(GIFReg, ST)
 	float S;
 	float T;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, TEST)
+GS_DEFINE_REG64(GIFReg, TEST)
 	u32 ATE   :  1;
 	u32 ATST  :  3;
 	u32 AREF  :  8;
@@ -784,7 +764,7 @@ REG64_(GIFReg, TEST)
 	u32 ZTST  :  2;
 	u32 PAD_1 : 13;
 	u32 PAD_2 : 32;
-REG_END2
+GS_REG_END2
 	// FB Only when not 32bit Framebuffer
 	PCSX2_FORCE_INLINE u32 GetAFAIL(u32 fpsm) const
 	{
@@ -804,9 +784,9 @@ REG_END2
 			}
 		}
 	}
-REG_END2
+GS_REG_END2
 
-REG64_(GIFReg, TEX0)
+GS_DEFINE_REG64(GIFReg, TEX0)
 union
 {
 	struct
@@ -833,7 +813,7 @@ union
 		u64 PAD_4 : 30;
 	};
 };
-REG_END2
+GS_REG_END2
 	PCSX2_FORCE_INLINE bool IsRepeating() const
 	{
 		// This is actually "does the texture span more than one page".
@@ -874,9 +854,9 @@ REG_END2
 		ret.PSM = layout.pixel_storage;
 		return ret;
 	}
-REG_END2
+GS_REG_END2
 
-REG64_(GIFReg, TEX1)
+GS_DEFINE_REG64(GIFReg, TEX1)
 	u32 LCM   :  1;
 	u32 PAD_1 :  1;
 	u32 MXL   :  3;
@@ -888,12 +868,12 @@ REG64_(GIFReg, TEX1)
 	u32 PAD_3 : 11;
 	s32  K    : 12; // 1:7:4
 	u32 PAD_4 : 20;
-REG_END2
+GS_REG_END2
 	bool IsMinLinear() const { return (MMIN == 1) || ((static_cast<u32>(MMIN) & 4U) != 0); }
 	bool IsMagLinear() const { return MMAG; }
-REG_END2
+GS_REG_END2
 
-REG64_(GIFReg, TEX2)
+GS_DEFINE_REG64(GIFReg, TEX2)
 	u32 PAD_1 : 20;
 	u32 PSM   :  6;
 	u32 PAD_2 :  6;
@@ -903,37 +883,37 @@ REG64_(GIFReg, TEX2)
 	u32 CSM   :  1;
 	u32 CSA   :  5;
 	u32 CLD   :  3;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, TEXA)
+GS_DEFINE_REG64(GIFReg, TEXA)
 	u8 TA0;
 	u8 PAD_1 : 7;
 	u8 AEM   : 1;
 	u16 PAD_2;
 	u8 TA1   : 8;
 	u8 PAD_3[3];
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, TEXCLUT)
+GS_DEFINE_REG64(GIFReg, TEXCLUT)
 	u32 CBW   :  6;
 	u32 COU   :  6;
 	u32 COV   : 10;
 	u32 PAD_1 : 10;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, TEXFLUSH)
+GS_DEFINE_REG64(GIFReg, TEXFLUSH)
 	u32 PAD_1 : 32;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, TRXDIR)
+GS_DEFINE_REG64(GIFReg, TRXDIR)
 	u32 XDIR  :  2;
 	u32 PAD_1 : 30;
 	u32 PAD_2 : 32;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, TRXPOS)
+GS_DEFINE_REG64(GIFReg, TRXPOS)
 	u32 SSAX  : 11;
 	u32 PAD_1 :  5;
 	u32 SSAY  : 11;
@@ -944,46 +924,46 @@ REG64_(GIFReg, TRXPOS)
 	u32 DIRY  :  1;
 	u32 DIRX  :  1;
 	u32 PAD_4 :  3;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, TRXREG)
+GS_DEFINE_REG64(GIFReg, TRXREG)
 	u32 RRW   : 12;
 	u32 PAD_1 : 20;
 	u32 RRH   : 12;
 	u32 PAD_2 : 20;
-REG_END
+GS_REG_END
 
 // GSState::GIFPackedRegHandlerUV and GSState::GIFRegHandlerUV will make sure that the PAD_1/PAD_2 bits are set to zero
 
-REG64_(GIFReg, UV)
+GS_DEFINE_REG64(GIFReg, UV)
 	u16 U;
 	// u32 _PAD1 : 2;
 	u16 V;
 	// u32 _PAD2 : 2;
 	u32 PAD_3;
-REG_END
+GS_REG_END
 
 // GSState::GIFRegHandlerXYOFFSET will make sure that the _PAD1/2 bits are set to zero
 
-REG64_(GIFReg, XYOFFSET)
+GS_DEFINE_REG64(GIFReg, XYOFFSET)
 	u32 OFX; // : 16; u32 _PAD1 : 16;
 	u32 OFY; // : 16; u32 _PAD2 : 16;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, XYZ)
+GS_DEFINE_REG64(GIFReg, XYZ)
 	u16 X;
 	u16 Y;
 	u32 Z;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, XYZF)
+GS_DEFINE_REG64(GIFReg, XYZF)
 	u16 X;
 	u16 Y;
 	u32 Z : 24;
 	u32 F :  8;
-REG_END
+GS_REG_END
 
-REG64_(GIFReg, ZBUF)
+GS_DEFINE_REG64(GIFReg, ZBUF)
 	u32 ZBP   :  9;
 	u32 PAD_1 : 15;
 	// u32 PSM   :  4;
@@ -992,11 +972,14 @@ REG64_(GIFReg, ZBUF)
 	u32 PAD_2 :  2;
 	u32 ZMSK  :  1;
 	u32 PAD_3 : 31;
-REG_END2
+GS_REG_END2
 	u32 Block() const { return static_cast<u32>(ZBP) << 5U; }
-REG_END2
+GS_REG_END2
 
-REG64_SET(GIFReg)
+union GIFReg
+{
+	u64 U64;
+	u32 U32[2];
 	GIFRegALPHA      ALPHA;
 	GIFRegBITBLTBUF  BITBLTBUF;
 	GIFRegCLAMP      CLAMP;
@@ -1037,17 +1020,17 @@ REG64_SET(GIFReg)
 	GIFRegXYZ        XYZ;
 	GIFRegXYZF       XYZF;
 	GIFRegZBUF       ZBUF;
-REG_SET_END
+GS_REG_SET_END
 
 // GIFPacked
 
-REG128_(GIFPacked, PRIM)
+GS_DEFINE_REG128(GIFPacked, PRIM)
 	u32 PRIM  : 11;
 	u32 PAD_1 : 21;
 	u32 PAD_2[3];
-REG_END
+GS_REG_END
 
-REG128_(GIFPacked, RGBA)
+GS_DEFINE_REG128(GIFPacked, RGBA)
 	u8 R;
 	u8 PAD_1[3];
 	u8 G;
@@ -1056,25 +1039,25 @@ REG128_(GIFPacked, RGBA)
 	u8 PAD_3[3];
 	u8 A;
 	u8 PAD_4[3];
-REG_END
+GS_REG_END
 
-REG128_(GIFPacked, STQ)
+GS_DEFINE_REG128(GIFPacked, STQ)
 	float S;
 	float T;
 	float Q;
 	u32 PAD_1 : 32;
-REG_END
+GS_REG_END
 
-REG128_(GIFPacked, UV)
+GS_DEFINE_REG128(GIFPacked, UV)
 	u32 U     : 14;
 	u32 PAD_1 : 18;
 	u32 V     : 14;
 	u32 PAD_2 : 18;
 	u32 PAD_3 : 32;
 	u32 PAD_4 : 32;
-REG_END
+GS_REG_END
 
-REG128_(GIFPacked, XYZF2)
+GS_DEFINE_REG128(GIFPacked, XYZF2)
 	u16 X;
 	u16 PAD_1;
 	u16 Y;
@@ -1087,11 +1070,11 @@ REG128_(GIFPacked, XYZF2)
 	u32 PAD_6 :  3;
 	u32 ADC   :  1;
 	u32 PAD_7 : 16;
-REG_END2
+GS_REG_END2
 u32 Skip() const { return U32[3] & 0x8000U; }
-REG_END2
+GS_REG_END2
 
-REG128_(GIFPacked, XYZ2)
+GS_DEFINE_REG128(GIFPacked, XYZ2)
 	u16 X;
 	u16 PAD_1;
 	u16 Y;
@@ -1100,33 +1083,36 @@ REG128_(GIFPacked, XYZ2)
 	u32 PAD_3 : 15;
 	u32 ADC   :  1;
 	u32 PAD_4 : 16;
-REG_END2
+GS_REG_END2
 	u32 Skip() const { return U32[3] & 0x8000U; }
-REG_END2
+GS_REG_END2
 
-REG128_(GIFPacked, FOG)
+GS_DEFINE_REG128(GIFPacked, FOG)
 	u32 PAD_1;
 	u32 PAD_2;
 	u32 PAD_3;
 	u32 PAD_4 :  4;
 	u32 F     :  8;
 	u32 PAD_5 : 20;
-REG_END
+GS_REG_END
 
-REG128_(GIFPacked, A_D)
+GS_DEFINE_REG128(GIFPacked, A_D)
 	u64 DATA;
 	u8 ADDR : 8; // enum GIF_A_D_REG
 	u8 PAD_1[3 + 4];
-REG_END
+GS_REG_END
 
-REG128_(GIFPacked, NOP)
+GS_DEFINE_REG128(GIFPacked, NOP)
 	u32 PAD_1;
 	u32 PAD_2;
 	u32 PAD_3;
 	u32 PAD_4;
-REG_END
+GS_REG_END
 
-REG128_SET(GIFPackedReg)
+union GIFPackedReg
+{
+	u64 U64[2];
+	u32 U32[4];
 	GIFReg          r;
 	GIFPackedPRIM   PRIM;
 	GIFPackedRGBA   RGBA;
@@ -1137,7 +1123,7 @@ REG128_SET(GIFPackedReg)
 	GIFPackedFOG    FOG;
 	GIFPackedA_D    A_D;
 	GIFPackedNOP    NOP;
-REG_SET_END
+GS_REG_SET_END
 
 struct alignas(32) GIFPath
 {

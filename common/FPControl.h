@@ -78,9 +78,13 @@ struct FPControlRegister
 	PCSX2_FORCE_INLINE constexpr FPControlRegister SetDenormalsAreZero(const bool daz)
 	{
 		if (daz)
+		{
 			bitmask |= DENORMALS_ARE_ZERO_BIT;
+		}
 		else
+		{
 			bitmask &= ~DENORMALS_ARE_ZERO_BIT;
+		}
 		return *this;
 	}
 
@@ -92,9 +96,13 @@ struct FPControlRegister
 	PCSX2_FORCE_INLINE constexpr FPControlRegister SetFlushToZero(const bool ftz)
 	{
 		if (ftz)
+		{
 			bitmask |= FLUSH_TO_ZERO_BIT;
+		}
 		else
+		{
 			bitmask &= ~FLUSH_TO_ZERO_BIT;
+		}
 		return *this;
 	}
 
@@ -166,9 +174,13 @@ struct FPControlRegister
 	PCSX2_FORCE_INLINE constexpr FPControlRegister SetDenormalsAreZero(const bool daz)
 	{
 		if (daz)
+		{
 			bitmask |= FZ_BIT;
+		}
 		else
+		{
 			bitmask &= ~FZ_BIT;
+		}
 		return *this;
 	}
 
@@ -181,9 +193,13 @@ struct FPControlRegister
 	PCSX2_FORCE_INLINE constexpr FPControlRegister SetFlushToZero(const bool ftz)
 	{
 		if (ftz)
+		{
 			bitmask |= FZ_BIT;
+		}
 		else
+		{
 			bitmask &= ~FZ_BIT;
+		}
 		return *this;
 	}
 

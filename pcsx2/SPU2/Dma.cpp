@@ -8,6 +8,7 @@
 #include "R3000A.h"
 #include "IopHw.h"
 #include "IopMem.h"
+#include "IopDma.h"
 #ifdef PCSX2_DEVBUILD
 #include "Config.h"
 #endif
@@ -20,6 +21,7 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <span>
 
 static constexpr int CYCLES_PER_WORD = 24;
 static constexpr u32 SPU2_DMA_RAM_WORDS = 0x100000u;
@@ -27,6 +29,55 @@ static constexpr u32 DMA_COUNTER_MAX_WORDS = static_cast<u32>(std::numeric_limit
 static_assert(std::size(_spu2mem) == SPU2_DMA_RAM_WORDS);
 static_assert(std::size(pcm_cache_data) * pcm_WordsPerBlock == SPU2_DMA_RAM_WORDS);
 static_assert(SPU2_DMA_RAM_WORDS * 2u <= DMA_COUNTER_MAX_WORDS);
+
+// A sample RAM segment fits in the smallest IOP window. Both sides can wrap independently.
+static_assert(sizeof(_spu2mem) <= Ps2MemSize::IopRam);
+static std::span<u8> IopDmaTail(const u16* cursor, uptr extra_words = 0)
+{
+	const uptr base = reinterpret_cast<uptr>(iopMem->Main);
+	const uptr byte_offset = reinterpret_cast<uptr>(cursor) - base + extra_words * sizeof(u16);
+	return std::span<u8>(iopMem->Main, Ps2MemSize::ExposedIopRam).subspan(byte_offset & (Ps2MemSize::ExposedIopRam - 1u));
+}
+
+static void ReadIopSamples(u32 spu_address, std::span<const u8> tail, size_t bytes)
+{
+	u8* const dest = reinterpret_cast<u8*>(GetMemPtr(spu_address));
+	const size_t first = std::min(bytes, tail.size());
+	std::memcpy(dest, tail.data(), first);
+	if (first < bytes)
+	{
+		std::memcpy(dest + first, iopMem->Main, bytes - first);
+	}
+}
+
+static void WriteIopSamples(std::span<u8> tail, std::span<const s16> samples)
+{
+	if (samples.empty())
+	{
+		return;
+	}
+	const u8* const source = reinterpret_cast<const u8*>(samples.data());
+	const u32 bytes = static_cast<u32>(samples.size_bytes());
+	const u32 first = std::min(bytes, static_cast<u32>(tail.size()));
+	std::memcpy(tail.data(), source, first);
+	iopInvalidateDmaRange(static_cast<u32>(tail.data() - iopMem->Main), first);
+	if (first < bytes)
+	{
+		std::memcpy(iopMem->Main, source + first, bytes - first);
+		iopInvalidateDmaRange(0, bytes - first);
+	}
+}
+
+static void LogIopSamples(FILE* file, std::span<const u8> tail, size_t bytes)
+{
+	while (bytes > tail.size())
+	{
+		std::fwrite(tail.data(), 1, tail.size(), file);
+		bytes -= tail.size();
+		tail = {iopMem->Main, Ps2MemSize::ExposedIopRam};
+	}
+	std::fwrite(tail.data(), 1, bytes, file);
+}
 
 #ifdef PCSX2_DEVBUILD
 
@@ -58,7 +109,7 @@ void DMA4LogWrite(void* lpData, u32 ulSize)
 		return;
 	if (!DMA4LogFile)
 		return;
-	fwrite(lpData, ulSize, 1, DMA4LogFile);
+	LogIopSamples(DMA4LogFile, IopDmaTail(static_cast<const u16*>(lpData)), ulSize);
 }
 
 void DMA7LogWrite(void* lpData, u32 ulSize)
@@ -67,7 +118,7 @@ void DMA7LogWrite(void* lpData, u32 ulSize)
 		return;
 	if (!DMA7LogFile)
 		return;
-	fwrite(lpData, ulSize, 1, DMA7LogFile);
+	LogIopSamples(DMA7LogFile, IopDmaTail(static_cast<const u16*>(lpData)), ulSize);
 }
 
 void ADMAOutLogWrite(void* lpData, u32 ulSize)
@@ -105,7 +156,7 @@ void V_Core::LogAutoDMA(FILE* fp)
 {
 	if (!SPU2::DMALog() || !fp || !DMAPtr)
 		return;
-	fwrite(DMAPtr + InputDataProgress, 0x400, 1, fp);
+	LogIopSamples(fp, IopDmaTail(DMAPtr, InputDataProgress), std::min(InputDataLeft, 0x200u) * sizeof(u16));
 }
 
 void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not split stereo
@@ -127,9 +178,7 @@ void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not spl
 	LogAutoDMA(Index ? ADMA7LogFile : ADMA4LogFile);
 #endif
 	//ConLog("Refilling ADMA buffer at %x OutPos %x with %x\n", spos, OutPos, size);
-	// HACKFIX!! DMAPtr can be invalid after a savestate load, so the savestate just forces it
-	// to nullptr and we ignore it here.  (used to work in old VM editions of PCSX2 with fixed
-	// addressing, but new PCSX2s have dynamic memory addressing).
+	// A state may have no latched source. Resume from the current DMA address in that case.
 	if (DMAPtr == nullptr)
 	{
 		DMAPtr = reinterpret_cast<u16*>(iopPhysMem(MADR));
@@ -138,11 +187,12 @@ void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not spl
 
 	if (mode)
 	{
-		if (DMAPtr != nullptr)
-			std::memcpy(GetMemPtr(0x2000u + (Index << 10u) + spos), DMAPtr + InputDataProgress, size);
+		const u32 address = 0x2000u + (Index << 10u) + spos;
+		ReadIopSamples(address, IopDmaTail(DMAPtr, InputDataProgress), size);
 		MADR += size;
-		InputDataLeft -= 0x200;
-		InputDataProgress += 0x200;
+		const u32 consumed = std::min(InputDataLeft, 0x200u);
+		InputDataLeft -= consumed;
+		InputDataProgress += consumed;
 	}
 	else
 	{
@@ -153,8 +203,8 @@ void V_Core::AutoDMAReadBuffer(int mode) //mode: 0= split stereo; 1 = do not spl
 			else
 				spos &= ~0x200u;
 
-			if (DMAPtr != nullptr)
-				std::memcpy(GetMemPtr(0x2000u + (Index << 10u) + spos), DMAPtr + InputDataProgress, 0x200u);
+			const u32 address = 0x2000u + (Index << 10u) + spos;
+			ReadIopSamples(address, IopDmaTail(DMAPtr, InputDataProgress), 0x200u);
 			InputDataTransferred += 0x200;
 			InputDataLeft -= 0x100;
 			InputDataProgress += 0x100;
@@ -311,7 +361,7 @@ void V_Core::FinishDMAwrite()
 	// It starts at TSA and goes to buff1end.
 
 	const u32 buff1size = (buff1end - ActiveTSA);
-	std::memcpy(GetMemPtr(ActiveTSA), DMAPtr, static_cast<size_t>(buff1size) * sizeof(u16));
+	ReadIopSamples(ActiveTSA, IopDmaTail(DMAPtr), static_cast<size_t>(buff1size) * sizeof(u16));
 
 	u32 TDA;
 
@@ -323,12 +373,12 @@ void V_Core::FinishDMAwrite()
 		const u32 start = ActiveTSA;
 		TDA = buff1end;
 
-		DMAPtr += TDA - ActiveTSA;
+		DMAPtr = reinterpret_cast<u16*>(IopDmaTail(DMAPtr, TDA - ActiveTSA).data());
 		ReadSize -= TDA - ActiveTSA;
 		ActiveTSA = 0;
 		// Emulation Grayarea: Should addresses wrap around to zero, or wrap around to
 		// 0x2800?  Hard to know for sure (almost no games depend on this)
-		std::memcpy(GetMemPtr(0), DMAPtr, static_cast<size_t>(buff2end) * sizeof(u16));
+		ReadIopSamples(0, IopDmaTail(DMAPtr), static_cast<size_t>(buff2end) * sizeof(u16));
 		TDA = buff2end & 0xfffffu;
 
 		// Flag interrupt?  If IRQA occurs between start and dest, flag it.
@@ -373,7 +423,7 @@ void V_Core::FinishDMAwrite()
 	}
 
 	const u32 remainingChunkWords = (buff2end > 0) ? buff2end : buff1size;
-	DMAPtr += remainingChunkWords;
+	DMAPtr = reinterpret_cast<u16*>(IopDmaTail(DMAPtr, remainingChunkWords).data());
 	ReadSize -= remainingChunkWords;
 
 	const u32 transferredWords = buff1size + buff2end;
@@ -414,7 +464,7 @@ void V_Core::FinishDMAread()
 	}
 
 	const u32 buff1size = (buff1end - ActiveTSA);
-	std::memcpy(DMARPtr, GetMemPtr(ActiveTSA), static_cast<size_t>(buff1size) * sizeof(u16));
+	WriteIopSamples(IopDmaTail(DMARPtr), {GetMemPtr(ActiveTSA), buff1size});
 	// Note on TSA's position after our copy finishes:
 	// IRQA should be measured by the end of the writepos+0x20.  But the TDA
 	// should be written back at the precise endpoint of the xfer.
@@ -425,13 +475,13 @@ void V_Core::FinishDMAread()
 		const u32 start = ActiveTSA;
 		TDA = buff1end;
 
-		DMARPtr += TDA - ActiveTSA;
+		DMARPtr = reinterpret_cast<u16*>(IopDmaTail(DMARPtr, TDA - ActiveTSA).data());
 		ReadSize -= TDA - ActiveTSA;
 		ActiveTSA = 0;
 
 		// second branch needs cleared:
 		// It starts at the beginning of memory and moves forward to buff2end
-		std::memcpy(DMARPtr, GetMemPtr(0), static_cast<size_t>(buff2end) * sizeof(u16));
+		WriteIopSamples(IopDmaTail(DMARPtr), {GetMemPtr(0), buff2end});
 
 		TDA = buff2end & 0xfffffu;
 
@@ -467,7 +517,7 @@ void V_Core::FinishDMAread()
 	}
 
 	const u32 remainingChunkWords = (buff2end > 0) ? buff2end : buff1size;
-	DMARPtr += remainingChunkWords;
+	DMARPtr = reinterpret_cast<u16*>(IopDmaTail(DMARPtr, remainingChunkWords).data());
 	ReadSize -= remainingChunkWords;
 
 	// DMA Reads are done AFTER the delay, so to get the timing right we need to scheule one last DMA to catch IRQ's

@@ -3,6 +3,7 @@
 
 #include "Common.h"
 
+#include <bit>
 #include <float.h>
 
 #include "R5900.h"
@@ -16,10 +17,10 @@
 
 #include "fmt/format.h"
 
-GS_VideoMode gsVideoMode = GS_VideoMode::Uninitialized;
+s32 gsVideoMode = GS_VideoMode::Uninitialized;
 bool gsIsInterlaced = false;
 
-static PCSX2_FORCE_INLINE bool _add64_Overflow(s64 x, s64 y, s64& ret)
+static PCSX2_FORCE_INLINE bool add64_Overflow(s64 x, s64 y, s64& ret)
 {
 	const s64 result = x + y;
 
@@ -27,7 +28,7 @@ static PCSX2_FORCE_INLINE bool _add64_Overflow(s64 x, s64 y, s64& ret)
 	// which apparently works, and generates compact/fast x86 code too (the
 	// other method below is like 5-10 times slower).
 
-	if (((~(x ^ y)) & (x ^ result)) < 0)
+	if (static_cast<s64>((~(static_cast<u64>(x) ^ static_cast<u64>(y))) & (static_cast<u64>(x) ^ static_cast<u64>(result))) < 0)
 	{
 		cpuException(0x30, cpuRegs.branch); // fixme: is 0x30 right for overflow??
 		return true;
@@ -42,7 +43,7 @@ static PCSX2_FORCE_INLINE bool _add64_Overflow(s64 x, s64 y, s64& ret)
 	return false;
 }
 
-static PCSX2_FORCE_INLINE bool _add32_Overflow(s32 x, s32 y, s64& ret)
+static PCSX2_FORCE_INLINE bool add32_Overflow(s32 x, s32 y, s64& ret)
 {
 	GPR_reg64 result;
 	result.SD[0] = (s64)x + y;
@@ -52,7 +53,7 @@ static PCSX2_FORCE_INLINE bool _add32_Overflow(s32 x, s32 y, s64& ret)
 	// against bit 31 (leftmost of the lower word).
 
 	// If bit32 != bit31 then we have an overflow.
-	if ((result.UL[0] >> 31) != (result.UL[1] & 1))
+	if ((result.UL[0] >> 31u) != (result.UL[1] & 1u))
 	{
 		cpuException(0x30, cpuRegs.branch);
 		return true;
@@ -66,20 +67,24 @@ static PCSX2_FORCE_INLINE bool _add32_Overflow(s32 x, s32 y, s64& ret)
 
 const R5900::OPCODE& R5900::GetCurrentInstruction()
 {
-	const OPCODE* opcode = &R5900::OpcodeTables::tbl_Standard[_Opcode_];
+	const OPCODE* opcode = &R5900::OpcodeTables::tbl_Standard[MIPS_Opcode];
 
 	while (opcode->getsubclass != NULL)
+	{
 		opcode = &opcode->getsubclass(cpuRegs.code);
+	}
 
 	return *opcode;
 }
 
 const R5900::OPCODE& R5900::GetInstruction(u32 op)
 {
-	const OPCODE* opcode = &R5900::OpcodeTables::tbl_Standard[op >> 26];
+	const OPCODE* opcode = &R5900::OpcodeTables::tbl_Standard[op >> 26u];
 
 	while (opcode->getsubclass != NULL)
+	{
 		opcode = &opcode->getsubclass(op);
+	}
 
 	return *opcode;
 }
@@ -238,7 +243,9 @@ void Deci2Reset()
 bool SaveStateBase::deci2Freeze()
 {
 	if (!FreezeTag("deci2"))
+	{
 		return false;
+	}
 
 	Freeze(deci2addr);
 	Freeze(deci2handler);
@@ -248,15 +255,17 @@ bool SaveStateBase::deci2Freeze()
 }
 
 /*
- *	int Deci2Call(int, u_int *);
+ *	int __Deci2Call(int, u_int *);
  *
  *  HLE implementation of the Deci2 interface.
  */
 
-static int __Deci2Call(int call, u32* addr)
+static int invokeDeci2Call(int call, const u32* addr)
 {
 	if (call > 0x10)
+	{
 		return -1;
+	}
 
 	switch (call)
 	{
@@ -284,10 +293,14 @@ static int __Deci2Call(int call, u32* addr)
 		{
 			char reqaddr[128];
 			if (addr != NULL)
+			{
 				std::snprintf(reqaddr, std::size(reqaddr), "%x %x %x %x", addr[3], addr[2], addr[1], addr[0]);
+			}
 
 			if (!deci2addr)
+			{
 				return 1;
+			}
 
 			const u32* d2ptr = (u32*)PSM(deci2addr);
 
@@ -302,13 +315,17 @@ static int __Deci2Call(int call, u32* addr)
 			if (d2ptr[1] > 0xc)
 			{
 				// this looks horribly wrong, justification please?
-				u8* pdeciaddr = (u8*)dmaGetAddr(d2ptr[4] + 0xc, false);
+				const u8* pdeciaddr = (u8*)dmaGetAddr(d2ptr[4] + 0xc, false);
 				if (pdeciaddr == NULL)
+				{
 					pdeciaddr = (u8*)PSM(d2ptr[4] + 0xc);
+				}
 				else
+				{
 					pdeciaddr += (d2ptr[4] + 0xc) % 16;
+				}
 
-				const int copylen = std::min<uint>(255, d2ptr[1] - 0xc);
+				const int copylen = static_cast<int>(std::min<uint>(255, d2ptr[1] - 0xc));
 				memcpy(deci2buffer, pdeciaddr, copylen);
 				deci2buffer[copylen] = '\0';
 
@@ -320,12 +337,12 @@ static int __Deci2Call(int call, u32* addr)
 
 		case 4: // poll
 			if (addr != NULL)
+			{
 				BIOS_LOG("deci2poll: %x,%x,%x,%x\n", addr[3], addr[2], addr[1], addr[0]);
+			}
 			return 1;
 
 		case 5: // exrecv
-			return 1;
-
 		case 6: // exsend
 			return 1;
 
@@ -335,9 +352,9 @@ static int __Deci2Call(int call, u32* addr)
 				eeDeci2Log(ShiftJIS_ConvertString((char*)PSM(*addr)));
 			}
 			return 1;
+		default:
+			return 0;
 	}
-
-	return 0;
 }
 
 namespace R5900
@@ -353,7 +370,7 @@ namespace R5900
 				//disR5900Fasm(disOut, cpuRegs.code, cpuRegs.pc);
 
 				//VU0_LOG("%s", disOut.c_str());
-				Int_COP2PrintTable[_Rs_]();
+				Int_COP2PrintTable[MIPS_Rs]();
 			}
 
 			void Unknown()
@@ -381,10 +398,12 @@ namespace R5900
 			void ADDI()
 			{
 				s64 result;
-				bool overflow = _add32_Overflow(cpuRegs.GPR.r[_Rs_].SD[0], _Imm_, result);
-				if (overflow || !_Rt_)
+				bool const overflow = add32_Overflow(static_cast<s32>(cpuRegs.GPR.r[MIPS_Rs].SD[0]), MIPS_Imm, result);
+				if (overflow || !MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].SD[0] = result;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].SD[0] = result;
 			}
 
 			// Rt = Rs + Im signed !!! [overflow ignored]
@@ -392,9 +411,11 @@ namespace R5900
 			// but rather it is a signed operation that ignores overflows.
 			void ADDIU()
 			{
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = u64(s64(s32(cpuRegs.GPR.r[_Rs_].UL[0] + u32(s32(_Imm_)))));
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = u64(s64(s32(cpuRegs.GPR.r[MIPS_Rs].UL[0] + u32(s32(MIPS_Imm)))));
 			}
 
 			// Rt = Rs + Im [exception on overflow]
@@ -403,10 +424,12 @@ namespace R5900
 			void DADDI()
 			{
 				s64 result;
-				bool overflow = _add64_Overflow(cpuRegs.GPR.r[_Rs_].SD[0], _Imm_, result);
-				if (overflow || !_Rt_)
+				bool const overflow = add64_Overflow(cpuRegs.GPR.r[MIPS_Rs].SD[0], MIPS_Imm, result);
+				if (overflow || !MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].SD[0] = result;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].SD[0] = result;
 			}
 
 			// Rt = Rs + Im [overflow ignored]
@@ -414,39 +437,51 @@ namespace R5900
 			// but rather it is a signed operation that ignores overflows.
 			void DADDIU()
 			{
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] + u64(s64(_Imm_));
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] + u64(s64(MIPS_Imm));
 			}
 			void ANDI()
 			{
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] & (u64)_ImmU_;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] & (u64)MIPS_ImmU;
 			} // Rt = Rs And Im (zero-extended)
 			void ORI()
 			{
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] | (u64)_ImmU_;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] | (u64)MIPS_ImmU;
 			} // Rt = Rs Or  Im (zero-extended)
 			void XORI()
 			{
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] ^ (u64)_ImmU_;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] ^ (u64)MIPS_ImmU;
 			} // Rt = Rs Xor Im (zero-extended)
 			void SLTI()
 			{
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = (cpuRegs.GPR.r[_Rs_].SD[0] < (s64)(_Imm_)) ? 1 : 0;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = (cpuRegs.GPR.r[MIPS_Rs].SD[0] < (s64)(MIPS_Imm)) ? 1 : 0;
 			} // Rt = Rs < Im (signed)
 			void SLTIU()
 			{
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = (cpuRegs.GPR.r[_Rs_].UD[0] < (u64)(_Imm_)) ? 1 : 0;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = (cpuRegs.GPR.r[MIPS_Rs].UD[0] < (u64)(MIPS_Imm)) ? 1 : 0;
 			} // Rt = Rs < Im (unsigned)
 
 			/*********************************************************
@@ -458,100 +493,128 @@ namespace R5900
 			void ADD()
 			{
 				s64 result;
-				bool overflow = _add32_Overflow(cpuRegs.GPR.r[_Rs_].SD[0], cpuRegs.GPR.r[_Rt_].SD[0], result);
-				if (overflow || !_Rd_)
+				bool const overflow = add32_Overflow(static_cast<s32>(cpuRegs.GPR.r[MIPS_Rs].SD[0]), static_cast<s32>(cpuRegs.GPR.r[MIPS_Rt].SD[0]), result);
+				if (overflow || !MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = result;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = result;
 			}
 
 			void DADD()
 			{
 				s64 result;
-				bool overflow = _add64_Overflow(cpuRegs.GPR.r[_Rs_].SD[0], cpuRegs.GPR.r[_Rt_].SD[0], result);
-				if (overflow || !_Rd_)
+				bool const overflow = add64_Overflow(cpuRegs.GPR.r[MIPS_Rs].SD[0], cpuRegs.GPR.r[MIPS_Rt].SD[0], result);
+				if (overflow || !MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = result;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = result;
 			}
 
 			// Rd = Rs - Rt		(Exception on Integer Overflow)
 			void SUB()
 			{
 				s64 result;
-				bool overflow = _add32_Overflow(cpuRegs.GPR.r[_Rs_].SD[0], -cpuRegs.GPR.r[_Rt_].SD[0], result);
-				if (overflow || !_Rd_)
+				bool const overflow = add32_Overflow(static_cast<s32>(cpuRegs.GPR.r[MIPS_Rs].SD[0]), static_cast<s32>(-cpuRegs.GPR.r[MIPS_Rt].SD[0]), result);
+				if (overflow || !MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = result;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = result;
 			}
 
 			// Rd = Rs - Rt		(Exception on Integer Overflow)
 			void DSUB()
 			{
 				s64 result;
-				bool overflow = _add64_Overflow(cpuRegs.GPR.r[_Rs_].SD[0], -cpuRegs.GPR.r[_Rt_].SD[0], result);
-				if (overflow || !_Rd_)
+				bool const overflow = add64_Overflow(cpuRegs.GPR.r[MIPS_Rs].SD[0], -cpuRegs.GPR.r[MIPS_Rt].SD[0], result);
+				if (overflow || !MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = result;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = result;
 			}
 
 			void ADDU()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = u64(s64(s32(cpuRegs.GPR.r[_Rs_].UL[0] + cpuRegs.GPR.r[_Rt_].UL[0])));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = u64(s64(s32(cpuRegs.GPR.r[MIPS_Rs].UL[0] + cpuRegs.GPR.r[MIPS_Rt].UL[0])));
 			} // Rd = Rs + Rt
 			void DADDU()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] + cpuRegs.GPR.r[_Rt_].UD[0];
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] + cpuRegs.GPR.r[MIPS_Rt].UD[0];
 			}
 			void SUBU()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = u64(s64(s32(cpuRegs.GPR.r[_Rs_].UL[0] - cpuRegs.GPR.r[_Rt_].UL[0])));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = u64(s64(s32(cpuRegs.GPR.r[MIPS_Rs].UL[0] - cpuRegs.GPR.r[MIPS_Rt].UL[0])));
 			} // Rd = Rs - Rt
 			void DSUBU()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] - cpuRegs.GPR.r[_Rt_].UD[0];
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] - cpuRegs.GPR.r[MIPS_Rt].UD[0];
 			}
 			void AND()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] & cpuRegs.GPR.r[_Rt_].UD[0];
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] & cpuRegs.GPR.r[MIPS_Rt].UD[0];
 			} // Rd = Rs And Rt
 			void OR()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] | cpuRegs.GPR.r[_Rt_].UD[0];
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] | cpuRegs.GPR.r[MIPS_Rt].UD[0];
 			} // Rd = Rs Or  Rt
 			void XOR()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0] ^ cpuRegs.GPR.r[_Rt_].UD[0];
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0] ^ cpuRegs.GPR.r[MIPS_Rt].UD[0];
 			} // Rd = Rs Xor Rt
 			void NOR()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = ~(cpuRegs.GPR.r[_Rs_].UD[0] | cpuRegs.GPR.r[_Rt_].UD[0]);
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = ~(cpuRegs.GPR.r[MIPS_Rs].UD[0] | cpuRegs.GPR.r[MIPS_Rt].UD[0]);
 			} // Rd = Rs Nor Rt
 			void SLT()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = (cpuRegs.GPR.r[_Rs_].SD[0] < cpuRegs.GPR.r[_Rt_].SD[0]) ? 1 : 0;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = (cpuRegs.GPR.r[MIPS_Rs].SD[0] < cpuRegs.GPR.r[MIPS_Rt].SD[0]) ? 1 : 0;
 			} // Rd = Rs < Rt (signed)
 			void SLTU()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = (cpuRegs.GPR.r[_Rs_].UD[0] < cpuRegs.GPR.r[_Rt_].UD[0]) ? 1 : 0;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = (cpuRegs.GPR.r[MIPS_Rs].UD[0] < cpuRegs.GPR.r[MIPS_Rt].UD[0]) ? 1 : 0;
 			} // Rd = Rs < Rt (unsigned)
 
 			/*********************************************************
@@ -567,64 +630,68 @@ namespace R5900
 			// Result is stored in HI/LO [no arithmetic exceptions]
 			void DIV()
 			{
-				if (cpuRegs.GPR.r[_Rs_].UL[0] == 0x80000000 && cpuRegs.GPR.r[_Rt_].UL[0] == 0xffffffff)
+				if (cpuRegs.GPR.r[MIPS_Rs].UL[0] == 0x80000000 && cpuRegs.GPR.r[MIPS_Rt].UL[0] == 0xffffffff)
 				{
 					cpuRegs.LO.SD[0] = (s32)0x80000000;
 					cpuRegs.HI.SD[0] = (s32)0x0;
 				}
-				else if (cpuRegs.GPR.r[_Rt_].SL[0] != 0)
+				else if (cpuRegs.GPR.r[MIPS_Rt].SL[0] != 0)
 				{
-					cpuRegs.LO.SD[0] = cpuRegs.GPR.r[_Rs_].SL[0] / cpuRegs.GPR.r[_Rt_].SL[0];
-					cpuRegs.HI.SD[0] = cpuRegs.GPR.r[_Rs_].SL[0] % cpuRegs.GPR.r[_Rt_].SL[0];
+					cpuRegs.LO.SD[0] = cpuRegs.GPR.r[MIPS_Rs].SL[0] / cpuRegs.GPR.r[MIPS_Rt].SL[0];
+					cpuRegs.HI.SD[0] = cpuRegs.GPR.r[MIPS_Rs].SL[0] % cpuRegs.GPR.r[MIPS_Rt].SL[0];
 				}
 				else
 				{
-					cpuRegs.LO.SD[0] = (cpuRegs.GPR.r[_Rs_].SL[0] < 0) ? 1 : -1;
-					cpuRegs.HI.SD[0] = cpuRegs.GPR.r[_Rs_].SL[0];
+					cpuRegs.LO.SD[0] = (cpuRegs.GPR.r[MIPS_Rs].SL[0] < 0) ? 1 : -1;
+					cpuRegs.HI.SD[0] = cpuRegs.GPR.r[MIPS_Rs].SL[0];
 				}
 			}
 
 			// Result is stored in HI/LO [no arithmetic exceptions]
 			void DIVU()
 			{
-				if (cpuRegs.GPR.r[_Rt_].UL[0] != 0)
+				if (cpuRegs.GPR.r[MIPS_Rt].UL[0] != 0)
 				{
 					// note: DIVU has no sign extension when assigning back to 64 bits
 					// note 2: reference material strongly disagrees. (air)
-					cpuRegs.LO.SD[0] = (s32)(cpuRegs.GPR.r[_Rs_].UL[0] / cpuRegs.GPR.r[_Rt_].UL[0]);
-					cpuRegs.HI.SD[0] = (s32)(cpuRegs.GPR.r[_Rs_].UL[0] % cpuRegs.GPR.r[_Rt_].UL[0]);
+					cpuRegs.LO.SD[0] = (s32)(cpuRegs.GPR.r[MIPS_Rs].UL[0] / cpuRegs.GPR.r[MIPS_Rt].UL[0]);
+					cpuRegs.HI.SD[0] = (s32)(cpuRegs.GPR.r[MIPS_Rs].UL[0] % cpuRegs.GPR.r[MIPS_Rt].UL[0]);
 				}
 				else
 				{
 					cpuRegs.LO.SD[0] = -1;
-					cpuRegs.HI.SD[0] = cpuRegs.GPR.r[_Rs_].SL[0];
+					cpuRegs.HI.SD[0] = cpuRegs.GPR.r[MIPS_Rs].SL[0];
 				}
 			}
 
 			// Result is written to both HI/LO and to the _Rd_ (Lo only)
 			void MULT()
 			{
-				s64 res = (s64)cpuRegs.GPR.r[_Rs_].SL[0] * cpuRegs.GPR.r[_Rt_].SL[0];
+				s64 const res = (s64)cpuRegs.GPR.r[MIPS_Rs].SL[0] * cpuRegs.GPR.r[MIPS_Rt].SL[0];
 
 				// Sign-extend into 64 bits:
-				cpuRegs.LO.SD[0] = (s32)(res & 0xffffffff);
-				cpuRegs.HI.SD[0] = (s32)(res >> 32);
+				cpuRegs.LO.SD[0] = static_cast<s32>(static_cast<u64>(res) & 0xffffffffu);
+				cpuRegs.HI.SD[0] = (s32)(res >> 32u);
 
-				if (_Rd_)
-					cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.LO.UD[0];
+				if (MIPS_Rd)
+				{
+					cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.LO.UD[0];
+				}
 			}
 
 			// Result is written to both HI/LO and to the _Rd_ (Lo only)
 			void MULTU()
 			{
-				u64 res = (u64)cpuRegs.GPR.r[_Rs_].UL[0] * cpuRegs.GPR.r[_Rt_].UL[0];
+				u64 const res = (u64)cpuRegs.GPR.r[MIPS_Rs].UL[0] * cpuRegs.GPR.r[MIPS_Rt].UL[0];
 
 				// Note: sign-extend into 64 bits even though it's an unsigned mult.
-				cpuRegs.LO.SD[0] = (s32)(res & 0xffffffff);
-				cpuRegs.HI.SD[0] = (s32)(res >> 32);
+				cpuRegs.LO.SD[0] = static_cast<s32>(static_cast<u64>(res) & 0xffffffffu);
+				cpuRegs.HI.SD[0] = (s32)(res >> 32u);
 
-				if (_Rd_)
-					cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.LO.UD[0];
+				if (MIPS_Rd)
+				{
+					cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.LO.UD[0];
+				}
 			}
 
 			/*********************************************************
@@ -633,9 +700,11 @@ namespace R5900
 *********************************************************/
 			void LUI()
 			{
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = (s32)(cpuRegs.code << 16);
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = (s32)(cpuRegs.code << 16u);
 			}
 
 			/*********************************************************
@@ -644,23 +713,27 @@ namespace R5900
 *********************************************************/
 			void MFHI()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.HI.UD[0];
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.HI.UD[0];
 			} // Rd = Hi
 			void MFLO()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.LO.UD[0];
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.LO.UD[0];
 			} // Rd = Lo
 
 			/*********************************************************
 * Move to GPR to HI/LO & Register jump                   *
 * Format:  OP rs                                         *
 *********************************************************/
-			void MTHI() { cpuRegs.HI.UD[0] = cpuRegs.GPR.r[_Rs_].UD[0]; } // Hi = Rs
-			void MTLO() { cpuRegs.LO.UD[0] = cpuRegs.GPR.r[_Rs_].UD[0]; } // Lo = Rs
+			void MTHI() { cpuRegs.HI.UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0]; } // Hi = Rs
+			void MTLO() { cpuRegs.LO.UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0]; } // Lo = Rs
 
 
 			/*********************************************************
@@ -669,57 +742,75 @@ namespace R5900
 *********************************************************/
 			void SRA()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = (s32)(cpuRegs.GPR.r[_Rt_].SL[0] >> _Sa_);
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = (s32)(cpuRegs.GPR.r[MIPS_Rt].SL[0] >> MIPS_Sa);
 			} // Rd = Rt >> sa (arithmetic)
 			void SRL()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = (s32)(cpuRegs.GPR.r[_Rt_].UL[0] >> _Sa_);
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = (s32)(cpuRegs.GPR.r[MIPS_Rt].UL[0] >> MIPS_Sa);
 			} // Rd = Rt >> sa (logical) [sign extend!!]
 			void SLL()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = (s32)(cpuRegs.GPR.r[_Rt_].UL[0] << _Sa_);
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = (s32)(cpuRegs.GPR.r[MIPS_Rt].UL[0] << MIPS_Sa);
 			} // Rd = Rt << sa
 			void DSLL()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = (u64)(cpuRegs.GPR.r[_Rt_].UD[0] << _Sa_);
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = (u64)(cpuRegs.GPR.r[MIPS_Rt].UD[0] << MIPS_Sa);
 			}
 			void DSLL32()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = (u64)(cpuRegs.GPR.r[_Rt_].UD[0] << (_Sa_ + 32));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = (u64)(cpuRegs.GPR.r[MIPS_Rt].UD[0] << (MIPS_Sa + 32));
 			}
 			void DSRA()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = cpuRegs.GPR.r[_Rt_].SD[0] >> _Sa_;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = cpuRegs.GPR.r[MIPS_Rt].SD[0] >> MIPS_Sa;
 			}
 			void DSRA32()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = cpuRegs.GPR.r[_Rt_].SD[0] >> (_Sa_ + 32);
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = cpuRegs.GPR.r[MIPS_Rt].SD[0] >> (MIPS_Sa + 32);
 			}
 			void DSRL()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rt_].UD[0] >> _Sa_;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rt].UD[0] >> MIPS_Sa;
 			}
 			void DSRL32()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rt_].UD[0] >> (_Sa_ + 32);
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rt].UD[0] >> (MIPS_Sa + 32);
 			}
 
 			/*********************************************************
@@ -728,39 +819,51 @@ namespace R5900
 *********************************************************/
 			void SLLV()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = (s32)(cpuRegs.GPR.r[_Rt_].UL[0] << (cpuRegs.GPR.r[_Rs_].UL[0] & 0x1f));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = (s32)(cpuRegs.GPR.r[MIPS_Rt].UL[0] << (cpuRegs.GPR.r[MIPS_Rs].UL[0] & 0x1fu));
 			} // Rd = Rt << rs
 			void SRAV()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = (s32)(cpuRegs.GPR.r[_Rt_].SL[0] >> (cpuRegs.GPR.r[_Rs_].UL[0] & 0x1f));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = (s32)(cpuRegs.GPR.r[MIPS_Rt].SL[0] >> (cpuRegs.GPR.r[MIPS_Rs].UL[0] & 0x1fu));
 			} // Rd = Rt >> rs (arithmetic)
 			void SRLV()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = (s32)(cpuRegs.GPR.r[_Rt_].UL[0] >> (cpuRegs.GPR.r[_Rs_].UL[0] & 0x1f));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = (s32)(cpuRegs.GPR.r[MIPS_Rt].UL[0] >> (cpuRegs.GPR.r[MIPS_Rs].UL[0] & 0x1fu));
 			} // Rd = Rt >> rs (logical)
 			void DSLLV()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = (u64)(cpuRegs.GPR.r[_Rt_].UD[0] << (cpuRegs.GPR.r[_Rs_].UL[0] & 0x3f));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = (u64)(cpuRegs.GPR.r[MIPS_Rt].UD[0] << (cpuRegs.GPR.r[MIPS_Rs].UL[0] & 0x3fu));
 			}
 			void DSRAV()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].SD[0] = (s64)(cpuRegs.GPR.r[_Rt_].SD[0] >> (cpuRegs.GPR.r[_Rs_].UL[0] & 0x3f));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].SD[0] = (s64)(cpuRegs.GPR.r[MIPS_Rt].SD[0] >> (cpuRegs.GPR.r[MIPS_Rs].UL[0] & 0x3fu));
 			}
 			void DSRLV()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = (u64)(cpuRegs.GPR.r[_Rt_].UD[0] >> (cpuRegs.GPR.r[_Rs_].UL[0] & 0x3f));
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = (u64)(cpuRegs.GPR.r[MIPS_Rt].UD[0] >> (cpuRegs.GPR.r[MIPS_Rs].UL[0] & 0x3fu));
 			}
 
 			/*********************************************************
@@ -790,12 +893,14 @@ namespace R5900
 
 			void LB()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				s8 temp = memRead8(addr);
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				const s8 temp = std::bit_cast<s8>(memRead8(addr));
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].SD[0] = temp;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].SD[0] = static_cast<s64>(static_cast<s32>(temp));
 
 				// Force event test on EE counter read to improve read + interrupt syncing. Namely ESPN Games.
 				if ((addr & 0xFFFFE000) == 0x10000000)
@@ -807,12 +912,14 @@ namespace R5900
 
 			void LBU()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u8 temp = memRead8(addr);
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				u8 const temp = memRead8(addr);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = temp;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = temp;
 
 				// Force event test on EE counter read to improve read + interrupt syncing. Namely ESPN Games.
 				if ((addr & 0xFFFFE000) == 0x10000000)
@@ -824,16 +931,20 @@ namespace R5900
 
 			void LH()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
 
-				if (addr & 1) [[unlikely]]
-					RaiseAddressError(addr, false);
+				if (static_cast<u32>(addr) & 1u)
+				{
+					[[unlikely]] RaiseAddressError(addr, false);
+				}
 
-				s16 temp = memRead16(addr);
+				s16 const temp = memRead16(addr);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].SD[0] = temp;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].SD[0] = static_cast<s64>(temp);
 
 				// Force event test on EE counter read to improve read + interrupt syncing. Namely ESPN Games.
 				if ((addr & 0xFFFFE000) == 0x10000000)
@@ -845,16 +956,20 @@ namespace R5900
 
 			void LHU()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
 
-				if (addr & 1) [[unlikely]]
-					RaiseAddressError(addr, false);
+				if (static_cast<u32>(addr) & 1u)
+				{
+					[[unlikely]] RaiseAddressError(addr, false);
+				}
 
-				u16 temp = memRead16(addr);
+				u16 const temp = memRead16(addr);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = temp;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = temp;
 
 				// Force event test on EE counter read to improve read + interrupt syncing. Namely ESPN Games.
 				if ((addr & 0xFFFFE000) == 0x10000000)
@@ -866,16 +981,20 @@ namespace R5900
 
 			void LW()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
 
-				if (addr & 3) [[unlikely]]
-					RaiseAddressError(addr, false);
+				if (static_cast<u32>(addr) & 3u)
+				{
+					[[unlikely]] RaiseAddressError(addr, false);
+				}
 
-				u32 temp = memRead32(addr);
+				u32 const temp = memRead32(addr);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].SD[0] = (s32)temp;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)temp;
 
 				// Force event test on EE counter read to improve read + interrupt syncing. Namely ESPN Games.
 				if ((addr & 0xFFFFE000) == 0x10000000)
@@ -887,16 +1006,20 @@ namespace R5900
 
 			void LWU()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
 
-				if (addr & 3) [[unlikely]]
-					RaiseAddressError(addr, false);
+				if (static_cast<u32>(addr) & 3u)
+				{
+					[[unlikely]] RaiseAddressError(addr, false);
+				}
 
-				u32 temp = memRead32(addr);
+				u32 const temp = memRead32(addr);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = temp;
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = temp;
 			}
 
 			static const u32 LWL_MASK[4] = {0xffffff, 0x0000ffff, 0x000000ff, 0x00000000};
@@ -906,17 +1029,19 @@ namespace R5900
 
 			void LWL()
 			{
-				s32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u32 shift = addr & 3;
+				s32 const addr = static_cast<s32>(cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm);
+				u32 const shift = static_cast<u32>(addr) & 3u;
 
-				u32 mem = memRead32(addr & ~3);
+				u32 const mem = memRead32(static_cast<u32>(addr) & ~3u);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
+				}
 
 				// ensure the compiler does correct sign extension into 64 bits by using s32
-				cpuRegs.GPR.r[_Rt_].SD[0] = (s32)((cpuRegs.GPR.r[_Rt_].UL[0] & LWL_MASK[shift]) |
-												  (mem << LWL_SHIFT[shift]));
+				cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)((cpuRegs.GPR.r[MIPS_Rt].UL[0] & LWL_MASK[shift]) |
+													 (mem << LWL_SHIFT[shift]));
 
 				/*
 	Mem = 1234.  Reg = abcd
@@ -931,27 +1056,29 @@ namespace R5900
 
 			void LWR()
 			{
-				s32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u32 shift = addr & 3;
+				s32 const addr = static_cast<s32>(cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm);
+				u32 const shift = static_cast<u32>(addr) & 3u;
 
-				u32 mem = memRead32(addr & ~3);
+				u32 mem = memRead32(static_cast<u32>(addr) & ~3u);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
+				}
 
 				// Use unsigned math here, and conditionally sign extend below, when needed.
-				mem = (cpuRegs.GPR.r[_Rt_].UL[0] & LWR_MASK[shift]) | (mem >> LWR_SHIFT[shift]);
+				mem = (cpuRegs.GPR.r[MIPS_Rt].UL[0] & LWR_MASK[shift]) | (mem >> LWR_SHIFT[shift]);
 
 				if (shift == 0)
 				{
 					// This special case requires sign extension into the full 64 bit dest.
-					cpuRegs.GPR.r[_Rt_].SD[0] = (s32)mem;
+					cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)mem;
 				}
 				else
 				{
 					// This case sets the lower 32 bits of the target register.  Upper
 					// 32 bits are always preserved.
-					cpuRegs.GPR.r[_Rt_].UL[0] = mem;
+					cpuRegs.GPR.r[MIPS_Rt].UL[0] = mem;
 				}
 
 				/*
@@ -978,15 +1105,19 @@ namespace R5900
 
 			void LD()
 			{
-				s32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
+				s32 const addr = static_cast<s32>(cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm);
 
-				if (addr & 7) [[unlikely]]
-					RaiseAddressError(addr, false);
+				if (static_cast<u32>(addr) & 7u)
+				{
+					[[unlikely]] RaiseAddressError(addr, false);
+				}
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
+				}
 
-				cpuRegs.GPR.r[_Rt_].UD[0] = memRead64(addr);
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = memRead64(addr);
 			}
 
 			static const u64 LDL_MASK[8] =
@@ -1002,28 +1133,32 @@ namespace R5900
 
 			void LDL()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u32 shift = addr & 7;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				u32 const shift = static_cast<u32>(addr) & 7u;
 
-				u64 mem = memRead64(addr & ~7);
+				u64 const mem = memRead64(static_cast<u32>(addr) & ~7u);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = (cpuRegs.GPR.r[_Rt_].UD[0] & LDL_MASK[shift]) |
-				                            (mem << LDL_SHIFT[shift]);
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = (cpuRegs.GPR.r[MIPS_Rt].UD[0] & LDL_MASK[shift]) |
+				                               (mem << LDL_SHIFT[shift]);
 			}
 
 			void LDR()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u32 shift = addr & 7;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				u32 const shift = static_cast<u32>(addr) & 7u;
 
-				u64 mem = memRead64(addr & ~7);
+				u64 const mem = memRead64(static_cast<u32>(addr) & ~7u);
 
-				if (!_Rt_)
+				if (!MIPS_Rt)
+				{
 					return;
-				cpuRegs.GPR.r[_Rt_].UD[0] = (cpuRegs.GPR.r[_Rt_].UD[0] & LDR_MASK[shift]) |
-				                            (mem >> LDR_SHIFT[shift]);
+				}
+				cpuRegs.GPR.r[MIPS_Rt].UD[0] = (cpuRegs.GPR.r[MIPS_Rt].UD[0] & LDR_MASK[shift]) |
+				                               (mem >> LDR_SHIFT[shift]);
 			}
 
 			void LQ()
@@ -1031,34 +1166,38 @@ namespace R5900
 				// MIPS Note: LQ and SQ are special and "silently" align memory addresses, thus
 				// an address error due to unaligned access isn't possible like it is on other loads/stores.
 
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				memRead128(addr & ~0xf, (u128*)gpr_GetWritePtr(_Rt_));
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				memRead128(static_cast<u32>(addr) & ~0xfu, (u128*)gpr_GetWritePtr(MIPS_Rt));
 			}
 
 			void SB()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				memWrite8(addr, cpuRegs.GPR.r[_Rt_].UC[0]);
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				memWrite8(addr, cpuRegs.GPR.r[MIPS_Rt].UC[0]);
 			}
 
 			void SH()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
 
-				if (addr & 1) [[unlikely]]
-					RaiseAddressError(addr, true);
+				if (static_cast<u32>(addr) & 1u)
+				{
+					[[unlikely]] RaiseAddressError(addr, true);
+				}
 
-				memWrite16(addr, cpuRegs.GPR.r[_Rt_].US[0]);
+				memWrite16(addr, cpuRegs.GPR.r[MIPS_Rt].US[0]);
 			}
 
 			void SW()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
 
-				if (addr & 3) [[unlikely]]
-					RaiseAddressError(addr, true);
+				if (static_cast<u32>(addr) & 3u)
+				{
+					[[unlikely]] RaiseAddressError(addr, true);
+				}
 
-				memWrite32(addr, cpuRegs.GPR.r[_Rt_].UL[0]);
+				memWrite32(addr, cpuRegs.GPR.r[MIPS_Rt].UL[0]);
 			}
 
 			static const u32 SWL_MASK[4] = {0xffffff00, 0xffff0000, 0xff000000, 0x00000000};
@@ -1069,12 +1208,12 @@ namespace R5900
 
 			void SWL()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u32 shift = addr & 3;
-				u32 mem = memRead32(addr & ~3);
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				u32 const shift = static_cast<u32>(addr) & 3u;
+				u32 const mem = memRead32(static_cast<u32>(addr) & ~3u);
 
-				memWrite32(addr & ~3,
-					(cpuRegs.GPR.r[_Rt_].UL[0] >> SWL_SHIFT[shift]) |
+				memWrite32(static_cast<u32>(addr) & ~3u,
+					(cpuRegs.GPR.r[MIPS_Rt].UL[0] >> SWL_SHIFT[shift]) |
 						(mem & SWL_MASK[shift]));
 
 				/*
@@ -1089,12 +1228,12 @@ namespace R5900
 
 			void SWR()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u32 shift = addr & 3;
-				u32 mem = memRead32(addr & ~3);
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				u32 const shift = static_cast<u32>(addr) & 3u;
+				u32 const mem = memRead32(static_cast<u32>(addr) & ~3u);
 
-				memWrite32(addr & ~3,
-					(cpuRegs.GPR.r[_Rt_].UL[0] << SWR_SHIFT[shift]) |
+				memWrite32(static_cast<u32>(addr) & ~3u,
+					(cpuRegs.GPR.r[MIPS_Rt].UL[0] << SWR_SHIFT[shift]) |
 						(mem & SWR_MASK[shift]));
 
 				/*
@@ -1109,12 +1248,14 @@ namespace R5900
 
 			void SD()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
 
-				if (addr & 7) [[unlikely]]
-					RaiseAddressError(addr, true);
+				if (static_cast<u32>(addr) & 7u)
+				{
+					[[unlikely]] RaiseAddressError(addr, true);
+				}
 
-				memWrite64(addr, cpuRegs.GPR.r[_Rt_].UD[0]);
+				memWrite64(addr, cpuRegs.GPR.r[MIPS_Rt].UD[0]);
 			}
 
 			static const u64 SDL_MASK[8] =
@@ -1129,23 +1270,23 @@ namespace R5900
 
 			void SDL()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u32 shift = addr & 7;
-				u64 mem = memRead64(addr & ~7);
-				mem = (cpuRegs.GPR.r[_Rt_].UD[0] >> SDL_SHIFT[shift]) |
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				u32 const shift = static_cast<u32>(addr) & 7u;
+				u64 mem = memRead64(static_cast<u32>(addr) & ~7u);
+				mem = (cpuRegs.GPR.r[MIPS_Rt].UD[0] >> SDL_SHIFT[shift]) |
 				      (mem & SDL_MASK[shift]);
-				memWrite64(addr & ~7, mem);
+				memWrite64(static_cast<u32>(addr) & ~7u, mem);
 			}
 
 
 			void SDR()
 			{
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				u32 shift = addr & 7;
-				u64 mem = memRead64(addr & ~7);
-				mem = (cpuRegs.GPR.r[_Rt_].UD[0] << SDR_SHIFT[shift]) |
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				u32 const shift = static_cast<u32>(addr) & 7u;
+				u64 mem = memRead64(static_cast<u32>(addr) & ~7u);
+				mem = (cpuRegs.GPR.r[MIPS_Rt].UD[0] << SDR_SHIFT[shift]) |
 				      (mem & SDR_MASK[shift]);
-				memWrite64(addr & ~7, mem);
+				memWrite64(static_cast<u32>(addr) & ~7u, mem);
 			}
 
 			void SQ()
@@ -1153,8 +1294,8 @@ namespace R5900
 				// MIPS Note: LQ and SQ are special and "silently" align memory addresses, thus
 				// an address error due to unaligned access isn't possible like it is on other loads/stores.
 
-				u32 addr = cpuRegs.GPR.r[_Rs_].UL[0] + _Imm_;
-				memWrite128(addr & ~0xf, cpuRegs.GPR.r[_Rt_].UQ);
+				u32 const addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + MIPS_Imm;
+				memWrite128(static_cast<u32>(addr) & ~0xfu, cpuRegs.GPR.r[MIPS_Rt].UQ);
 			}
 
 			/*********************************************************
@@ -1164,20 +1305,24 @@ namespace R5900
 
 			void MOVZ()
 			{
-				if (!_Rd_)
-					return;
-				if (cpuRegs.GPR.r[_Rt_].UD[0] == 0)
+				if (!MIPS_Rd)
 				{
-					cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0];
+					return;
+				}
+				if (cpuRegs.GPR.r[MIPS_Rt].UD[0] == 0)
+				{
+					cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0];
 				}
 			}
 			void MOVN()
 			{
-				if (!_Rd_)
-					return;
-				if (cpuRegs.GPR.r[_Rt_].UD[0] != 0)
+				if (!MIPS_Rd)
 				{
-					cpuRegs.GPR.r[_Rd_].UD[0] = cpuRegs.GPR.r[_Rs_].UD[0];
+					return;
+				}
+				if (cpuRegs.GPR.r[MIPS_Rt].UD[0] != 0)
+				{
+					cpuRegs.GPR.r[MIPS_Rd].UD[0] = cpuRegs.GPR.r[MIPS_Rs].UD[0];
 				}
 			}
 
@@ -1195,9 +1340,13 @@ namespace R5900
 				u8 call;
 
 				if (cpuRegs.GPR.n.v1.SL[0] < 0)
+				{
 					call = (u8)(-cpuRegs.GPR.n.v1.SL[0]);
+				}
 				else
+				{
 					call = cpuRegs.GPR.n.v1.UC[0];
+				}
 
 				BIOS_LOG("Bios call: %s (%x)", R5900::bios[call], call);
 
@@ -1209,8 +1358,8 @@ namespace R5900
 						//Function "SetGsCrt(Interlace, Mode, Field)"
 						//Useful for fetching information of interlace/video/field display parameters of the Graphics Synthesizer
 
-						gsIsInterlaced = cpuRegs.GPR.n.a0.UL[0] & 1;
-						bool gsIsFrameMode = cpuRegs.GPR.n.a2.UL[0] & 1;
+						gsIsInterlaced = cpuRegs.GPR.n.a0.UL[0] & 1u;
+						bool const gsIsFrameMode = cpuRegs.GPR.n.a2.UL[0] & 1u;
 						const char* inter = (gsIsInterlaced) ? "Interlaced" : "Progressive";
 						const char* field = (gsIsFrameMode) ? "FRAME" : "FIELD";
 						std::string mode;
@@ -1356,15 +1505,19 @@ namespace R5900
 						{
 							ReadOSDConfigParames();
 
-							u32 memaddr = cpuRegs.GPR.n.a0.UL[0];
+							u32 const memaddr = cpuRegs.GPR.n.a0.UL[0];
 
 							memWrite32(memaddr, configParams1.UL[0]);
 
 							// Call the set function, as we need to set this back to the BIOS storage position.
 							if (cpuRegs.GPR.n.v1.SL[0] < 0)
+							{
 								cpuRegs.GPR.n.v1.SL[0] = -Syscall::SetOsdConfigParam;
+							}
 							else
+							{
 								cpuRegs.GPR.n.v1.UC[0] = Syscall::SetOsdConfigParam;
+							}
 
 							AllowParams1 = true;
 						}
@@ -1375,16 +1528,20 @@ namespace R5900
 							ReadOSDConfigParames();
 
 							u32 memaddr = cpuRegs.GPR.n.a0.UL[0];
-							u32 size = cpuRegs.GPR.n.a1.UL[0];
+							u32 const size = cpuRegs.GPR.n.a1.UL[0];
 							u32 offset = cpuRegs.GPR.n.a2.UL[0];
 
 							if (offset == 0 && size >= 4)
+							{
 								AllowParams2 = true;
+							}
 
 							for (u32 i = 0; i < size; i++)
 							{
 								if (offset >= 4)
+								{
 									break;
+								}
 
 								configParams2.UC[offset++] = memRead8(memaddr++);
 							}
@@ -1396,18 +1553,24 @@ namespace R5900
 							ReadOSDConfigParames();
 
 							u32 memaddr = cpuRegs.GPR.n.a0.UL[0];
-							u32 size = cpuRegs.GPR.n.a1.UL[0];
+							u32 const size = cpuRegs.GPR.n.a1.UL[0];
 							u32 offset = cpuRegs.GPR.n.a2.UL[0];
 
 							if (offset + size > 2)
+							{
 								Console.Warning("Warning: GetOsdConfigParam2 Reading extended language/version configs, may be incorrect!");
+							}
 
 							for (u32 i = 0; i < size; i++)
 							{
 								if (offset >= 4)
+								{
 									memWrite8(memaddr++, 0);
+								}
 								else
+								{
 									memWrite8(memaddr++, configParams2.UC[offset++]);
+								}
 							}
 							return;
 						}
@@ -1427,7 +1590,7 @@ namespace R5900
 								u32 addr = 0x80000000 + offset;
 								const u32 inst1 = memRead32(addr);
 								const u32 inst2 = memRead32(addr += 4);
-								const u32 inst3 = memRead32(addr += 4);
+								const u32 inst3 = memRead32(addr + 4);
 
 								if (ThreadListInstructions[0] == inst1 && // sw v0,0x0(v0)
 									ThreadListInstructions[1] == inst2 && // no-op
@@ -1463,11 +1626,11 @@ namespace R5900
 							u32 addr;
 							//int sid;
 
-							n_transfer = cpuRegs.GPR.n.a1.UL[0] - 1;
+							n_transfer = static_cast<int>(cpuRegs.GPR.n.a1.UL[0] - 1);
 							if (n_transfer >= 0)
 							{
 								addr = cpuRegs.GPR.n.a0.UL[0] + n_transfer * sizeof(t_sif_dma_transfer);
-								t_sif_dma_transfer* dmat = (t_sif_dma_transfer*)PSM(addr);
+								const t_sif_dma_transfer* dmat = (t_sif_dma_transfer*)PSM(addr);
 
 								BIOS_LOG("bios_%s: n_transfer=%d, size=%x, attr=%x, dest=%x, src=%x",
 									R5900::bios[cpuRegs.GPR.n.v1.UC[0]], n_transfer,
@@ -1484,7 +1647,9 @@ namespace R5900
 							eeConLog(ShiftJIS_ConvertString((char*)PSM(memRead32(cpuRegs.GPR.n.a1.UL[0]))));
 						}
 						else
-							__Deci2Call(cpuRegs.GPR.n.a0.UL[0], (u32*)PSM(cpuRegs.GPR.n.a1.UL[0]));
+						{
+							invokeDeci2Call(static_cast<int>(cpuRegs.GPR.n.a0.UL[0]), (u32*)PSM(cpuRegs.GPR.n.a1.UL[0]));
+						}
 
 						break;
 					}
@@ -1494,7 +1659,7 @@ namespace R5900
 						{
 							// TODO: Only supports 7 format arguments. Need to read from the stack for more.
 							// Is there a function which collects PS2 arguments?
-							char* fmt = (char*)PSM(cpuRegs.GPR.n.a0.UL[0]);
+							const char* fmt = (char*)PSM(cpuRegs.GPR.n.a0.UL[0]);
 
 							u64 regs[7] = {
 								cpuRegs.GPR.n.a1.UL[0],
@@ -1513,7 +1678,9 @@ namespace R5900
 							for (int i = 0; 1; i++)
 							{
 								if (fmt[i] == '\0')
+								{
 									break;
+								}
 
 								if (fmt[i] == '%')
 								{
@@ -1567,14 +1734,16 @@ namespace R5900
 
 			void MFSA()
 			{
-				if (!_Rd_)
+				if (!MIPS_Rd)
+				{
 					return;
-				cpuRegs.GPR.r[_Rd_].UD[0] = (u64)cpuRegs.sa;
+				}
+				cpuRegs.GPR.r[MIPS_Rd].UD[0] = (u64)cpuRegs.sa;
 			}
 
 			void MTSA()
 			{
-				cpuRegs.sa = (u32)cpuRegs.GPR.r[_Rs_].UD[0];
+				cpuRegs.sa = (u32)cpuRegs.GPR.r[MIPS_Rs].UD[0];
 			}
 
 			// SNY supports three basic modes, two which synchronize memory accesses (related
@@ -1605,33 +1774,45 @@ namespace R5900
 *********************************************************/
 			void TGE()
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] >= cpuRegs.GPR.r[_Rt_].SD[0])
-					trap(_TrapCode_);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] >= cpuRegs.GPR.r[MIPS_Rt].SD[0])
+				{
+					trap(MIPS_TrapCode);
+				}
 			}
 			void TGEU()
 			{
-				if (cpuRegs.GPR.r[_Rs_].UD[0] >= cpuRegs.GPR.r[_Rt_].UD[0])
-					trap(_TrapCode_);
+				if (cpuRegs.GPR.r[MIPS_Rs].UD[0] >= cpuRegs.GPR.r[MIPS_Rt].UD[0])
+				{
+					trap(MIPS_TrapCode);
+				}
 			}
 			void TLT()
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] < cpuRegs.GPR.r[_Rt_].SD[0])
-					trap(_TrapCode_);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] < cpuRegs.GPR.r[MIPS_Rt].SD[0])
+				{
+					trap(MIPS_TrapCode);
+				}
 			}
 			void TLTU()
 			{
-				if (cpuRegs.GPR.r[_Rs_].UD[0] < cpuRegs.GPR.r[_Rt_].UD[0])
-					trap(_TrapCode_);
+				if (cpuRegs.GPR.r[MIPS_Rs].UD[0] < cpuRegs.GPR.r[MIPS_Rt].UD[0])
+				{
+					trap(MIPS_TrapCode);
+				}
 			}
 			void TEQ()
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] == cpuRegs.GPR.r[_Rt_].SD[0])
-					trap(_TrapCode_);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] == cpuRegs.GPR.r[MIPS_Rt].SD[0])
+				{
+					trap(MIPS_TrapCode);
+				}
 			}
 			void TNE()
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] != cpuRegs.GPR.r[_Rt_].SD[0])
-					trap(_TrapCode_);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] != cpuRegs.GPR.r[MIPS_Rt].SD[0])
+				{
+					trap(MIPS_TrapCode);
+				}
 			}
 
 			/*********************************************************
@@ -1640,33 +1821,45 @@ namespace R5900
 *********************************************************/
 			void TGEI()
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] >= _Imm_)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] >= MIPS_Imm)
+				{
 					trap();
+				}
 			}
 			void TLTI()
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] < _Imm_)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] < MIPS_Imm)
+				{
 					trap();
+				}
 			}
 			void TEQI()
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] == _Imm_)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] == MIPS_Imm)
+				{
 					trap();
+				}
 			}
 			void TNEI()
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] != _Imm_)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] != MIPS_Imm)
+				{
 					trap();
+				}
 			}
 			void TGEIU()
 			{
-				if (cpuRegs.GPR.r[_Rs_].UD[0] >= (u64)_Imm_)
+				if (cpuRegs.GPR.r[MIPS_Rs].UD[0] >= (u64)MIPS_Imm)
+				{
 					trap();
+				}
 			}
 			void TLTIU()
 			{
-				if (cpuRegs.GPR.r[_Rs_].UD[0] < (u64)_Imm_)
+				if (cpuRegs.GPR.r[MIPS_Rs].UD[0] < (u64)MIPS_Imm)
+				{
 					trap();
+				}
 			}
 
 			/*********************************************************
@@ -1676,12 +1869,12 @@ namespace R5900
 
 			void MTSAB()
 			{
-				cpuRegs.sa = ((cpuRegs.GPR.r[_Rs_].UL[0] & 0xF) ^ (_Imm_ & 0xF));
+				cpuRegs.sa = ((cpuRegs.GPR.r[MIPS_Rs].UL[0] & 0xFu) ^ (static_cast<u32>(MIPS_Imm) & 0xFu));
 			}
 
 			void MTSAH()
 			{
-				cpuRegs.sa = ((cpuRegs.GPR.r[_Rs_].UL[0] & 0x7) ^ (_Imm_ & 0x7)) << 1;
+				cpuRegs.sa = ((cpuRegs.GPR.r[MIPS_Rs].UL[0] & 0x7u) ^ (static_cast<u32>(MIPS_Imm) & 0x7u)) << 1u;
 			}
 
 		} // namespace OpcodeImpl

@@ -887,12 +887,14 @@ static bool vtlb_GetMainMemoryOffsetFromPtr(uptr ptr, u32* mainmem_offset, u32* 
 		return true;
 	}
 
-	// IOP memory.
-	if (ptr >= (uptr)iopMem->Main && page_end <= (uptr)iopMem->P)
+	// Only guest-visible IOP pages can participate in a contiguous fastmem mapping.
+	const uptr iop_offset = ptr - reinterpret_cast<uptr>(iopMem->Main);
+	const u32 iop_size = Ps2MemSize::ExposedIopRam;
+	if (iop_offset < iop_size && VTLB_PAGE_SIZE <= iop_size - iop_offset)
 	{
-		const u32 iopmem_offset = static_cast<u32>(ptr - (uptr)iopMem->Main);
-		*mainmem_offset = iopmem_offset + HostMemoryMap::IOPmemOffset;
-		*mainmem_size = (offsetof(IopVM_MemoryAllocMess, P) - iopmem_offset);
+		const u32 offset = static_cast<u32>(iop_offset);
+		*mainmem_offset = HostMemoryMap::IOPmemOffset + offset;
+		*mainmem_size = iop_size - offset;
 		*prot = PageProtectionMode().Read().Write();
 		return true;
 	}

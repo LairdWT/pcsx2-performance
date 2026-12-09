@@ -10,7 +10,7 @@
 //------------------------------------------------------------------
 
 // Interprets packet
-_vifT void vifTransferLoop(u32*& data)
+_vifT void vifTransferLoop(u32* data)
 {
 	vifStruct& vifX = GetVifX;
 

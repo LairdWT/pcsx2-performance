@@ -378,10 +378,14 @@ const xRegister32
 			}
 			else
 			{
-				if (info.Index == rbp && displacement_size == 0)
-					displacement_size = 1; // forces [ebp] to be encoded as [ebp+0]!
+				if ((info.Index.Id & 7) == ModRm_UseDisp32 && displacement_size == 0)
+					displacement_size = 1; // rbp and r13 require a displacement byte.
 
-				ModRM(displacement_size, regfield, info.Index.Id & 7);
+				const int base = info.Index.Id & 7;
+				ModRM(displacement_size, regfield, base);
+				// A sole r12 base needs a no-index SIB, just like rsp.
+				if (base == ModRm_UseSib)
+					SibSB(0, Sib_EIZ, base);
 			}
 		}
 		else
@@ -401,8 +405,8 @@ const xRegister32
 			}
 			else
 			{
-				if (info.Base == rbp && displacement_size == 0)
-					displacement_size = 1; // forces [ebp] to be encoded as [ebp+0]!
+				if ((info.Base.Id & 7) == Sib_UseDisp32 && displacement_size == 0)
+					displacement_size = 1; // rbp and r13 require a displacement byte.
 
 				ModRM(displacement_size, regfield, ModRm_UseSib);
 				SibSB(info.Scale, info.Index.Id & 7, info.Base.Id & 7);

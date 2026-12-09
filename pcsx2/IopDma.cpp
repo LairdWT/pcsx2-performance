@@ -42,11 +42,9 @@ namespace
 		u32 words;
 	};
 
-	struct IopDmaMemory
-	{
-		std::span<u8> allocation;
-		u32 exposedBytes;
-	};
+	// Preserve the request-size limit that predates compact IOP backing.
+	constexpr size_t IOP_DMA_REQUEST_WINDOW = 128u * Size1MiB;
+	static_assert(IOP_DMA_REQUEST_WINDOW <= std::numeric_limits<int>::max());
 
 	static_assert(sizeof(u32) == 4 && sizeof(u16) == 2);
 	static_assert(sizeof(iopMem->Main) >= sizeof(u32));
@@ -59,7 +57,7 @@ namespace
 		return (bcr >> 16u) * (bcr & 0xffffu);
 	}
 
-	[[nodiscard]] std::optional<IopDmaMemory> ResolveIopDmaMemory()
+	[[nodiscard]] std::optional<std::span<u8>> ResolveIopDmaMemory()
 	{
 		IopVM_MemoryAllocMess* const mappedMemory = iopMem;
 		if (!mappedMemory)
@@ -74,74 +72,78 @@ namespace
 			Console.Error("Cannot start IOP DMA: the exposed RAM size is zero.");
 			return std::nullopt;
 		}
-		if (exposedBytes > memory.size())
+		if (exposedBytes > Ps2MemSize::TotalIopRam)
 		{
 			Console.Error("Cannot start IOP DMA: the exposed RAM exceeds the native allocation.");
 			return std::nullopt;
 		}
-		return IopDmaMemory{.allocation = memory, .exposedBytes = exposedBytes};
+		return memory.first(exposedBytes);
 	}
 
 	[[nodiscard]] std::optional<IopDmaTransfer> ResolveIopDmaTransfer(const dma_mbc& request)
 	{
-		const std::optional<IopDmaMemory> checked = ResolveIopDmaMemory();
+		const std::optional<std::span<u8>> checked = ResolveIopDmaMemory();
 		if (!checked.has_value())
 			return std::nullopt;
-		const IopDmaMemory& memory = checked.value();
-		const size_t offset = request.madr & (memory.exposedBytes - 1u);
+		const std::span<u8> memory = checked.value();
+		const size_t offset = request.madr & (memory.size() - 1u);
 		const u32 words = GetDmaWordCount(request.bcr);
 		const u64 bytes = static_cast<u64>(words) * sizeof(u32);
-		if (bytes > memory.allocation.size() - offset)
+		if (bytes > IOP_DMA_REQUEST_WINDOW - offset)
 		{
-			Console.Error("Cannot start IOP DMA: the transfer exceeds the native RAM allocation.");
+			Console.Error("Cannot start IOP DMA: the transfer exceeds the supported DMA request window.");
 			return std::nullopt;
 		}
-		return IopDmaTransfer{.memory = memory.allocation.data() + offset, .bytes = static_cast<size_t>(bytes), .words = words};
-	}
-
-	[[nodiscard]] bool CanInvalidateIopDma(const dma_mbc& request, const IopDmaTransfer& transfer)
-	{
-		if (transfer.bytes > std::numeric_limits<u32>::max() - request.madr)
-		{
-			Console.Error("Cannot start IOP DMA read: the code-cache address range would wrap.");
-			return false;
-		}
-		return true;
+		return IopDmaTransfer{.memory = memory.data() + offset, .bytes = static_cast<size_t>(bytes), .words = words};
 	}
 
 #ifndef DISABLE_PSX_GPU_DMAS
 	[[nodiscard]] bool WriteIopOtc(const dma_mbc& request)
 	{
-		const std::optional<IopDmaMemory> checked = ResolveIopDmaMemory();
+		const std::optional<std::span<u8>> checked = ResolveIopDmaMemory();
 		if (!checked.has_value())
 			return false;
-		const IopDmaMemory& memory = checked.value();
-		size_t offset = request.madr & (memory.exposedBytes - 1u);
+		const std::span<u8> memory = checked.value();
+		size_t offset = request.madr & (memory.size() - 1u);
 		const u64 rewindBytes = (request.bcr == 0) ? 0 : (static_cast<u64>(request.bcr) - 1u) * sizeof(u32);
 		if (rewindBytes > offset)
 		{
 			Console.Error("Cannot start IOP OTC DMA: the descending range crosses the native RAM start.");
 			return false;
 		}
-		const size_t finalOffset = (request.bcr == 0) ? offset + sizeof(u32) : offset - static_cast<size_t>(rewindBytes);
-		const size_t highestOffset = (request.bcr == 0) ? finalOffset : offset;
-		if (highestOffset > memory.allocation.size() - sizeof(u32))
+		const std::span<u8> ram = memory;
+		const size_t mask = memory.size() - 1u;
+		if (request.bcr == 0)
+			offset = (offset + sizeof(u32)) & mask;
+
+		const size_t firstOffset = offset - static_cast<size_t>(rewindBytes);
+		const size_t written = static_cast<size_t>(rewindBytes) + sizeof(u32);
+		u32 address = request.madr;
+		for (u32 remaining = std::max(request.bcr, 1u);; --remaining)
 		{
-			Console.Error("Cannot start IOP OTC DMA: a word extends beyond the native RAM allocation.");
-			return false;
+			const u32 link = (remaining == 1) ? 0xffffffu : ((address - 4u) & 0xffffffu);
+			const size_t tail = ram.size() - offset;
+			if (tail >= sizeof(link))
+			{
+				std::memcpy(ram.data() + offset, &link, sizeof(link));
+			}
+			else
+			{
+				const auto* bytes = reinterpret_cast<const u8*>(&link);
+				std::memcpy(ram.data() + offset, bytes, tail);
+				std::memcpy(ram.data(), bytes + tail, sizeof(link) - tail);
+			}
+			if (remaining == 1)
+				break;
+
+			offset -= sizeof(u32);
+			address -= 4u;
 		}
 
-		u32 address = request.madr;
-		for (u32 remaining = request.bcr; remaining > 0; remaining--)
-		{
-			const u32 link = (address - 4u) & 0xffffffu;
-			std::memcpy(memory.allocation.data() + offset, &link, sizeof(link));
-			address -= 4u;
-			if (remaining > 1)
-				offset -= sizeof(u32);
-		}
-		const u32 terminator = 0xffffffu;
-		std::memcpy(memory.allocation.data() + finalOffset, &terminator, sizeof(terminator));
+		const size_t first = std::min(written, ram.size() - firstOffset);
+		iopInvalidateDmaRange(static_cast<u32>(firstOffset), static_cast<u32>(first));
+		if (first < written)
+			iopInvalidateDmaRange(0, static_cast<u32>(written - first));
 		return true;
 	}
 #endif
@@ -177,14 +179,11 @@ static void psxDmaGeneric(const dma_mbc& request, SpuCore spuCore)
 			if (!checked.has_value())
 				return;
 			const IopDmaTransfer& transfer = checked.value();
-			if (!CanInvalidateIopDma(request, transfer))
-				return;
 			PSXDMA_LOG("*** DMA %d - spu2mem *** %x addr = %x size = %x", dmaNum, request.chcr, request.madr, request.bcr);
 			if (spuCore == SpuCore::Second)
 				SPU2readDMA7Mem(reinterpret_cast<u16*>(transfer.memory), transfer.words * 2u);
 			else
 				SPU2readDMA4Mem(reinterpret_cast<u16*>(transfer.memory), transfer.words * 2u);
-			psxCpu->Clear(request.madr, transfer.words);
 			break;
 		}
 
@@ -192,6 +191,12 @@ static void psxDmaGeneric(const dma_mbc& request, SpuCore spuCore)
 			Console.Error("*** DMA %d - SPU unknown *** %x addr = %x size = %x", dmaNum, request.chcr, request.madr, request.bcr);
 			break;
 	}
+}
+
+void iopInvalidateDmaRange(u32 offset, u32 bytes)
+{
+	const u32 aligned = offset & ~3u;
+	psxCpu->Clear(aligned, (offset - aligned + bytes + 3u) / 4u);
 }
 
 void psxDma4(u32 madr, u32 bcr, u32 chcr) // SPU2's Core 0
@@ -292,10 +297,12 @@ void psxDma8(u32 madr, u32 bcr, u32 chcr)
 		{
 			const std::optional<IopDmaTransfer> checked = ResolveIopDmaTransfer(request);
 			if (!checked.has_value())
+			{
 				return;
+			}
 			const IopDmaTransfer& transfer = checked.value();
 			PSXDMA_LOG("*** DMA 8 - DEV9 mem2dev9 *** %x addr = %x size = %x", chcr, madr, bcr);
-			DEV9writeDMA8Mem(reinterpret_cast<u32*>(transfer.memory), static_cast<int>(transfer.bytes));
+			DEV9writeDMA8Mem({.address = madr, .bytes = static_cast<int>(transfer.bytes)});
 			break;
 		}
 
@@ -303,13 +310,12 @@ void psxDma8(u32 madr, u32 bcr, u32 chcr)
 		{
 			const std::optional<IopDmaTransfer> checked = ResolveIopDmaTransfer(request);
 			if (!checked.has_value())
+			{
 				return;
+			}
 			const IopDmaTransfer& transfer = checked.value();
-			if (!CanInvalidateIopDma(request, transfer))
-				return;
 			PSXDMA_LOG("*** DMA 8 - DEV9 dev9mem *** %x addr = %x size = %x", chcr, madr, bcr);
-			DEV9readDMA8Mem(reinterpret_cast<u32*>(transfer.memory), static_cast<int>(transfer.bytes));
-			psxCpu->Clear(madr, transfer.words);
+			DEV9readDMA8Mem({.address = madr, .bytes = static_cast<int>(transfer.bytes)});
 			break;
 		}
 

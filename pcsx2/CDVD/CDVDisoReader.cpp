@@ -197,10 +197,10 @@ static s32 ISOgetDiskType()
 	return cdtype;
 }
 
-static s32 ISOgetTOC(void* toc)
+static CdvdTocSize ISOgetTOC(CdvdTocBuffer tocBuff)
 {
+	CdvdTocSize written;
 	u8 type = ISOgetDiskType();
-	u8* tocBuff = (u8*)toc;
 
 	//CDVD_LOG("CDVDgetTOC\n");
 
@@ -208,7 +208,8 @@ static s32 ISOgetTOC(void* toc)
 	{
 		// get dvd structure format
 		// scsi command 0x43
-		memset(tocBuff, 0, 2048);
+		std::memset(tocBuff.data(), 0, tocBuff.size());
+		written = CdvdTocSize::Dvd;
 
 		FindLayer1Start();
 
@@ -246,7 +247,6 @@ static s32 ISOgetTOC(void* toc)
 			tocBuff[21] = (maxlsn >> 16) & 0xff;
 			tocBuff[22] = (maxlsn >> 8) & 0xff;
 			tocBuff[23] = (maxlsn >> 0) & 0xff;
-			return 0;
 		}
 		else
 		{
@@ -286,7 +286,8 @@ static s32 ISOgetTOC(void* toc)
 		s32 i, err;
 		cdvdTN diskInfo;
 		cdvdTD trackInfo;
-		memset(tocBuff, 0, 1024);
+		std::memset(tocBuff.data(), 0, static_cast<size_t>(CdvdTocSize::Cd));
+		written = CdvdTocSize::Cd;
 		if (ISOgetTN(&diskInfo) == -1)
 		{
 			diskInfo.etrack = 0;
@@ -326,9 +327,10 @@ static s32 ISOgetTOC(void* toc)
 		}
 	}
 	else
-		return -1;
-
-	return 0;
+	{
+		return CdvdTocSize::None;
+	}
+	return written;
 }
 
 static s32 ISOreadSector(u8* tempbuffer, u32 lsn, int mode)

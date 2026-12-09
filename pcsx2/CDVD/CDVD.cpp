@@ -27,8 +27,13 @@
 #include "common/StringUtil.h"
 #include "common/Threading.h"
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cctype>
+#include <cstring>
 #include <ctime>
+#include <span>
 #ifndef _WIN32
 #include <time.h>
 #endif
@@ -844,14 +849,34 @@ void cdvdReadKey(u8, u16, u32 arg2, u8* key)
 		cdvd.Key[0], cdvd.Key[1], cdvd.Key[2], cdvd.Key[3], cdvd.Key[4], cdvd.Key[14], cdvd.Key[15]);
 }
 
-s32 cdvdGetToc(void* toc) noexcept
+static void WriteDiscToc()
 {
-	s32 ret = CDVD->getTOC(toc);
-	if (ret == -1)
+	const u32 ram_size = Ps2MemSize::ExposedIopRam;
+	const u32 offset = HW_DMA3_MADR & (ram_size - 1u);
+	const u32 tail = ram_size - offset;
+	u8* const dest = iopMem->Main + offset;
+
+	// Only stage the reply when the backend's largest possible output cannot fit.
+	std::array<u8, CdvdTocBuffer::extent> scratch;
+	const bool direct = tail >= scratch.size();
+	const CdvdTocBuffer output(direct ? dest : scratch.data(), scratch.size());
+	const u32 bytes = static_cast<u32>(CDVD->getTOC(output));
+	if (bytes == 0)
 	{
-		ret = 0x80;
+		return;
 	}
-	return ret;
+
+	const u32 first = std::min(bytes, tail);
+	if (!direct)
+	{
+		std::memcpy(dest, scratch.data(), first);
+	}
+	iopInvalidateDmaRange(offset, first);
+	if (first < bytes)
+	{
+		std::memcpy(iopMem->Main, scratch.data() + first, bytes - first);
+		iopInvalidateDmaRange(0, bytes - first);
+	}
 }
 
 s32 cdvdReadSubQ(s32 lsn, cdvdSubQ* subq) noexcept
@@ -1278,36 +1303,134 @@ void cdvdNewDiskCB()
 	}
 }
 
-static void mechaDecryptBytes(u32 madr, int size)
-{
-	int shiftAmount = (cdvd.decSet >> 4) & 7;
-	const int doXor = (cdvd.decSet) & 1;
-	const int doShift = (cdvd.decSet) & 2;
+static constexpr size_t CddaSubchannelSectorSize = sizeof(cdr.Transfer) + sizeof(cdr.Subchannel);
+static_assert(CddaSubchannelSectorSize == 2368);
 
-	u8* curval = iopPhysMem(madr);
-	for (int i = 0; i < size; ++i, ++curval)
+static int ReadDiscBuffer()
+{
+	if (cdvd.ReadMode != CDVD_MODE_2368)
 	{
-		if (doXor)
-		{
-			*curval ^= cdvd.Key[4];
-		}
-		if (doShift)
-		{
-			*curval = (*curval >> shiftAmount) | (*curval << (8 - shiftAmount));
-		}
+		return DoCDVDgetBuffer(cdr.Transfer);
 	}
+
+	// Some backends return success without replacing an out-of-range sector.
+	// Preserve audio in that case and leave unavailable subchannel bytes zero.
+	std::array<u8, CddaSubchannelSectorSize> sector;
+	std::memcpy(sector.data(), cdr.Transfer, sizeof(cdr.Transfer));
+	std::memset(sector.data() + sizeof(cdr.Transfer), 0, sizeof(cdr.Subchannel));
+	const int result = DoCDVDgetBuffer(sector.data());
+	if (result == 0)
+	{
+		std::memcpy(cdr.Transfer, sector.data(), sizeof(cdr.Transfer));
+		std::memcpy(cdr.Subchannel, sector.data() + sizeof(cdr.Transfer), sizeof(cdr.Subchannel));
+	}
+	return result;
+}
+
+static void FormatRawDvdSector(u8* mdest)
+{
+	// get info on dvd type and layer1 start
+	u32 layer1Start;
+	s32 dualType;
+	u8 layerNum;
+	u32 lsn = cdvd.CurrentSector;
+
+	cdvdReadDvdDualInfo(&dualType, &layer1Start);
+
+	if ((dualType == 1) && (lsn >= layer1Start))
+	{
+		// dual layer ptp disc
+		layerNum = 1;
+		lsn = lsn - layer1Start + 0x30000;
+	}
+	else if ((dualType == 2) && (lsn >= layer1Start))
+	{
+		// dual layer otp disc
+		layerNum = 1;
+		lsn = ~(layer1Start + 0x30000 - 1);
+	}
+	else
+	{
+		// Assuming the other dualType is 0,
+		// single layer disc, or on first layer of dual layer disc.
+		layerNum = 0;
+		lsn += 0x30000;
+	}
+
+	mdest[0] = static_cast<u8>(0x20u | layerNum);
+	mdest[1] = static_cast<u8>(lsn >> 16);
+	mdest[2] = static_cast<u8>(lsn >> 8);
+	mdest[3] = static_cast<u8>(lsn);
+
+	// IED, CPR_MAI and EDC are not supplied by the image reader.
+	std::memset(mdest + 4, 0, 8);
+	std::memcpy(mdest + 12, cdr.Transfer, 2048);
+	std::memset(mdest + 2060, 0, 4);
+}
+
+static void FormatDiscSector(std::span<u8> dest)
+{
+	if (dest.size() == 2064)
+	{
+		FormatRawDvdSector(dest.data());
+	}
+	else if (dest.size() == CddaSubchannelSectorSize)
+	{
+		std::memcpy(dest.data(), cdr.Transfer, sizeof(cdr.Transfer));
+		std::memcpy(dest.data() + sizeof(cdr.Transfer), cdr.Subchannel, sizeof(cdr.Subchannel));
+	}
+	else
+	{
+		std::memcpy(dest.data(), cdr.Transfer, dest.size());
+	}
+
+	const u8 flags = cdvd.decSet;
+	if ((flags & 3u) == 0)
+	{
+		return;
+	}
+
+	const u8 key = (flags & 1u) ? cdvd.Key[4] : 0;
+	const int shift = (flags & 2u) ? ((flags >> 4) & 7) : 0;
+	for (u8& byte : dest)
+	{
+		byte = std::rotr(static_cast<u8>(byte ^ key), shift);
+	}
+}
+
+static void WriteDiscDmaSector(u32 bytes)
+{
+	const u32 ram_size = Ps2MemSize::ExposedIopRam;
+	const u32 offset = HW_DMA3_MADR & (ram_size - 1u);
+	const u32 first = std::min(bytes, ram_size - offset);
+	u8* const dest = iopMem->Main + offset;
+	if (first == bytes)
+	{
+		FormatDiscSector({dest, bytes});
+		iopInvalidateDmaRange(offset, bytes);
+		return;
+	}
+
+	// Format once even when a DVD header or the subchannel tail crosses the mirror.
+	std::array<u8, CddaSubchannelSectorSize> sector;
+	FormatDiscSector(std::span(sector).first(bytes));
+	const u32 second = bytes - first;
+	std::memcpy(dest, sector.data(), first);
+	std::memcpy(iopMem->Main, sector.data() + first, second);
+	iopInvalidateDmaRange(offset, first);
+	iopInvalidateDmaRange(0, second);
 }
 
 int cdvdReadSector()
 {
-	s32 bcr;
-
 	CDVD_LOG("SECTOR %d (BCR %x;%x)", cdvd.CurrentSector, HW_DMA3_BCR_H16, HW_DMA3_BCR_L16);
 
-	bcr = (HW_DMA3_BCR_H16 * HW_DMA3_BCR_L16) * 4;
-	if (bcr < cdvd.BlockSize || !(HW_DMA3_CHCR & 0x01000000))
+	const u64 capacity = static_cast<u64>(HW_DMA3_BCR_H16) * HW_DMA3_BCR_L16 * 4u;
+	const u32 bytes = static_cast<u32>(cdvd.BlockSize);
+	const bool valid_size = bytes > 0 && (bytes <= sizeof(cdr.Transfer) || bytes == CddaSubchannelSectorSize);
+	if (!valid_size || capacity < bytes || !(HW_DMA3_CHCR & 0x01000000))
 	{
-		CDVD_LOG("READBLOCK:  bcr < cdvd.BlockSize; %x < %x", bcr, cdvd.BlockSize);
+		CDVD_LOG("READBLOCK: BCR capacity %llu, block size %u", static_cast<unsigned long long>(capacity), bytes);
 		if (HW_DMA3_CHCR & 0x01000000)
 		{
 			HW_DMA3_CHCR &= ~0x01000000;
@@ -1316,88 +1439,7 @@ int cdvdReadSector()
 		return -1;
 	}
 
-	//if( (HW_DMA3_CHCR & 0x01000000) == 0 ) {
-	//	// DMA3 problem?
-	//	Console.Warning( "CDVD READ - DMA3 transfer off (try again)\n" );
-	//}
-
-	// DMAs use physical addresses (air)
-	u8* mdest = iopPhysMem(HW_DMA3_MADR);
-
-	// if raw dvd sector 'fill in the blanks'
-	if (cdvd.BlockSize == 2064)
-	{
-		// get info on dvd type and layer1 start
-		u32 layer1Start;
-		s32 dualType;
-		s32 layerNum;
-		u32 lsn = cdvd.CurrentSector;
-
-		cdvdReadDvdDualInfo(&dualType, &layer1Start);
-
-		if ((dualType == 1) && (lsn >= layer1Start))
-		{
-			// dual layer ptp disc
-			layerNum = 1;
-			lsn = lsn - layer1Start + 0x30000;
-		}
-		else if ((dualType == 2) && (lsn >= layer1Start))
-		{
-			// dual layer otp disc
-			layerNum = 1;
-			lsn = ~(layer1Start + 0x30000 - 1);
-		}
-		else
-		{
-			// Assuming the other dualType is 0,
-			// single layer disc, or on first layer of dual layer disc.
-			layerNum = 0;
-			lsn += 0x30000;
-		}
-
-		mdest[0] = 0x20 | layerNum;
-		mdest[1] = static_cast<u8>(lsn >> 16);
-		mdest[2] = static_cast<u8>(lsn >> 8);
-		mdest[3] = static_cast<u8>(lsn);
-
-		// sector IED (not calculated at present)
-		mdest[4] = 0;
-		mdest[5] = 0;
-
-		// sector CPR_MAI (not calculated at present)
-		mdest[6] = 0;
-		mdest[7] = 0;
-		mdest[8] = 0;
-		mdest[9] = 0;
-		mdest[10] = 0;
-		mdest[11] = 0;
-
-		// normal 2048 bytes of sector data
-		memcpy(&mdest[12], &cdr.Transfer[0], 2048);
-
-		// 4 bytes of edc (not calculated at present)
-		mdest[2060] = 0;
-		mdest[2061] = 0;
-		mdest[2062] = 0;
-		mdest[2063] = 0;
-	}
-	else
-	{
-		memcpy(mdest, &cdr.Transfer[0], cdvd.BlockSize);
-	}
-
-	// decrypt sector's bytes
-	if (cdvd.decSet)
-	{
-		mechaDecryptBytes(HW_DMA3_MADR, cdvd.BlockSize);
-	}
-
-	// Added a clear after memory write .. never seemed to be necessary before but *should*
-	// be more correct. (air)
-	psxCpu->Clear(HW_DMA3_MADR, cdvd.BlockSize / 4);
-
-	//	Console.WriteLn("sector %x;%x;%x", PSXMu8(madr+0), PSXMu8(madr+1), PSXMu8(madr+2));
-
+	WriteDiscDmaSector(bytes);
 	HW_DMA3_BCR_H16 -= (cdvd.BlockSize / (HW_DMA3_BCR_L16 * 4));
 	HW_DMA3_MADR += cdvd.BlockSize;
 
@@ -1543,7 +1585,7 @@ PCSX2_FORCE_INLINE void cdvdReadInterrupt()
 		if (cdvd.ReadErr == 0)
 		{
 			const auto begin = EmuConfig.CdvdVerboseReads ? Common::Timer::GetCurrentValue() : 0;
-			while ((cdvd.ReadErr = DoCDVDgetBuffer(&cdr.Transfer[0])), cdvd.ReadErr == -2)
+			while ((cdvd.ReadErr = ReadDiscBuffer()), cdvd.ReadErr == -2)
 			{
 				// not finished yet ... block on the read until it finishes.
 				Threading::Sleep(0);
@@ -2621,7 +2663,7 @@ static void cdvdWrite04(u8 rt)
 			//{
 			DevCon.WriteLn("CDGetToc Param[0]=%d, Param[1]=%d", cdvd.NCMDParamBuff[0], cdvd.NCMDParamBuff[1]);
 			//}
-			cdvdGetToc(iopPhysMem(HW_DMA3_MADR));
+			WriteDiscToc();
 			cdvdSetIrq();
 			HW_DMA3_CHCR &= ~0x01000000;
 			psxDmaInterrupt(3);

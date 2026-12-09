@@ -48,10 +48,14 @@ void intBreakpoint(bool memcheck)
 	{
 		auto cond = CBreakPoints::GetBreakPointCondition(BREAKPOINT_EE, pc);
 		if (cond && !cond->Evaluate())
+		{
 			return;
+		}
 
 		if (!CBreakPoints::HandleBreakpointHit(BREAKPOINT_EE, pc))
+		{
 			return;
+		}
 	}
 
 	CBreakPoints::SetBreakpointTriggered(true, BREAKPOINT_EE);
@@ -64,9 +68,13 @@ void intMemcheck(u32 op, u32 bits, bool store)
 	// compute accessed address
 	u32 start = cpuRegs.GPR.r[(op >> 21) & 0x1F].UL[0];
 	if (static_cast<s16>(op) != 0)
+	{
 		start += static_cast<s16>(op);
+	}
 	if (bits == 128)
+	{
 		start &= ~0x0F;
+	}
 
 	start = standardizeBreakpointAddress(start);
 	const u32 end = start + bits / 8;
@@ -77,20 +85,30 @@ void intMemcheck(u32 op, u32 bits, bool store)
 		const auto& check = checks[i];
 
 		if (check.result == 0)
+		{
 			continue;
+		}
 		if ((check.memCond & MEMCHECK_WRITE) == 0 && store)
+		{
 			continue;
+		}
 		if ((check.memCond & MEMCHECK_READ) == 0 && !store)
+		{
 			continue;
+		}
 
 		if (check.hasCond)
 		{
 			if (!check.cond.Evaluate())
+			{
 				continue;
+			}
 		}
 
 		if (start < check.end && check.start < end)
+		{
 			intBreakpoint(true);
+		}
 	}
 }
 
@@ -99,7 +117,9 @@ void intCheckMemcheck()
 	const u32 pc = cpuRegs.pc;
 	const int needed = isMemcheckNeeded(pc);
 	if (needed == 0)
+	{
 		return;
+	}
 
 	const u32 op = memRead32(needed == 2 ? pc + 4 : pc);
 	const OPCODE& opcode = GetInstruction(op);
@@ -221,15 +241,21 @@ static PCSX2_FORCE_INLINE void _doBranch_shared(u32 tar)
 						}
 					}
 					else
+					{
 						can_skip = false;
+					}
 				}
 
 				if (can_skip)
 				{
 					if (static_cast<s64>(cpuRegs.nextEventCycle - cpuRegs.cycle) > 0)
+					{
 						cpuRegs.cycle = cpuRegs.nextEventCycle;
+					}
 					else
+					{
 						cpuRegs.nextEventCycle = cpuRegs.cycle;
+					}
 				}
 			}
 		}
@@ -287,7 +313,7 @@ namespace R5900
 
 			void J()
 			{
-				doBranch(_JumpTarget_);
+				doBranch(MIPS_JumpTarget);
 			}
 
 			void JAL()
@@ -295,11 +321,13 @@ namespace R5900
 				// 0x3563b8 is the start address of the function that invalidate entry in TLB cache
 				if (EmuConfig.Gamefixes.GoemonTlbHack)
 				{
-					if (_JumpTarget_ == 0x3563b8)
+					if (MIPS_JumpTarget == 0x3563b8)
+					{
 						GoemonUnloadTlb(cpuRegs.GPR.n.a0.UL[0]);
+					}
 				}
-				_SetLink(31);
-				doBranch(_JumpTarget_);
+				MIPS_SetLink(31);
+				doBranch(MIPS_JumpTarget);
 			}
 
 			/*********************************************************
@@ -309,18 +337,26 @@ namespace R5900
 
 			void BEQ() // Branch if Rs == Rt
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] == cpuRegs.GPR.r[_Rt_].SD[0])
-					doBranch(_BranchTarget_);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] == cpuRegs.GPR.r[MIPS_Rt].SD[0])
+				{
+					doBranch(MIPS_BranchTarget);
+				}
 				else
+				{
 					intEventTest();
+				}
 			}
 
 			void BNE() // Branch if Rs != Rt
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] != cpuRegs.GPR.r[_Rt_].SD[0])
-					doBranch(_BranchTarget_);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] != cpuRegs.GPR.r[MIPS_Rt].SD[0])
+				{
+					doBranch(MIPS_BranchTarget);
+				}
 				else
+				{
 					intEventTest();
+				}
 			}
 
 			/*********************************************************
@@ -330,51 +366,51 @@ namespace R5900
 
 			void BGEZ() // Branch if Rs >= 0
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] >= 0)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] >= 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 			}
 
 			void BGEZAL() // Branch if Rs >= 0 and link
 			{
-				_SetLink(31);
-				if (cpuRegs.GPR.r[_Rs_].SD[0] >= 0)
+				MIPS_SetLink(31);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] >= 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 			}
 
 			void BGTZ() // Branch if Rs >  0
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] > 0)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] > 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 			}
 
 			void BLEZ() // Branch if Rs <= 0
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] <= 0)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] <= 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 			}
 
 			void BLTZ() // Branch if Rs <  0
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] < 0)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] < 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 			}
 
 			void BLTZAL() // Branch if Rs <  0 and link
 			{
-				_SetLink(31);
-				if (cpuRegs.GPR.r[_Rs_].SD[0] < 0)
+				MIPS_SetLink(31);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] < 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 			}
 
@@ -386,9 +422,9 @@ namespace R5900
 
 			void BEQL() // Branch if Rs == Rt
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] == cpuRegs.GPR.r[_Rt_].SD[0])
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] == cpuRegs.GPR.r[MIPS_Rt].SD[0])
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 				else
 				{
@@ -399,9 +435,9 @@ namespace R5900
 
 			void BNEL() // Branch if Rs != Rt
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] != cpuRegs.GPR.r[_Rt_].SD[0])
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] != cpuRegs.GPR.r[MIPS_Rt].SD[0])
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 				else
 				{
@@ -412,9 +448,9 @@ namespace R5900
 
 			void BLEZL() // Branch if Rs <= 0
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] <= 0)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] <= 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 				else
 				{
@@ -425,9 +461,9 @@ namespace R5900
 
 			void BGTZL() // Branch if Rs >  0
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] > 0)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] > 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 				else
 				{
@@ -438,9 +474,9 @@ namespace R5900
 
 			void BLTZL() // Branch if Rs <  0
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] < 0)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] < 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 				else
 				{
@@ -451,9 +487,9 @@ namespace R5900
 
 			void BGEZL() // Branch if Rs >= 0
 			{
-				if (cpuRegs.GPR.r[_Rs_].SD[0] >= 0)
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] >= 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 				else
 				{
@@ -464,10 +500,10 @@ namespace R5900
 
 			void BLTZALL() // Branch if Rs <  0 and link
 			{
-				_SetLink(31);
-				if (cpuRegs.GPR.r[_Rs_].SD[0] < 0)
+				MIPS_SetLink(31);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] < 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 				else
 				{
@@ -478,10 +514,10 @@ namespace R5900
 
 			void BGEZALL() // Branch if Rs >= 0 and link
 			{
-				_SetLink(31);
-				if (cpuRegs.GPR.r[_Rs_].SD[0] >= 0)
+				MIPS_SetLink(31);
+				if (cpuRegs.GPR.r[MIPS_Rs].SD[0] >= 0)
 				{
-					doBranch(_BranchTarget_);
+					doBranch(MIPS_BranchTarget);
 				}
 				else
 				{
@@ -499,19 +535,23 @@ namespace R5900
 				// 0x33ad48 and 0x35060c are the return address of the function (0x356250) that populate the TLB cache
 				if (EmuConfig.Gamefixes.GoemonTlbHack)
 				{
-					const u32 add = cpuRegs.GPR.r[_Rs_].UL[0];
+					const u32 add = cpuRegs.GPR.r[MIPS_Rs].UL[0];
 					if (add == 0x33ad48 || add == 0x35060c)
+					{
 						GoemonPreloadTlb();
+					}
 				}
-				doBranch(cpuRegs.GPR.r[_Rs_].UL[0]);
+				doBranch(cpuRegs.GPR.r[MIPS_Rs].UL[0]);
 			}
 
 			void JALR()
 			{
-				const u32 temp = cpuRegs.GPR.r[_Rs_].UL[0];
+				const u32 temp = cpuRegs.GPR.r[MIPS_Rs].UL[0];
 
-				if (_Rd_)
-					_SetLink(_Rd_);
+				if (MIPS_Rd)
+				{
+					MIPS_SetLink(MIPS_Rd);
+				}
 
 				doBranch(temp);
 			}
@@ -539,13 +579,15 @@ static void intReset()
 void intEventTest()
 {
 	// Perform counters, ints, and IOP updates:
-	_cpuEventTest_Shared();
+	cpuEventTest_Shared();
 
 	if (intExitExecution)
 	{
 		intExitExecution = false;
 		if (CHECK_EEREC)
+		{
 			writebackCache();
+		}
 		fastjmp_jmp(&intJmpBuf, 1);
 	}
 }
@@ -555,11 +597,15 @@ static void intSafeExitExecution()
 	// If we're currently processing events, we can't safely jump out of the interpreter here, because we'll
 	// leave things in an inconsistent state. So instead, we flag it for exiting once cpuEventTest() returns.
 	if (eeEventTestIsActive)
+	{
 		intExitExecution = true;
+	}
 	else
 	{
 		if (CHECK_EEREC)
+		{
 			writebackCache();
+		}
 		fastjmp_jmp(&intJmpBuf, 1);
 	}
 }
@@ -575,7 +621,9 @@ static void intExecute()
 	// This will come back as zero the first time it runs, or on instruction cancel.
 	// It will come back as nonzero when we exit execution.
 	if (fastjmp_set(&intJmpBuf) != 0)
+	{
 		return;
+	}
 
 	for (;;)
 	{
@@ -595,7 +643,9 @@ static void intExecute()
 					// The EELOAD _start function is the same across all BIOS versions afaik
 					const u32 mainjump = memRead32(EELOAD_START + 0x9c);
 					if (mainjump >> 26 == 3) // JAL
+					{
 						g_eeloadMain = ((EELOAD_START + 0xa0) & 0xf0000000U) | (mainjump << 2 & 0x0fffffffU);
+					}
 
 					eeload_main = g_eeloadMain;
 				}
@@ -610,11 +660,17 @@ static void intExecute()
 						const u32 typeCexecjump = memRead32(EELOAD_START + 0x618);
 						const u32 typeDexecjump = memRead32(EELOAD_START + 0x600);
 						if ((typeBexecjump >> 26 == 3) || (typeCexecjump >> 26 == 3) || (typeDexecjump >> 26 == 3)) // JAL to 0x822B8
+						{
 							g_eeloadExec = EELOAD_START + 0x2B8;
+						}
 						else if (typeAexecjump >> 26 == 3) // JAL to 0x82170
+						{
 							g_eeloadExec = EELOAD_START + 0x170;
+						}
 						else
+						{
 							Console.WriteLn("intExecute: Could not enable launch arguments for fast boot mode; unidentified BIOS version! Please report this to the PCSX2 developers.");
+						}
 
 						eeload_exec = g_eeloadExec;
 					}
@@ -635,7 +691,9 @@ static void intExecute()
 		else
 		{
 			while (true)
+			{
 				execI();
+			}
 		}
 	}
 }

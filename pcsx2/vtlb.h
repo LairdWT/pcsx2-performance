@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <bit>
+
 #include "MemoryTypes.h"
 
 #include "common/HostSys.h"
@@ -227,7 +229,7 @@ namespace vtlb_private
 		VTLBVirtual(VTLBPhysical phys, u32 paddr, u32 vaddr);
 		static VTLBVirtual fromPointer(uptr ptr, u32 vaddr)
 		{
-			return VTLBVirtual(VTLBPhysical::fromPointer(ptr), 0, vaddr);
+			return VTLBVirtual(VTLBPhysical::fromPointer(std::bit_cast<sptr>(ptr)), 0, vaddr);
 		}
 
 		/// Get the raw value held by the entry
@@ -285,7 +287,7 @@ namespace vtlb_private
 	}
 } // namespace vtlb_private
 
-enum vtlb_ProtectionMode
+enum vtlb_ProtectionMode : u8
 {
 	ProtMode_None = 0, // page is 'unaccounted' -- neither protected nor unprotected
 	ProtMode_Write, // page is under write protection (exception handler)

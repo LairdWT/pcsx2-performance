@@ -23,16 +23,26 @@ class VU_Thread final
 {
 	static const s32 buffer_size = (Size1MiB * 16) / sizeof(s32);
 
-	u32 buffer[buffer_size];
-	// Note: keep atomic on separate cache line to avoid CPU conflict
-	alignas(HostCacheLineSize) std::atomic<int> m_ato_read_pos; // Only modified by VU thread
-	alignas(HostCacheLineSize) std::atomic<int> m_ato_write_pos; // Only modified by EE thread
-	alignas(HostCacheLineSize) int m_read_pos; // temporary read pos (local to the VU thread)
-	int m_write_pos; // temporary write pos (local to the EE thread)
-	Threading::WorkSema semaEvent;
-	std::atomic_bool m_shutdown_flag{false};
+	// Each published and thread-local cursor occupies its own cache line.
+	template <typename T>
+	struct alignas(HostCacheLineSize) RingCursor
+	{
+		T position;
+	};
 
-	Threading::Thread m_thread;
+	u32 buffer[buffer_size];
+	RingCursor<std::atomic<int>> m_ato_read_pos;
+	RingCursor<std::atomic<int>> m_ato_write_pos;
+	RingCursor<int> m_read_pos;
+	RingCursor<int> m_write_pos;
+	// Keep worker wakeups separate from VIF state updated during packet decoding.
+	struct alignas(HostCacheLineSize) WorkerControl
+	{
+		Threading::WorkSema work;
+		Threading::Thread thread;
+		std::atomic_bool shutdown{false};
+	};
+	WorkerControl m_worker;
 
 public:
 	alignas(16) vifStruct vif;
@@ -42,14 +52,11 @@ public:
 	u32 vuCycleIdx; // Used for VU cycle stealing hack
 	u32 vuFBRST;
 
-	enum InterruptFlag
-	{
-		InterruptFlagFinish = 1 << 0,
-		InterruptFlagSignal = 1 << 1,
-		InterruptFlagLabel = 1 << 2,
-		InterruptFlagVUEBit = 1 << 3,
-		InterruptFlagVUTBit = 1 << 4,
-	};
+	static constexpr u32 InterruptFlagFinish = 1u << 0u;
+	static constexpr u32 InterruptFlagSignal = 1u << 1u;
+	static constexpr u32 InterruptFlagLabel = 1u << 2u;
+	static constexpr u32 InterruptFlagVUEBit = 1u << 3u;
+	static constexpr u32 InterruptFlagVUTBit = 1u << 4u;
 
 	std::atomic<u32> mtvuInterrupts; // Used for GS Signal, Finish etc, plus VU End/T-Bit
 	std::atomic<u64> gsLabel; // Used for GS Label command
@@ -58,10 +65,10 @@ public:
 	VU_Thread();
 	~VU_Thread();
 
-	PCSX2_FORCE_INLINE const Threading::ThreadHandle& GetThreadHandle() const { return m_thread; }
+	PCSX2_FORCE_INLINE const Threading::ThreadHandle& GetThreadHandle() const { return m_worker.thread; }
 
 	/// Returns true if the VU thread has been started.
-	PCSX2_FORCE_INLINE bool IsOpen() const { return m_thread.Joinable(); }
+	PCSX2_FORCE_INLINE bool IsOpen() const { return m_worker.thread.Joinable(); }
 
 	/// Ensures the VU thread is started.
 	void Open();
@@ -116,7 +123,7 @@ private:
 
 	u32 Read();
 	void Read(void* dest, u32 size);
-	void ReadRegs(VIFregisters* dest);
+	void ReadUnpackPacket();
 
 	void Write(u32 val);
 	void Write(const void* src, u32 size);

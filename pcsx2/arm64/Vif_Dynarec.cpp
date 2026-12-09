@@ -559,7 +559,7 @@ _vifT PCSX2_FORCE_INLINE void dVifUnpack(const u8* data, bool isFill)
 			static u8 tmpbuf[512 * 1024];
 			((nVifrecCall)b->startPtr)((uptr)tmpbuf, (uptr)data);
 
-			_nVifUnpack(idx, data, vifRegs.mode, isFill);
+			nVifUnpack(idx, data, vifRegs.mode, isFill);
 
 			const u32 words = b->length / 4;
 			for (u32 i = 0; i < words; i++)
@@ -578,7 +578,7 @@ _vifT PCSX2_FORCE_INLINE void dVifUnpack(const u8* data, bool isFill)
 		{
 			VIF_LOG("Running Interpreter Block: nVif%x - VU Mem Ptr Overflow; falling back to interpreter. Start = %x End = %x num = %x, wl = %x, cl = %x",
 				v.idx, vif.tag.addr, vif.tag.addr + (block.num * 16), block.num, block.wl, block.cl);
-			_nVifUnpack(idx, data, vifRegs.mode, isFill);
+			nVifUnpack(idx, data, vifRegs.mode, isFill);
 		}
 	}
 }

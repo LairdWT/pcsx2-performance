@@ -577,9 +577,9 @@ static s32 NODISCgetTD(u8 Track, cdvdTD* Buffer)
 	return -1;
 }
 
-static s32 NODISCgetTOC(void* toc)
+static CdvdTocSize NODISCgetTOC(CdvdTocBuffer)
 {
-	return -1;
+	return CdvdTocSize::None;
 }
 
 static s32 NODISCgetDiskType()

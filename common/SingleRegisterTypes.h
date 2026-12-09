@@ -13,6 +13,7 @@
 #include "Pcsx2Types.h"
 #include "VectorIntrin.h"
 
+#include <bit>
 #include <cstring>
 
 #if defined(ARCH_X86)
@@ -48,21 +49,21 @@ using r128 = __m128i;
 /// Expects that r64 came from r64-handling code, and not from a recompiler or something
 [[maybe_unused]] PCSX2_FORCE_INLINE static r128 r128_from_u64_dup(u64 val)
 {
-	return _mm_set1_epi64x(val);
+	return _mm_set1_epi64x(std::bit_cast<s64>(val));
 }
 [[maybe_unused]] PCSX2_FORCE_INLINE static r128 r128_from_u64_zext(u64 val)
 {
-	return _mm_set_epi64x(0, val);
+	return _mm_set_epi64x(0, std::bit_cast<s64>(val));
 }
 
 [[maybe_unused]] PCSX2_FORCE_INLINE static r128 r128_from_u32_dup(u32 val)
 {
-	return _mm_set1_epi32(val);
+	return _mm_set1_epi32(std::bit_cast<s32>(val));
 }
 
 [[maybe_unused]] PCSX2_FORCE_INLINE static r128 r128_from_u32x4(u32 lo0, u32 lo1, u32 hi0, u32 hi1)
 {
-	return _mm_setr_epi32(lo0, lo1, hi0, hi1);
+	return _mm_setr_epi32(std::bit_cast<s32>(lo0), std::bit_cast<s32>(lo1), std::bit_cast<s32>(hi0), std::bit_cast<s32>(hi1));
 }
 
 [[maybe_unused]] PCSX2_FORCE_INLINE static r128 r128_from_u128(const u128& u)

@@ -43,7 +43,7 @@ struct SettingInfo
 {
 	using GetOptionsCallback = std::vector<std::pair<std::string, std::string>> (*)();
 
-	enum class Type
+	enum class Type : u8
 	{
 		Boolean,
 		Integer,
@@ -152,7 +152,7 @@ enum class GenericInputBinding : u8
 	Count,
 };
 
-enum GamefixId
+enum GamefixId : u8
 {
 	GamefixId_FIRST = 0,
 
@@ -181,7 +181,7 @@ enum GamefixId
 // TODO - config - not a fan of the excessive use of enums and macros to make them work
 // a proper object would likely make more sense (if possible).
 
-enum class SpeedHack
+enum class SpeedHack : u8
 {
 	MVUFlag,
 	InstantVU1,
@@ -190,7 +190,7 @@ enum class SpeedHack
 	MaxCount,
 };
 
-enum class DebugAnalysisCondition
+enum class DebugAnalysisCondition : u8
 {
 	ALWAYS,
 	IF_DEBUGGER_IS_OPEN,
@@ -214,7 +214,7 @@ struct DebugExtraSymbolFile
 	friend auto operator<=>(const DebugExtraSymbolFile& lhs, const DebugExtraSymbolFile& rhs) = default;
 };
 
-enum class DebugFunctionScanMode
+enum class DebugFunctionScanMode : s8
 {
 	SCAN_ELF,
 	SCAN_MEMORY,
@@ -227,9 +227,10 @@ enum class AspectRatioType : u8
 	RAuto4_3_3_2, // Automatically scales to the target aspect ratio if there's a widescreen patch
 	R4_3,
 	R16_9,
-	R10_7,
-	MaxCount
+	R10_7
 };
+
+inline constexpr u32 NUM_ASPECT_RATIOS = static_cast<u32>(AspectRatioType::R10_7) + 1u;
 
 enum class FMVAspectRatioSwitchType : u8
 {
@@ -241,7 +242,7 @@ enum class FMVAspectRatioSwitchType : u8
 	MaxCount
 };
 
-enum class MemoryCardType
+enum class MemoryCardType : u8
 {
 	Empty,
 	File,
@@ -249,7 +250,7 @@ enum class MemoryCardType
 	MaxCount
 };
 
-enum class MemoryCardFileType
+enum class MemoryCardFileType : u8
 {
 	Unknown,
 	PS2_8MB,
@@ -471,9 +472,9 @@ enum class GSNativeScaling : u8
 
 enum class GSDepthFeedbackMode : u8
 {
-	None      = 0,
-	Auto      = 1,
-	Depth     = 2,
+	None = 0,
+	Auto = 1,
+	Depth = 2,
 	DepthAsRT = 3,
 };
 
@@ -1032,7 +1033,7 @@ struct Pcsx2Config
 
 	struct DEV9Options
 	{
-		enum struct NetApi : int
+		enum struct NetApi : u8
 		{
 			Unset = 0,
 			PCAP_Bridged = 1,
@@ -1042,7 +1043,7 @@ struct Pcsx2Config
 		};
 		static const char* NetApiNames[];
 
-		enum struct DnsMode : int
+		enum struct DnsMode : u8
 		{
 			Manual = 0,
 			Auto = 1,
@@ -1405,6 +1406,20 @@ struct Pcsx2Config
 		CdvdBackgroundPrecache : 1;
 	BITFIELD_END
 
+	int PINESlot;
+
+	int RtcYear;
+	int RtcMonth;
+	int RtcDay;
+	int RtcHour;
+	int RtcMinute;
+	int RtcSecond;
+
+	AspectRatioType CurrentAspectRatio = AspectRatioType::RAuto4_3_3_2;
+	// Fall back aspect ratio for games that have patches (when AspectRatioType::RAuto4_3_3_2) is active.
+	float CurrentCustomAspectRatio = 0.f;
+	bool IsPortableMode = false;
+
 	CpuOptions Cpu;
 	GSOptions GS;
 	SpeedhackOptions Speedhacks;
@@ -1429,24 +1444,12 @@ struct Pcsx2Config
 	McdOptions Mcd[8];
 	std::string GzipIsoIndexTemplate; // for quick-access index with gzipped ISO
 
-	int PINESlot;
-
-	int RtcYear;
-	int RtcMonth;
-	int RtcDay;
-	int RtcHour;
-	int RtcMinute;
-	int RtcSecond;
 
 	// Set at runtime, not loaded from config.
 	std::string CurrentBlockdump;
 	std::string CurrentIRX;
 	std::string CurrentGameArgs;
 	std::string CustomDataPath;
-	AspectRatioType CurrentAspectRatio = AspectRatioType::RAuto4_3_3_2;
-	// Fall back aspect ratio for games that have patches (when AspectRatioType::RAuto4_3_3_2) is active.
-	float CurrentCustomAspectRatio = 0.f;
-	bool IsPortableMode = false;
 
 	Pcsx2Config();
 	void LoadSave(SettingsWrapper& wrap);
@@ -1507,7 +1510,7 @@ namespace EmuFolders
 
 	// Assumes that AppRoot and DataRoot have been initialized.
 	void SetDefaults(SettingsInterface& si);
-	void LoadConfig(SettingsInterface& si);
+	void LoadConfig(const SettingsInterface& si);
 	bool EnsureFoldersExist();
 
 	/// Opens the specified log file for writing.

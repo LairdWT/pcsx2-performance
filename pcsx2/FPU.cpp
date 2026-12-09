@@ -9,9 +9,9 @@
 //****************************************************************
 
 // IEEE 754 Values
-#define PosInfinity 0x7f800000
+#define PosInfinity 0x7f800000u
 #define NegInfinity 0xff800000
-#define posFmax 0x7F7FFFFF
+#define posFmax 0x7F7FFFFFu
 #define negFmax 0xFF7FFFFF
 
 
@@ -22,41 +22,41 @@
 //#define comparePrecision ~0x00000001
 
 // Operands
-#define _Ft_ ((cpuRegs.code >> 16) & 0x1F)
-#define _Fs_ ((cpuRegs.code >> 11) & 0x1F)
-#define _Fd_ ((cpuRegs.code >> 6) & 0x1F)
+#define _Ft_ ((cpuRegs.code >> 16u) & 0x1Fu)
+#define _Fs_ ((cpuRegs.code >> 11u) & 0x1Fu)
+#define _Fd_ ((cpuRegs.code >> 6u) & 0x1Fu)
 
 // Floats
-#define _FtValf_ fpuRegs.fpr[_Ft_].f
-#define _FsValf_ fpuRegs.fpr[_Fs_].f
-#define _FdValf_ fpuRegs.fpr[_Fd_].f
-#define _FAValf_ fpuRegs.ACC.f
+#define FtValf fpuRegs.fpr[_Ft_].f
+#define FsValf fpuRegs.fpr[_Fs_].f
+#define FdValf fpuRegs.fpr[_Fd_].f
+#define FAValf fpuRegs.ACC.f
 
 // U32's
-#define _FtValUl_ fpuRegs.fpr[_Ft_].UL
-#define _FsValUl_ fpuRegs.fpr[_Fs_].UL
-#define _FdValUl_ fpuRegs.fpr[_Fd_].UL
-#define _FAValUl_ fpuRegs.ACC.UL
+#define FtValUl fpuRegs.fpr[_Ft_].UL
+#define FsValUl fpuRegs.fpr[_Fs_].UL
+#define FdValUl fpuRegs.fpr[_Fd_].UL
+#define FAValUl fpuRegs.ACC.UL
 
 // S32's - useful for ensuring sign extension when needed.
-#define _FtValSl_ fpuRegs.fpr[_Ft_].SL
-#define _FsValSl_ fpuRegs.fpr[_Fs_].SL
-#define _FdValSl_ fpuRegs.fpr[_Fd_].SL
-#define _FAValSl_ fpuRegs.ACC.SL
+#define FtValSl fpuRegs.fpr[_Ft_].SL
+#define FsValSl fpuRegs.fpr[_Fs_].SL
+#define FdValSl fpuRegs.fpr[_Fd_].SL
+#define FAValSl fpuRegs.ACC.SL
 
 // FPU Control Reg (FCR31)
 #define _ContVal_ fpuRegs.fprc[31]
 
 // FCR31 Flags
-#define FPUflagC 0X00800000
-#define FPUflagI 0X00020000
-#define FPUflagD 0X00010000
-#define FPUflagO 0X00008000
-#define FPUflagU 0X00004000
-#define FPUflagSI 0X00000040
-#define FPUflagSD 0X00000020
-#define FPUflagSO 0X00000010
-#define FPUflagSU 0X00000008
+#define FPUflagC 0X00800000u
+#define FPUflagI 0X00020000u
+#define FPUflagD 0X00010000u
+#define FPUflagO 0X00008000u
+#define FPUflagU 0X00004000u
+#define FPUflagSI 0X00000040u
+#define FPUflagSD 0X00000020u
+#define FPUflagSO 0X00000010u
+#define FPUflagSU 0X00000008u
 
 //****************************************************************
 
@@ -71,7 +71,9 @@ bool checkOverflow(u32& xReg, u32 cFlagsToSet)
 		return true;
 	}
 	else if (cFlagsToSet & FPUflagO)
+	{
 		_ContVal_ &= ~FPUflagO;
+	}
 
 	return false;
 }
@@ -79,7 +81,7 @@ bool checkOverflow(u32& xReg, u32 cFlagsToSet)
 // If we have a denormal value, then Underflow has occured.
 bool checkUnderflow(u32& xReg, u32 cFlagsToSet)
 {
-	if (((xReg & 0x7F800000) == 0) && ((xReg & 0x007FFFFF) != 0))
+	if (((xReg & 0x7F800000u) == 0) && ((xReg & 0x007FFFFFu) != 0))
 	{
 		/*Console.Warning( "FPU UNDERFLOW!: Changing to +/-0!!!!!!!!!!!!\n" );*/
 		xReg &= 0x80000000;
@@ -87,19 +89,21 @@ bool checkUnderflow(u32& xReg, u32 cFlagsToSet)
 		return true;
 	}
 	else if (cFlagsToSet & FPUflagU)
+	{
 		_ContVal_ &= ~FPUflagU;
+	}
 
 	return false;
 }
 
 PCSX2_FORCE_INLINE u32 fp_max(u32 a, u32 b)
 {
-	return ((s32)a < 0 && (s32)b < 0) ? std::min<s32>(a, b) : std::max<s32>(a, b);
+	return (static_cast<s32>(a) < 0 && static_cast<s32>(b) < 0) ? std::min(static_cast<s32>(a), static_cast<s32>(b)) : std::max(static_cast<s32>(a), static_cast<s32>(b));
 }
 
 PCSX2_FORCE_INLINE u32 fp_min(u32 a, u32 b)
 {
-	return ((s32)a < 0 && (s32)b < 0) ? std::max<s32>(a, b) : std::min<s32>(a, b);
+	return (static_cast<s32>(a) < 0 && static_cast<s32>(b) < 0) ? std::max(static_cast<s32>(a), static_cast<s32>(b)) : std::min(static_cast<s32>(a), static_cast<s32>(b));
 }
 
 /*	Checks if Divide by Zero will occur. (z/y = x)
@@ -110,9 +114,9 @@ PCSX2_FORCE_INLINE u32 fp_min(u32 a, u32 b)
 bool checkDivideByZero(u32& xReg, u32 yDivisorReg, u32 zDividendReg, u32 cFlagsToSet1, u32 cFlagsToSet2)
 {
 
-	if ((yDivisorReg & 0x7F800000) == 0)
+	if ((yDivisorReg & 0x7F800000u) == 0)
 	{
-		_ContVal_ |= ((zDividendReg & 0x7F800000) == 0) ? cFlagsToSet2 : cFlagsToSet1;
+		_ContVal_ |= ((zDividendReg & 0x7F800000u) == 0) ? cFlagsToSet2 : cFlagsToSet1;
 		xReg = ((yDivisorReg ^ zDividendReg) & 0x80000000) | posFmax;
 		return true;
 	}
@@ -136,8 +140,8 @@ bool checkDivideByZero(u32& xReg, u32 yDivisorReg, u32 zDividendReg, u32 cFlagsT
 #define C_cond_S(cond) \
 	{ \
 		FPRreg tempA, tempB; \
-		tempA.UL = _FsValUl_ & comparePrecision; \
-		tempB.UL = _FtValUl_ & comparePrecision; \
+		tempA.UL = FsValUl & comparePrecision; \
+		tempB.UL = FtValUl & comparePrecision; \
 		_ContVal_ = ((tempA.f)cond(tempB.f)) ? \
 		                (_ContVal_ | FPUflagC) : \
 		                (_ContVal_ & ~FPUflagC); \
@@ -146,7 +150,7 @@ bool checkDivideByZero(u32& xReg, u32 yDivisorReg, u32 zDividendReg, u32 cFlagsT
 // Used for Comparing; This compares if the floats are exactly the same.
 #define C_cond_S(cond) \
 	{ \
-		_ContVal_ = (fpuDouble(_FsValUl_) cond fpuDouble(_FtValUl_)) ? \
+		_ContVal_ = (fpuDouble(FsValUl) cond fpuDouble(FtValUl)) ? \
 		                (_ContVal_ | FPUflagC) : \
 		                (_ContVal_ & ~FPUflagC); \
 	}
@@ -154,16 +158,16 @@ bool checkDivideByZero(u32& xReg, u32 yDivisorReg, u32 zDividendReg, u32 cFlagsT
 
 // Conditional Branch
 #define BC1(cond) \
-	if ((_ContVal_ & FPUflagC) cond 0) \
+	if (cond) \
 	{ \
-		intDoBranch(_BranchTarget_); \
+		intDoBranch(MIPS_BranchTarget); \
 	}
 
 // Conditional Branch
 #define BC1L(cond) \
-	if ((_ContVal_ & FPUflagC) cond 0) \
+	if (cond) \
 	{ \
-		intDoBranch(_BranchTarget_); \
+		intDoBranch(MIPS_BranchTarget); \
 	} \
 	else \
 		cpuRegs.pc += 4;
@@ -183,14 +187,14 @@ namespace R5900
 
 				float fpuDouble(u32 f)
 				{
-					switch (f & 0x7f800000)
+					switch (f & 0x7f800000u)
 					{
 						case 0x0:
 							f &= 0x80000000;
 							return *(float*)&f;
 							break;
-						case 0x7f800000:
-							f = (f & 0x80000000) | 0x7f7fffff;
+						case 0x7f800000u:
+							f = (f & 0x80000000) | 0x7f7fffffu;
 							return *(float*)&f;
 							break;
 						default:
@@ -201,44 +205,48 @@ namespace R5900
 
 				void ABS_S()
 				{
-					_FdValUl_ = _FsValUl_ & 0x7fffffff;
+					FdValUl = FsValUl & 0x7fffffffu;
 					clearFPUFlags(FPUflagO | FPUflagU);
 				}
 
 				void ADD_S()
 				{
-					_FdValf_ = fpuDouble(_FsValUl_) + fpuDouble(_FtValUl_);
-					if (checkOverflow(_FdValUl_, FPUflagO | FPUflagSO))
+					FdValf = fpuDouble(FsValUl) + fpuDouble(FtValUl);
+					if (checkOverflow(FdValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FdValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FdValUl, FPUflagU | FPUflagSU);
 				}
 
 				void ADDA_S()
 				{
-					_FAValf_ = fpuDouble(_FsValUl_) + fpuDouble(_FtValUl_);
-					if (checkOverflow(_FAValUl_, FPUflagO | FPUflagSO))
+					FAValf = fpuDouble(FsValUl) + fpuDouble(FtValUl);
+					if (checkOverflow(FAValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FAValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FAValUl, FPUflagU | FPUflagSU);
 				}
 
 				void BC1F()
 				{
-					BC1(==);
+					BC1((_ContVal_ & FPUflagC) == 0);
 				}
 
 				void BC1FL()
 				{
-					BC1L(==); // Equal to 0
+					BC1L((_ContVal_ & FPUflagC) == 0); // Equal to 0
 				}
 
 				void BC1T()
 				{
-					BC1(!=);
+					BC1((_ContVal_ & FPUflagC) != 0);
 				}
 
 				void BC1TL()
 				{
-					BC1L(!=); // different from 0
+					BC1L((_ContVal_ & FPUflagC) != 0); // different from 0
 				}
 
 				void C_EQ()
@@ -263,53 +271,67 @@ namespace R5900
 
 				void CFC1()
 				{
-					if (!_Rt_)
+					if (!MIPS_Rt)
+					{
 						return;
+					}
 
 					if (_Fs_ == 31)
-						cpuRegs.GPR.r[_Rt_].SD[0] = (s32)fpuRegs.fprc[31]; // force sign extension to 64 bit
+					{
+						cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)fpuRegs.fprc[31]; // force sign extension to 64 bit
+					}
 					else if (_Fs_ == 0)
-						cpuRegs.GPR.r[_Rt_].SD[0] = 0x2E00;
+					{
+						cpuRegs.GPR.r[MIPS_Rt].SD[0] = 0x2E00;
+					}
 					else
-						cpuRegs.GPR.r[_Rt_].SD[0] = 0;
+					{
+						cpuRegs.GPR.r[MIPS_Rt].SD[0] = 0;
+					}
 				}
 
 				void CTC1()
 				{
 					if (_Fs_ != 31)
+					{
 						return;
-					fpuRegs.fprc[_Fs_] = cpuRegs.GPR.r[_Rt_].UL[0];
+					}
+					fpuRegs.fprc[_Fs_] = cpuRegs.GPR.r[MIPS_Rt].UL[0];
 				}
 
 				void CVT_S()
 				{
-					_FdValf_ = (float)_FsValSl_;
+					FdValf = (float)FsValSl;
 				}
 
 				void CVT_W()
 				{
-					if ((_FsValUl_ & 0x7F800000) <= 0x4E800000)
+					if ((FsValUl & 0x7F800000u) <= 0x4E800000)
 					{
-						_FdValSl_ = (s32)_FsValf_;
+						FdValSl = (s32)FsValf;
 					}
-					else if ((_FsValUl_ & 0x80000000) == 0)
+					else if ((FsValUl & 0x80000000) == 0)
 					{
-						_FdValUl_ = 0x7fffffff;
+						FdValUl = 0x7fffffffu;
 					}
 					else
 					{
-						_FdValUl_ = 0x80000000;
+						FdValUl = 0x80000000;
 					}
 				}
 
 				void DIV_S()
 				{
-					if (checkDivideByZero(_FdValUl_, _FtValUl_, _FsValUl_, FPUflagD | FPUflagSD, FPUflagI | FPUflagSI))
+					if (checkDivideByZero(FdValUl, FtValUl, FsValUl, FPUflagD | FPUflagSD, FPUflagI | FPUflagSI))
+					{
 						return;
-					_FdValf_ = fpuDouble(_FsValUl_) / fpuDouble(_FtValUl_);
-					if (checkOverflow(_FdValUl_, 0))
+					}
+					FdValf = fpuDouble(FsValUl) / fpuDouble(FtValUl);
+					if (checkOverflow(FdValUl, 0))
+					{
 						return;
-					checkUnderflow(_FdValUl_, 0);
+					}
+					checkUnderflow(FdValUl, 0);
 				}
 
 				/*	The Instruction Set manual has an overly complicated way of
@@ -319,87 +341,101 @@ namespace R5900
 				void MADD_S()
 				{
 					FPRreg temp;
-					temp.f = fpuDouble(_FsValUl_) * fpuDouble(_FtValUl_);
-					_FdValf_ = fpuDouble(_FAValUl_) + fpuDouble(temp.UL);
-					if (checkOverflow(_FdValUl_, FPUflagO | FPUflagSO))
+					temp.f = fpuDouble(FsValUl) * fpuDouble(FtValUl);
+					FdValf = fpuDouble(FAValUl) + fpuDouble(temp.UL);
+					if (checkOverflow(FdValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FdValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FdValUl, FPUflagU | FPUflagSU);
 				}
 
 				void MADDA_S()
 				{
-					_FAValf_ += fpuDouble(_FsValUl_) * fpuDouble(_FtValUl_);
-					if (checkOverflow(_FAValUl_, FPUflagO | FPUflagSO))
+					FAValf += fpuDouble(FsValUl) * fpuDouble(FtValUl);
+					if (checkOverflow(FAValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FAValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FAValUl, FPUflagU | FPUflagSU);
 				}
 
 				void MAX_S()
 				{
-					_FdValUl_ = fp_max(_FsValUl_, _FtValUl_);
+					FdValUl = fp_max(FsValUl, FtValUl);
 					clearFPUFlags(FPUflagO | FPUflagU);
 				}
 
 				void MFC1()
 				{
-					if (!_Rt_)
+					if (!MIPS_Rt)
+					{
 						return;
-					cpuRegs.GPR.r[_Rt_].SD[0] = _FsValSl_; // sign extension into 64bit
+					}
+					cpuRegs.GPR.r[MIPS_Rt].SD[0] = FsValSl; // sign extension into 64bit
 				}
 
 				void MIN_S()
 				{
-					_FdValUl_ = fp_min(_FsValUl_, _FtValUl_);
+					FdValUl = fp_min(FsValUl, FtValUl);
 					clearFPUFlags(FPUflagO | FPUflagU);
 				}
 
 				void MOV_S()
 				{
-					_FdValUl_ = _FsValUl_;
+					FdValUl = FsValUl;
 				}
 
 				void MSUB_S()
 				{
 					FPRreg temp;
-					temp.f = fpuDouble(_FsValUl_) * fpuDouble(_FtValUl_);
-					_FdValf_ = fpuDouble(_FAValUl_) - fpuDouble(temp.UL);
-					if (checkOverflow(_FdValUl_, FPUflagO | FPUflagSO))
+					temp.f = fpuDouble(FsValUl) * fpuDouble(FtValUl);
+					FdValf = fpuDouble(FAValUl) - fpuDouble(temp.UL);
+					if (checkOverflow(FdValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FdValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FdValUl, FPUflagU | FPUflagSU);
 				}
 
 				void MSUBA_S()
 				{
-					_FAValf_ -= fpuDouble(_FsValUl_) * fpuDouble(_FtValUl_);
-					if (checkOverflow(_FAValUl_, FPUflagO | FPUflagSO))
+					FAValf -= fpuDouble(FsValUl) * fpuDouble(FtValUl);
+					if (checkOverflow(FAValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FAValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FAValUl, FPUflagU | FPUflagSU);
 				}
 
 				void MTC1()
 				{
-					_FsValUl_ = cpuRegs.GPR.r[_Rt_].UL[0];
+					FsValUl = cpuRegs.GPR.r[MIPS_Rt].UL[0];
 				}
 
 				void MUL_S()
 				{
-					_FdValf_ = fpuDouble(_FsValUl_) * fpuDouble(_FtValUl_);
-					if (checkOverflow(_FdValUl_, FPUflagO | FPUflagSO))
+					FdValf = fpuDouble(FsValUl) * fpuDouble(FtValUl);
+					if (checkOverflow(FdValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FdValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FdValUl, FPUflagU | FPUflagSU);
 				}
 
 				void MULA_S()
 				{
-					_FAValf_ = fpuDouble(_FsValUl_) * fpuDouble(_FtValUl_);
-					if (checkOverflow(_FAValUl_, FPUflagO | FPUflagSO))
+					FAValf = fpuDouble(FsValUl) * fpuDouble(FtValUl);
+					if (checkOverflow(FAValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FAValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FAValUl, FPUflagU | FPUflagSU);
 				}
 
 				void NEG_S()
 				{
-					_FdValUl_ = (_FsValUl_ ^ 0x80000000);
+					FdValUl = (FsValUl ^ 0x80000000);
 					clearFPUFlags(FPUflagO | FPUflagU);
 				}
 
@@ -408,57 +444,67 @@ namespace R5900
 					FPRreg temp;
 					clearFPUFlags(FPUflagD | FPUflagI);
 
-					if ((_FtValUl_ & 0x7F800000) == 0)
+					if ((FtValUl & 0x7F800000u) == 0)
 					{ // Ft is zero (Denormals are Zero)
 						_ContVal_ |= FPUflagD | FPUflagSD;
-						_FdValUl_ = (_FtValUl_ & 0x80000000) | posFmax;
+						FdValUl = (FtValUl & 0x80000000) | posFmax;
 						return;
 					}
-					else if (_FtValUl_ & 0x80000000)
+					else if (FtValUl & 0x80000000)
 					{ // Ft is negative
 						_ContVal_ |= FPUflagI | FPUflagSI;
-						temp.f = sqrt(fabs(fpuDouble(_FtValUl_)));
-						_FdValf_ = fpuDouble(_FsValUl_) / fpuDouble(temp.UL);
+						temp.f = sqrt(fabs(fpuDouble(FtValUl)));
+						FdValf = fpuDouble(FsValUl) / fpuDouble(temp.UL);
 					}
 					else
 					{
-						_FdValf_ = fpuDouble(_FsValUl_) / sqrt(fpuDouble(_FtValUl_));
+						FdValf = fpuDouble(FsValUl) / sqrt(fpuDouble(FtValUl));
 					} // Ft is positive and not zero
 
-					if (checkOverflow(_FdValUl_, 0))
+					if (checkOverflow(FdValUl, 0))
+					{
 						return;
-					checkUnderflow(_FdValUl_, 0);
+					}
+					checkUnderflow(FdValUl, 0);
 				}
 
 				void SQRT_S()
 				{
 					clearFPUFlags(FPUflagI | FPUflagD);
 
-					if ((_FtValUl_ & 0x7F800000) == 0) // If Ft = +/-0
-						_FdValUl_ = _FtValUl_ & 0x80000000; // result is 0
-					else if (_FtValUl_ & 0x80000000)
+					if ((FtValUl & 0x7F800000u) == 0) // If Ft = +/-0
+					{
+						FdValUl = FtValUl & 0x80000000; // result is 0
+					}
+					else if (FtValUl & 0x80000000)
 					{ // If Ft is Negative
 						_ContVal_ |= FPUflagI | FPUflagSI;
-						_FdValf_ = sqrt(fabs(fpuDouble(_FtValUl_)));
+						FdValf = sqrt(fabs(fpuDouble(FtValUl)));
 					}
 					else
-						_FdValf_ = sqrt(fpuDouble(_FtValUl_)); // If Ft is Positive
+					{
+						FdValf = sqrt(fpuDouble(FtValUl)); // If Ft is Positive
+					}
 				}
 
 				void SUB_S()
 				{
-					_FdValf_ = fpuDouble(_FsValUl_) - fpuDouble(_FtValUl_);
-					if (checkOverflow(_FdValUl_, FPUflagO | FPUflagSO))
+					FdValf = fpuDouble(FsValUl) - fpuDouble(FtValUl);
+					if (checkOverflow(FdValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FdValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FdValUl, FPUflagU | FPUflagSU);
 				}
 
 				void SUBA_S()
 				{
-					_FAValf_ = fpuDouble(_FsValUl_) - fpuDouble(_FtValUl_);
-					if (checkOverflow(_FAValUl_, FPUflagO | FPUflagSO))
+					FAValf = fpuDouble(FsValUl) - fpuDouble(FtValUl);
+					if (checkOverflow(FAValUl, FPUflagO | FPUflagSO))
+					{
 						return;
-					checkUnderflow(_FAValUl_, FPUflagU | FPUflagSU);
+					}
+					checkUnderflow(FAValUl, FPUflagU | FPUflagSU);
 				}
 
 			} // End Namespace COP1
@@ -472,25 +518,25 @@ namespace R5900
 			void LWC1()
 			{
 				u32 addr;
-				addr = cpuRegs.GPR.r[_Rs_].UL[0] + (s16)(cpuRegs.code & 0xffff); // force sign extension to 32bit
-				if (addr & 0x00000003)
+				addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + (s16)(cpuRegs.code & 0xffffu); // force sign extension to 32bit
+				if (addr & 0x00000003u)
 				{
 					Console.Error("FPU (LWC1 Opcode): Invalid Unaligned Memory Address");
 					return;
 				} // Should signal an exception?
-				fpuRegs.fpr[_Rt_].UL = memRead32(addr);
+				fpuRegs.fpr[MIPS_Rt].UL = memRead32(addr);
 			}
 
 			void SWC1()
 			{
 				u32 addr;
-				addr = cpuRegs.GPR.r[_Rs_].UL[0] + (s16)(cpuRegs.code & 0xffff); // force sign extension to 32bit
-				if (addr & 0x00000003)
+				addr = cpuRegs.GPR.r[MIPS_Rs].UL[0] + (s16)(cpuRegs.code & 0xffffu); // force sign extension to 32bit
+				if (addr & 0x00000003u)
 				{
 					Console.Error("FPU (SWC1 Opcode): Invalid Unaligned Memory Address");
 					return;
 				} // Should signal an exception?
-				memWrite32(addr, fpuRegs.fpr[_Rt_].UL);
+				memWrite32(addr, fpuRegs.fpr[MIPS_Rt].UL);
 			}
 
 		} // namespace OpcodeImpl

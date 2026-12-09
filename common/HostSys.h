@@ -111,7 +111,7 @@ namespace HostSys
 	/// Flushes the instruction cache on the host for the specified range.
 	/// Only needed on ARM64, X86 has coherent D/I cache.
 #ifdef ARCH_X86
-	[[maybe_unused]] PCSX2_FORCE_INLINE static void FlushInstructionCache(void* address, u32 size) {}
+	[[maybe_unused]] PCSX2_FORCE_INLINE static void FlushInstructionCache(void*, u32) {}
 #else
 	void FlushInstructionCache(void* address, u32 size);
 #endif
@@ -125,7 +125,7 @@ namespace HostSys
 
 namespace PageFaultHandler
 {
-	enum class HandlerResult
+	enum class HandlerResult : u8
 	{
 		ContinueExecution,
 		ExecuteNextHandler,

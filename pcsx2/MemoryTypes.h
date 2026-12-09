@@ -16,8 +16,8 @@ namespace Ps2MemSize
 	static constexpr u32 Scratch = Size16KiB;
 
 	static constexpr u32 IopRam = Size1MiB * 2; // 2MB main ram on the IOP.
-	static constexpr u32 ExtraIopRam = Size1MiB * 6; // 2MB main ram on the IOP.
-	static constexpr u32 TotalIopRam = Size8MiB; // 2MB main ram on the IOP.
+	static constexpr u32 ExtraIopRam = Size1MiB * 6;
+	static constexpr u32 TotalIopRam = IopRam + ExtraIopRam;
 	static constexpr u32 IopHardware = Size64KiB;
 
 	static constexpr u32 GSregs = 0x00002000; // 8k for the GS registers and stuff.
@@ -53,7 +53,8 @@ struct EEVM_MemoryAllocMess
 // Needs to fit within IOPmemSize of Memory.h
 struct IopVM_MemoryAllocMess
 {
-	u8 Main[Ps2MemSize::TotalRam]; // Main memory
+	// Keep unaligned native word loads at the last guest byte inside Main and P page-aligned.
+	u8 Main[Ps2MemSize::TotalIopRam + PageAlignmentSize];
 	u8 P[Size64KiB]; // I really have no idea what this is... --air
 	u8 Sif[0x100]; // a few special SIF/SBUS registers (likely not needed)
 };

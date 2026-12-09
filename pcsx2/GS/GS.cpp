@@ -152,7 +152,9 @@ static bool OpenGSDevice(GSRendererType renderer, bool clear_state_on_fail, bool
 	{
 		okay = ImGuiManager::Initialize();
 		if (!okay)
+		{
 			Console.Error("Failed to initialize ImGuiManager");
+		}
 	}
 	else
 	{
@@ -169,9 +171,13 @@ static bool OpenGSDevice(GSRendererType renderer, bool clear_state_on_fail, bool
 	}
 
 	if (!g_gs_device->SetGPUTimingEnabled(true))
+	{
 		GSConfig.OsdShowGPU = false;
+	}
 	if (GSConfig.OsdShowGPUStats && !g_gs_device->SetGPUPipelineStatisticsEnabled(true))
+	{
 		GSConfig.OsdShowGPUStats = false;
+	}
 
 	Console.WriteLn(Color_StrongGreen, "%s Graphics Driver Info:", GSDevice::RenderAPIToString(new_api));
 	Console.WriteLn(g_gs_device->GetDriverInfo());
@@ -182,7 +188,9 @@ static bool OpenGSDevice(GSRendererType renderer, bool clear_state_on_fail, bool
 static void CloseGSDevice(bool clear_state)
 {
 	if (!g_gs_device)
+	{
 		return;
+	}
 
 	ImGuiManager::Shutdown(clear_state);
 	g_gs_device->Destroy();
@@ -196,7 +204,9 @@ static void GSClampUpscaleMultiplier(Pcsx2Config::GSOptions& config)
 	{
 		// Shouldn't happen, but just in case.
 		if (config.UpscaleMultiplier < 0.0f)
+		{
 			config.UpscaleMultiplier = 0.0f;
+		}
 		return;
 	}
 
@@ -315,7 +325,9 @@ bool GSreopen(bool recreate_device, bool recreate_renderer, GSRendererType new_r
 			CloseGSDevice(false);
 
 			if (old_config.has_value())
+			{
 				GSConfig = *old_config.value();
+			}
 
 			if (!OpenGSDevice(GSConfig.Renderer, false, recreate_window, vsync_mode, allow_present_throttle))
 			{
@@ -335,11 +347,15 @@ bool GSreopen(bool recreate_device, bool recreate_renderer, GSRendererType new_r
 		}
 
 		if (g_gs_renderer->Defrost(&fd) != 0)
+		{
 			return false;
+		}
 	}
 
 	if (!capture_filename.empty())
+	{
 		g_gs_renderer->BeginCapture(std::move(capture_filename), capture_size);
+	}
 
 	return true;
 }
@@ -350,14 +366,18 @@ bool GSopen(const Pcsx2Config::GSOptions& config, GSRendererType renderer, u8* b
 	GSConfig = config;
 
 	if (renderer == GSRendererType::Auto)
+	{
 		renderer = GSUtil::GetPreferredRenderer();
+	}
 
 	bool res = OpenGSDevice(renderer, true, false, vsync_mode, allow_present_throttle);
 	if (res)
 	{
 		res = OpenGSRenderer(renderer, basemem);
 		if (!res)
+		{
 			CloseGSDevice(true);
+		}
 	}
 
 	if (!res)
@@ -375,7 +395,9 @@ bool GSopen(const Pcsx2Config::GSOptions& config, GSRendererType renderer, u8* b
 void GSclose()
 {
 	if (GSCapture::IsCapturing())
+	{
 		GSCapture::EndCapture();
+	}
 
 	CloseGSRenderer();
 	CloseGSDevice(true);
@@ -497,7 +519,9 @@ int GSfreeze(FreezeAction mode, freezeData* data)
 		// Dump audio frames in video capture if it's been started, otherwise we get
 		// a buildup of audio frames from the CPU thread.
 		if (GSCapture::IsCapturing())
+		{
 			GSCapture::Flush();
+		}
 
 		return g_gs_renderer->Defrost(data);
 	}
@@ -506,25 +530,33 @@ int GSfreeze(FreezeAction mode, freezeData* data)
 void GSQueueSnapshot(const std::string& path, u32 gsdump_frames)
 {
 	if (g_gs_renderer)
+	{
 		g_gs_renderer->QueueSnapshot(path, gsdump_frames);
+	}
 }
 
 void GSStopGSDump()
 {
 	if (g_gs_renderer)
+	{
 		g_gs_renderer->StopGSDump();
+	}
 }
 
 void GSStartSavingMetrics(u32 seconds)
 {
 	if (g_gs_renderer)
+	{
 		g_gs_renderer->StartSavingMetrics(seconds);
+	}
 }
 
 void GSDumpSavedMetrics()
 {
 	if (g_gs_renderer)
+	{
 		g_gs_renderer->DumpSavedMetrics();
+	}
 }
 
 bool GSIsSavingMetrics()
@@ -535,21 +567,29 @@ bool GSIsSavingMetrics()
 bool GSBeginCapture(std::string filename)
 {
 	if (g_gs_renderer)
+	{
 		return g_gs_renderer->BeginCapture(std::move(filename));
+	}
 	else
+	{
 		return false;
+	}
 }
 
 void GSEndCapture()
 {
 	if (g_gs_renderer)
+	{
 		g_gs_renderer->EndCapture();
+	}
 }
 
 void GSToggleVideoCapture()
 {
 	if (!g_gs_renderer)
+	{
 		return;
+	}
 
 	if (GSCapture::IsCapturing())
 	{
@@ -580,10 +620,14 @@ void GSThrottlePresentation()
 void GSGameChanged()
 {
 	if (GSIsHardwareRenderer())
+	{
 		GSTextureReplacements::GameChanged();
+	}
 
 	if (!VMManager::HasValidVM() && GSCapture::IsCapturing())
+	{
 		GSCapture::EndCapture();
+	}
 }
 
 bool GSHasDisplayWindow()
@@ -629,7 +673,9 @@ void GSResetStats()
 bool GSWantsExclusiveFullscreen()
 {
 	if (!g_gs_device || !g_gs_device->SupportsExclusiveFullscreen())
+	{
 		return false;
+	}
 
 	u32 width, height;
 	float refresh_rate;
@@ -639,13 +685,19 @@ bool GSWantsExclusiveFullscreen()
 std::optional<float> GSGetHostRefreshRate()
 {
 	if (!g_gs_device)
+	{
 		return std::nullopt;
+	}
 
 	const float surface_refresh_rate = g_gs_device->GetWindowInfo().surface_refresh_rate;
 	if (surface_refresh_rate == 0.0f)
+	{
 		return std::nullopt;
+	}
 	else
+	{
 		return surface_refresh_rate;
+	}
 }
 
 std::vector<GSAdapterInfo> GSGetAdapterInfo(GSRendererType renderer)
@@ -659,7 +711,9 @@ std::vector<GSAdapterInfo> GSGetAdapterInfo(GSRendererType renderer)
 		{
 			const wil::com_ptr_nothrow<IDXGIFactory5> factory = D3D::CreateFactory(false);
 			if (factory)
+			{
 				ret = D3D::GetAdapterInfo(factory.get());
+			}
 		}
 		break;
 #endif
@@ -843,8 +897,8 @@ void GSgetMemoryStats(SmallStringBase& info)
 	}
 	if (const auto& budget = g_texture_cache->GetHashCacheBudget())
 	{
-		info.append_format(" | Host texture cache: {}/{} MB", format_precision(get_MB(g_texture_cache->GetTotalHashCacheMemoryUsage())),
-			format_precision(get_MB(*budget)));
+		info.append_format(" | Host texture cache: {}/{} MB", format_precision(get_MB(static_cast<double>(g_texture_cache->GetTotalHashCacheMemoryUsage()))),
+			format_precision(get_MB(static_cast<double>(*budget))));
 	}
 }
 
@@ -867,22 +921,32 @@ void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config)
 	Pcsx2Config::GSOptions old_config(std::move(GSConfig));
 	GSConfig = new_config;
 	if (!g_gs_renderer)
+	{
 		return;
+	}
 	if (old_config.GuestTexturePort && !GSConfig.GuestTexturePort)
+	{
 		g_gs_renderer->DiscardPrivateTexture();
+	}
 
 	// Handle OSD scale changes by pushing a window resize through.
 	if (new_config.OsdScale != old_config.OsdScale)
+	{
 		ImGuiManager::RequestScaleUpdate();
+	}
 
 	if (new_config.OsdFontPath != old_config.OsdFontPath)
+	{
 		ImGuiManager::ReloadFonts();
+	}
 
 	// Options which need a full teardown/recreate.
 	if (!GSConfig.RestartOptionsAreEqual(old_config))
 	{
 		if (!GSreopen(true, true, GSConfig.Renderer, &old_config))
+		{
 			pxFailRel("Failed to do full GS reopen");
+		}
 		return;
 	}
 
@@ -894,7 +958,9 @@ void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config)
 		GSConfig.SWExtraThreadsHeight != old_config.SWExtraThreadsHeight)
 	{
 		if (!GSreopen(false, true, GSConfig.Renderer, &old_config))
+		{
 			pxFailRel("Failed to do quick GS reopen");
+		}
 
 		return;
 	}
@@ -928,7 +994,9 @@ void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config)
 		GSConfig.UserHacks_TargetPageRearranging != old_config.UserHacks_TargetPageRearranging)
 	{
 		if (GSConfig.UserHacks_ReadTCOnClose)
+		{
 			g_gs_renderer->ReadbackTextureCache();
+		}
 		g_gs_renderer->PurgeTextureCache(true, true, true);
 		g_gs_device->ClearCurrent();
 		g_gs_device->PurgePool();
@@ -936,11 +1004,15 @@ void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config)
 
 	// clear out the sampler cache when AF options change, since the anisotropy gets baked into them
 	if (GSConfig.MaxAnisotropy != old_config.MaxAnisotropy)
+	{
 		g_gs_device->ClearSamplerCache();
+	}
 
 	// texture dumping/replacement options
 	if (GSIsHardwareRenderer())
+	{
 		GSTextureReplacements::UpdateConfig(old_config);
+	}
 
 	// clear the hash texture cache since we might have replacements now
 	// also clear it when dumping changes, since we want to dump everything being used
@@ -953,20 +1025,26 @@ void GSUpdateConfig(const Pcsx2Config::GSOptions& new_config)
 	if (GSConfig.OsdShowGPU && !old_config.OsdShowGPU)
 	{
 		if (!g_gs_device->SetGPUTimingEnabled(true))
+		{
 			GSConfig.OsdShowGPU = false;
+		}
 	}
 
 	if (GSConfig.OsdShowGPUStats != old_config.OsdShowGPUStats)
 	{
 		if (!g_gs_device->SetGPUPipelineStatisticsEnabled(GSConfig.OsdShowGPUStats))
+		{
 			GSConfig.OsdShowGPUStats = false;
+		}
 	}
 }
 
 void GSSetSoftwareRendering(bool software_renderer, GSInterlaceMode new_interlace)
 {
 	if (!g_gs_renderer)
+	{
 		return;
+	}
 
 	GSConfig.InterlaceMode = new_interlace;
 
@@ -976,7 +1054,9 @@ void GSSetSoftwareRendering(bool software_renderer, GSInterlaceMode new_interlac
 		const GSRendererType renderer = (software_renderer ? GSRendererType::SW :
 															 (GSConfig.Renderer == GSRendererType::SW ? GSRendererType::Auto : GSConfig.Renderer));
 		if (!GSreopen(false, true, renderer, std::nullopt))
+		{
 			pxFailRel("Failed to reopen GS for renderer switch.");
+		}
 	}
 }
 
@@ -984,7 +1064,9 @@ bool GSSaveSnapshotToMemory(u32 window_width, u32 window_height, bool apply_aspe
 	u32* width, u32* height, std::vector<u32>* pixels)
 {
 	if (!g_gs_renderer)
+	{
 		return false;
+	}
 
 	return g_gs_renderer->SaveSnapshotToMemory(window_width, window_height, apply_aspect, crop_borders,
 		width, height, pixels);
@@ -1047,7 +1129,9 @@ namespace
 			for (void* const address : placeholders)
 			{
 				if (!address)
+				{
 					continue;
+				}
 
 				if (!VirtualFreeEx(process, address, release_whole_placeholder, MEM_RELEASE))
 				{
@@ -1220,7 +1304,9 @@ void* GSAllocateWrappedMemory(size_t size, size_t repeat)
 	}
 
 	if (ftruncate(s_shm_fd, repeat * size) < 0)
+	{
 		fprintf(stderr, "Failed to reserve memory due to %s\n", strerror(errno));
+	}
 
 	void* fifo = mmap(nullptr, size * repeat, PROT_READ | PROT_WRITE, MAP_SHARED, s_shm_fd, 0);
 
@@ -1229,7 +1315,9 @@ void* GSAllocateWrappedMemory(size_t size, size_t repeat)
 		void* base = (u8*)fifo + size * i;
 		u8* next = (u8*)mmap(base, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, s_shm_fd, 0);
 		if (next != base)
+		{
 			fprintf(stderr, "Fail to mmap contiguous segment\n");
+		}
 	}
 
 	return fifo;
@@ -1240,7 +1328,9 @@ void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
 	pxAssert(s_shm_fd >= 0);
 
 	if (s_shm_fd < 0)
+	{
 		return;
+	}
 
 	munmap(ptr, size * repeat);
 
@@ -1335,7 +1425,9 @@ std::pair<u8, u8> GSGetRGBA8AlphaMinMax(const void* data, u32 width, u32 height,
 static void HotkeyAdjustUpscaleMultiplier(const float delta)
 {
 	if (!g_gs_renderer)
+	{
 		return;
+	}
 
 	if (GSCurrentRenderer == GSRendererType::SW || GSCurrentRenderer == GSRendererType::Null)
 	{
@@ -1425,9 +1517,13 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 		[](s32 pressed) {
 			MTGS::RunOnGSThread([pressed]() {
 				if (pressed > 0)
+				{
 					GSQueueSnapshot(std::string(), std::numeric_limits<u32>::max());
+				}
 				else
+				{
 					GSStopGSDump();
+				}
 			});
 		}},
 	{"GSStartSavingMetricsVariableFrames", TRANSLATE_NOOP("Hotkeys", "Graphics"),
@@ -1435,9 +1531,13 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 		[](s32 pressed) {
 			MTGS::RunOnGSThread([pressed]() {
 				if (pressed > 0)
+				{
 					GSStartSavingMetrics(UINT32_MAX);
+				}
 				else
+				{
 					GSDumpSavedMetrics();
+				}
 			});
 		}},
 	{"GSStartSavingMetricsFixedFrames", TRANSLATE_NOOP("Hotkeys", "Graphics"),
@@ -1445,40 +1545,52 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 		[](s32 pressed) {
 			MTGS::RunOnGSThread([pressed]() {
 				if (pressed > 0 && !GSIsSavingMetrics())
+				{
 					GSStartSavingMetrics(GSConfig.SavedMetricsCaptureSeconds);
+				}
 			});
 		}},
 	{"ToggleSoftwareRendering", TRANSLATE_NOOP("Hotkeys", "Graphics"),
 		TRANSLATE_NOOP("Hotkeys", "Toggle Software Rendering"),
 		[](s32 pressed) {
 			if (!pressed)
+			{
 				MTGS::ToggleSoftwareRendering();
+			}
 		}},
 	{"IncreaseUpscaleMultiplier", TRANSLATE_NOOP("Hotkeys", "Graphics"),
 		TRANSLATE_NOOP("Hotkeys", "Increase Upscale Multiplier"),
 		[](s32 pressed) {
 			if (!pressed)
+			{
 				HotkeyAdjustUpscaleMultiplier(1.0f);
+			}
 		}},
 	{"DecreaseUpscaleMultiplier", TRANSLATE_NOOP("Hotkeys", "Graphics"),
 		TRANSLATE_NOOP("Hotkeys", "Decrease Upscale Multiplier"),
 		[](s32 pressed) {
 			if (!pressed)
+			{
 				HotkeyAdjustUpscaleMultiplier(-1.0f);
+			}
 		}},
 	{"ToggleOSD", TRANSLATE_NOOP("Hotkeys", "Graphics"), TRANSLATE_NOOP("Hotkeys", "Toggle On-Screen Display"),
 		[](s32 pressed) {
 			if (!pressed)
+			{
 				HotkeyToggleOSD();
+			}
 		}},
 	{"CycleAspectRatio", TRANSLATE_NOOP("Hotkeys", "Graphics"), TRANSLATE_NOOP("Hotkeys", "Cycle Aspect Ratio"),
 		[](s32 pressed) {
 			if (pressed)
+			{
 				return;
+			}
 
 			// technically this races, but the worst that'll happen is one frame uses the old AR.
 			EmuConfig.CurrentAspectRatio = static_cast<AspectRatioType>(
-				(static_cast<int>(EmuConfig.CurrentAspectRatio) + 1) % static_cast<int>(AspectRatioType::MaxCount));
+				(static_cast<int>(EmuConfig.CurrentAspectRatio) + 1) % static_cast<int>(NUM_ASPECT_RATIOS));
 			Host::AddKeyedOSDMessage("CycleAspectRatio",
 				fmt::format(TRANSLATE_FS("Hotkeys", "Aspect ratio set to '{}'."),
 					Pcsx2Config::GSOptions::AspectRatioNames[static_cast<int>(EmuConfig.CurrentAspectRatio)]),
@@ -1500,7 +1612,9 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 	{"CycleInterlaceMode", TRANSLATE_NOOP("Hotkeys", "Graphics"), TRANSLATE_NOOP("Hotkeys", "Cycle Deinterlace Mode"),
 		[](s32 pressed) {
 			if (pressed)
+			{
 				return;
+			}
 
 			static constexpr std::array<const char*, static_cast<int>(GSInterlaceMode::Count)> option_names = {{
 				TRANSLATE_NOOP("Hotkeys", "Automatic"),
@@ -1528,7 +1642,9 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 	{"CycleTVShader", TRANSLATE_NOOP("Hotkeys", "Graphics"), TRANSLATE_NOOP("Hotkeys", "Cycle TV Shader"),
 		[](s32 pressed) {
 			if (pressed)
+			{
 				return;
+			}
 
 			static constexpr std::array<const char*, 8> option_names = {{
 				TRANSLATE_NOOP("Hotkeys", "None (Default)"),
@@ -1553,7 +1669,9 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 	{"CycleBlendingAccuracy", TRANSLATE_NOOP("Hotkeys", "Graphics"), TRANSLATE_NOOP("Hotkeys", "Cycle Blending Accuracy"),
 		[](s32 pressed) {
 			if (pressed)
+			{
 				return;
+			}
 
 			static constexpr std::array<const char*, static_cast<u8>(AccBlendLevel::MaxCount)> s_blending_option_names = {{
 				TRANSLATE_NOOP("Hotkeys_BlendAcc", "Minimum"),
@@ -1616,7 +1734,9 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 						TRANSLATE_STR("Hotkeys", "Reloading texture replacements..."), Host::OSD_INFO_DURATION);
 					MTGS::RunOnGSThread([]() {
 						if (!g_gs_renderer)
+						{
 							return;
+						}
 
 						GSTextureReplacements::ReloadReplacementMap();
 						g_gs_renderer->PurgeTextureCache(true, false, true);

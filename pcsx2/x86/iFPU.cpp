@@ -50,20 +50,20 @@ namespace R5900
 //------------------------------------------------------------------
 // Helper Macros
 //------------------------------------------------------------------
-#define _Ft_ _Rt_
-#define _Fs_ _Rd_
-#define _Fd_ _Sa_
+#define FpuFt MIPS_Rt
+#define FpuFs MIPS_Rd
+#define FpuFd MIPS_Sa
 
 // FCR31 Flags
-#define FPUflagC 0x00800000
-#define FPUflagI 0x00020000
-#define FPUflagD 0x00010000
-#define FPUflagO 0x00008000
-#define FPUflagU 0x00004000
-#define FPUflagSI 0x00000040
-#define FPUflagSD 0x00000020
-#define FPUflagSO 0x00000010
-#define FPUflagSU 0x00000008
+#define FPUflagC 0x00800000u
+#define FPUflagI 0x00020000u
+#define FPUflagD 0x00010000u
+#define FPUflagO 0x00008000u
+#define FPUflagU 0x00004000u
+#define FPUflagSI 0x00000040u
+#define FPUflagSD 0x00000020u
+#define FPUflagSO 0x00000010u
+#define FPUflagSU 0x00000008u
 
 // Add/Sub opcodes produce the same results as the ps2
 #define FPU_CORRECT_ADD_SUB 1
@@ -108,12 +108,14 @@ namespace R5900
 				//------------------------------------------------------------------
 				void recCFC1(void)
 				{
-					if (!_Rt_)
+					if (!MIPS_Rt)
+					{
 						return;
+					}
 					EE::Profiler.EmitOp(eeOpcode::CFC1);
 
-					const int regt = _allocX86reg(X86TYPE_GPR, _Rt_, MODE_WRITE);
-					if (_Fs_ >= 16)
+					const int regt = _allocX86reg(X86TYPE_GPR, MIPS_Rt, MODE_WRITE);
+					if (FpuFs >= 16)
 					{
 						xMOV(xRegister32(regt), ptr32[&fpuRegs.fprc[31]]);
 						xAND(xRegister32(regt), 0x0083c078); //remove always-zero bits
@@ -128,32 +130,37 @@ namespace R5900
 
 				void recCTC1()
 				{
-					if (_Fs_ != 31)
+					if (FpuFs != 31)
+					{
 						return;
+					}
 					EE::Profiler.EmitOp(eeOpcode::CTC1);
 
-					if (GPR_IS_CONST1(_Rt_))
+					if (GPR_IS_CONST1(MIPS_Rt))
 					{
-						xMOV(ptr32[&fpuRegs.fprc[_Fs_]], g_cpuConstRegs[_Rt_].UL[0]);
+						xMOV(ptr32[&fpuRegs.fprc[FpuFs]], g_cpuConstRegs[MIPS_Rt].UL[0]);
 					}
 					else
 					{
-						int mmreg = _checkXMMreg(XMMTYPE_GPRREG, _Rt_, MODE_READ);
+						int mmreg = _checkXMMreg(XMMTYPE_GPRREG, MIPS_Rt, MODE_READ);
 
 						if (mmreg >= 0)
 						{
-							xMOVSS(ptr[&fpuRegs.fprc[_Fs_]], xRegisterSSE(mmreg));
-						}
-						else if ((mmreg = _checkX86reg(X86TYPE_GPR, _Rt_, MODE_READ)) >= 0)
-						{
-							xMOV(ptr32[&fpuRegs.fprc[_Fs_]], xRegister32(mmreg));
+							xMOVSS(ptr[&fpuRegs.fprc[FpuFs]], xRegisterSSE(mmreg));
 						}
 						else
 						{
-							_deleteGPRtoXMMreg(_Rt_, 1);
-
-							xMOV(eax, ptr[&cpuRegs.GPR.r[_Rt_].UL[0]]);
-							xMOV(ptr[&fpuRegs.fprc[_Fs_]], eax);
+							mmreg = _checkX86reg(X86TYPE_GPR, MIPS_Rt, MODE_READ);
+							if (mmreg >= 0)
+							{
+								xMOV(ptr32[&fpuRegs.fprc[FpuFs]], xRegister32(mmreg));
+							}
+							else
+							{
+								_deleteGPRtoXMMreg(MIPS_Rt, 1);
+								xMOV(eax, ptr[&cpuRegs.GPR.r[MIPS_Rt].UL[0]]);
+								xMOV(ptr[&fpuRegs.fprc[FpuFs]], eax);
+							}
 						}
 					}
 				}
@@ -166,17 +173,19 @@ namespace R5900
 
 				void recMFC1()
 				{
-					if (!_Rt_)
+					if (!MIPS_Rt)
+					{
 						return;
+					}
 
 					EE::Profiler.EmitOp(eeOpcode::MFC1);
 
-					const int xmmregt = _allocIfUsedGPRtoXMM(_Rt_, MODE_READ | MODE_WRITE);
-					const int regs = _allocIfUsedFPUtoXMM(_Fs_, MODE_READ);
+					const int xmmregt = _allocIfUsedGPRtoXMM(MIPS_Rt, MODE_READ | MODE_WRITE);
+					const int regs = _allocIfUsedFPUtoXMM(FpuFs, MODE_READ);
 					if (regs >= 0 && xmmregt >= 0)
 					{
 						// if we're in xmm, we shouldn't be const
-						pxAssert(!GPR_IS_CONST1(_Rt_));
+						pxAssert(!GPR_IS_CONST1(MIPS_Rt));
 
 						// both in xmm, sign extend and insert lower bits
 						const int temp = _allocTempXMMreg(XMMT_FPS);
@@ -188,10 +197,10 @@ namespace R5900
 					}
 
 					// storing to a gpr..
-					const int regt = _allocX86reg(X86TYPE_GPR, _Rt_, MODE_WRITE);
+					const int regt = _allocX86reg(X86TYPE_GPR, MIPS_Rt, MODE_WRITE);
 
 					// shouldn't be const after we're writing.
-					pxAssert(!GPR_IS_CONST1(_Rt_));
+					pxAssert(!GPR_IS_CONST1(MIPS_Rt));
 
 					if (regs >= 0)
 					{
@@ -202,7 +211,7 @@ namespace R5900
 					else
 					{
 						// mem -> gpr
-						xMOVSX(xRegister64(regt), ptr32[&fpuRegs.fpr[_Fs_].UL]);
+						xMOVSX(xRegister64(regt), ptr32[&fpuRegs.fpr[FpuFs].UL]);
 					}
 				}
 
@@ -215,54 +224,58 @@ namespace R5900
 				void recMTC1()
 				{
 					EE::Profiler.EmitOp(eeOpcode::MTC1);
-					if (GPR_IS_CONST1(_Rt_))
+					if (GPR_IS_CONST1(MIPS_Rt))
 					{
-						const int xmmreg = _allocIfUsedFPUtoXMM(_Fs_, MODE_WRITE);
+						const int xmmreg = _allocIfUsedFPUtoXMM(FpuFs, MODE_WRITE);
 						if (xmmreg >= 0)
 						{
 							// common case: mtc1 zero, fnn
-							if (g_cpuConstRegs[_Rt_].UL[0] == 0)
+							if (g_cpuConstRegs[MIPS_Rt].UL[0] == 0)
 							{
 								xPXOR(xRegisterSSE(xmmreg), xRegisterSSE(xmmreg));
 							}
 							else
 							{
 								// may as well flush the constant register, since we're needing it in a gpr anyway
-								const int x86reg = _allocX86reg(X86TYPE_GPR, _Rt_, MODE_READ);
+								const int x86reg = _allocX86reg(X86TYPE_GPR, MIPS_Rt, MODE_READ);
 								xMOVDZX(xRegisterSSE(xmmreg), xRegister32(x86reg));
 							}
 						}
 						else
 						{
-							pxAssert(!_hasXMMreg(XMMTYPE_FPREG, _Fs_));
-							xMOV(ptr32[&fpuRegs.fpr[_Fs_].UL], g_cpuConstRegs[_Rt_].UL[0]);
+							pxAssert(!_hasXMMreg(XMMTYPE_FPREG, FpuFs));
+							xMOV(ptr32[&fpuRegs.fpr[FpuFs].UL], g_cpuConstRegs[MIPS_Rt].UL[0]);
 						}
 					}
 					else
 					{
-						const int xmmgpr = _checkXMMreg(XMMTYPE_GPRREG, _Rt_, MODE_READ);
+						const int xmmgpr = _checkXMMreg(XMMTYPE_GPRREG, MIPS_Rt, MODE_READ);
 						if (xmmgpr >= 0)
 						{
-							if (g_pCurInstInfo->regs[_Rt_] & EEINST_LASTUSE)
+							if (g_pCurInstInfo->regs[MIPS_Rt] & static_cast<u32>(EEINST_LASTUSE))
 							{
 								// transfer the reg directly
-								_deleteFPtoXMMreg(_Fs_, DELETE_REG_FREE_NO_WRITEBACK);
-								_reallocateXMMreg(xmmgpr, XMMTYPE_FPREG, _Fs_, MODE_WRITE);
+								_deleteFPtoXMMreg(FpuFs, DELETE_REG_FREE_NO_WRITEBACK);
+								_reallocateXMMreg(xmmgpr, XMMTYPE_FPREG, FpuFs, MODE_WRITE);
 							}
 							else
 							{
-								const int xmmreg2 = _allocIfUsedFPUtoXMM(_Fs_, MODE_WRITE);
+								const int xmmreg2 = _allocIfUsedFPUtoXMM(FpuFs, MODE_WRITE);
 								if (xmmreg2 >= 0)
+								{
 									xMOVSS(xRegisterSSE(xmmreg2), xRegisterSSE(xmmgpr));
+								}
 								else
-									xMOVSS(ptr[&fpuRegs.fpr[_Fs_].UL], xRegisterSSE(xmmgpr));
+								{
+									xMOVSS(ptr[&fpuRegs.fpr[FpuFs].UL], xRegisterSSE(xmmgpr));
+								}
 							}
 						}
 						else
 						{
 							// may as well cache it..
-							const int regt = _allocX86reg(X86TYPE_GPR, _Rt_, MODE_READ);
-							const int mmreg2 = _allocIfUsedFPUtoXMM(_Fs_, MODE_WRITE);
+							const int regt = _allocX86reg(X86TYPE_GPR, MIPS_Rt, MODE_READ);
+							const int mmreg2 = _allocIfUsedFPUtoXMM(FpuFs, MODE_WRITE);
 
 							if (mmreg2 >= 0)
 							{
@@ -270,7 +283,7 @@ namespace R5900
 							}
 							else
 							{
-								xMOV(ptr32[&fpuRegs.fpr[_Fs_].UL], xRegister32(regt));
+								xMOV(ptr32[&fpuRegs.fpr[FpuFs].UL], xRegister32(regt));
 							}
 						}
 					}
@@ -316,28 +329,38 @@ namespace R5900
 				// Clamp Functions (Converts NaN's and Infinities to Normal Numbers)
 				//------------------------------------------------------------------
 
-				static int fpuCopyToTempForClamp(int fpureg, int xmmreg)
+				struct FpuClampRegisters
 				{
-					if (FPUINST_USEDTEST(fpureg))
+					int fpureg;
+					int xmmreg;
+				};
+
+				static int fpuCopyToTempForClamp(const FpuClampRegisters& regs)
+				{
+					if (FPUINST_USEDTEST(regs.fpureg))
 					{
 						const int tempreg = _allocTempXMMreg(XMMT_FPS);
-						xMOVSS(xRegisterSSE(tempreg), xRegisterSSE(xmmreg));
+						xMOVSS(xRegisterSSE(tempreg), xRegisterSSE(regs.xmmreg));
 						return tempreg;
 					}
 
 					// flush back the original value, before we mess with it below
-					if (FPUINST_LIVETEST(fpureg))
-						_flushXMMreg(xmmreg);
+					if (FPUINST_LIVETEST(regs.fpureg))
+					{
+						_flushXMMreg(regs.xmmreg);
+					}
 
 					// turn it into a temp, so in case the liveness was incorrect, we don't reuse it after clamp
-					_reallocateXMMreg(xmmreg, XMMTYPE_TEMP, 0, 0, true);
-					return xmmreg;
+					_reallocateXMMreg(regs.xmmreg, XMMTYPE_TEMP, 0, 0, true);
+					return regs.xmmreg;
 				}
 
 				static void fpuFreeIfTemp(int xmmreg)
 				{
 					if (xmmregs[xmmreg].inuse && xmmregs[xmmreg].type == XMMTYPE_TEMP)
+					{
 						_freeXMMreg(xmmreg);
+					}
 				}
 
 				PCSX2_FORCE_INLINE void fpuFloat3(int regd) // +NaN -> +fMax, -NaN -> -fMax, +Inf -> +fMax, -Inf -> -fMax
@@ -376,16 +399,22 @@ namespace R5900
 				void recABS_S_xmm(int info)
 				{
 					EE::Profiler.EmitOp(eeOpcode::ABS_F);
-					if (info & PROCESS_EE_S)
+					if (static_cast<u32>(info) & PROCESS_EE_S)
+					{
 						xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
+					}
 					else
-						xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Fs_]]);
+					{
+						xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFs]]);
+					}
 
 					xAND.PS(xRegisterSSE(EEREC_D), ptr[&s_pos[0]]);
 					//xAND(ptr32[&fpuRegs.fprc[31]], ~(FPUflagO|FPUflagU)); // Clear O and U flags
 
-					if (CHECK_FPU_OVERFLOW) // Only need to do positive clamp, since EEREC_D is positive
+					if (CHECK_FPU_OVERFLOW)
+					{ // Only need to do positive clamp, since EEREC_D is positive
 						xMIN.SS(xRegisterSSE(EEREC_D), ptr[&g_maxvals[0]]);
+					}
 				}
 
 				FPURECOMPILE_CONSTCODE(ABS_S, XMMINFO_WRITED | XMMINFO_READS);
@@ -431,18 +460,26 @@ namespace R5900
 					xMOVDZX(xRegisterSSE(xmmtemp), eax);
 					xAND.PS(xRegisterSSE(regd), xRegisterSSE(xmmtemp));
 					if (issub)
+					{
 						xSUB.SS(xRegisterSSE(regd), xRegisterSSE(regt));
+					}
 					else
+					{
 						xADD.SS(xRegisterSSE(regd), xRegisterSSE(regt));
+					}
 					j8Ptr[4] = JMP8(0);
 
 					x86SetJ8(j8Ptr[0]);
 					//diff = 25 .. 255 , expt < expd
 					xAND.PS(xRegisterSSE(xmmtemp), xRegisterSSE(regt), ptr[s_neg]);
 					if (issub)
+					{
 						xSUB.SS(xRegisterSSE(regd), xRegisterSSE(xmmtemp));
+					}
 					else
+					{
 						xADD.SS(xRegisterSSE(regd), xRegisterSSE(xmmtemp));
+					}
 					j8Ptr[5] = JMP8(0);
 
 					x86SetJ8(j8Ptr[1]);
@@ -453,26 +490,38 @@ namespace R5900
 					xMOVDZX(xRegisterSSE(xmmtemp), eax);
 					xAND.PS(xRegisterSSE(xmmtemp), xRegisterSSE(regt));
 					if (issub)
+					{
 						xSUB.SS(xRegisterSSE(regd), xRegisterSSE(xmmtemp));
+					}
 					else
+					{
 						xADD.SS(xRegisterSSE(regd), xRegisterSSE(xmmtemp));
+					}
 					j8Ptr[6] = JMP8(0);
 
 					x86SetJ8(j8Ptr[3]);
 					//diff = -255 .. -25, expd < expt
 					xAND.PS(xRegisterSSE(regd), ptr[s_neg]);
 					if (issub)
+					{
 						xSUB.SS(xRegisterSSE(regd), xRegisterSSE(regt));
+					}
 					else
+					{
 						xADD.SS(xRegisterSSE(regd), xRegisterSSE(regt));
+					}
 					j8Ptr[7] = JMP8(0);
 
 					x86SetJ8(j8Ptr[2]);
 					//diff == 0
 					if (issub)
+					{
 						xSUB.SS(xRegisterSSE(regd), xRegisterSSE(regt));
+					}
 					else
+					{
 						xADD.SS(xRegisterSSE(regd), xRegisterSSE(regt));
+					}
 
 					x86SetJ8(j8Ptr[4]);
 					x86SetJ8(j8Ptr[5]);
@@ -485,17 +534,25 @@ namespace R5900
 				void FPU_ADD(int regd, int regt)
 				{
 					if (FPU_CORRECT_ADD_SUB)
+					{
 						FPU_ADD_SUB(regd, regt, 0);
+					}
 					else
+					{
 						xADD.SS(xRegisterSSE(regd), xRegisterSSE(regt));
+					}
 				}
 
 				void FPU_SUB(int regd, int regt)
 				{
 					if (FPU_CORRECT_ADD_SUB)
+					{
 						FPU_ADD_SUB(regd, regt, 1);
+					}
 					else
+					{
 						xSUB.SS(xRegisterSSE(regd), xRegisterSSE(regt));
+					}
 				}
 
 				//------------------------------------------------------------------
@@ -535,7 +592,9 @@ namespace R5900
 					xMUL.SS(xRegisterSSE(regd), xRegisterSSE(regt));
 
 					if (CHECK_FPUMULHACK)
+					{
 						x86SetJ8(endMul);
+					}
 				}
 
 				void FPU_MUL(int regd, int regt) { FPU_MUL(regd, regt, false); }
@@ -555,14 +614,14 @@ namespace R5900
 
 				int recCommutativeOp(int info, int regd, int op)
 				{
-					int t0reg = _allocTempXMMreg(XMMT_FPS);
+					int const t0reg = _allocTempXMMreg(XMMT_FPS);
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 							if (regd == EEREC_S)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW /*&& !CHECK_FPUCLAMPHACK */ || (op >= 2))
 								{
 									fpuFloat2(regd);
@@ -572,7 +631,7 @@ namespace R5900
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
 								{
 									fpuFloat2(regd);
@@ -584,7 +643,7 @@ namespace R5900
 						case PROCESS_EE_T:
 							if (regd == EEREC_T)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
 								{
 									fpuFloat2(regd);
@@ -594,7 +653,7 @@ namespace R5900
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
 								{
 									fpuFloat2(regd);
@@ -626,8 +685,8 @@ namespace R5900
 							break;
 						default:
 							Console.WriteLn(Color_Magenta, "FPU: recCommutativeOp case 4");
-							xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 							if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
 							{
 								fpuFloat2(regd);
@@ -685,7 +744,7 @@ namespace R5900
 				void recBC1F()
 				{
 					EE::Profiler.EmitOp(eeOpcode::BC1F);
-					const u32 branchTo = ((s32)_Imm_ * 4) + pc;
+					const u32 branchTo = ((s32)MIPS_Imm * 4) + pc;
 					const bool swap = TrySwapDelaySlot(0, 0, 0, true);
 					_setupBranchTest();
 					recDoBranchImm(branchTo, JNZ32(0), false, swap);
@@ -694,7 +753,7 @@ namespace R5900
 				void recBC1T()
 				{
 					EE::Profiler.EmitOp(eeOpcode::BC1T);
-					const u32 branchTo = ((s32)_Imm_ * 4) + pc;
+					const u32 branchTo = ((s32)MIPS_Imm * 4) + pc;
 					const bool swap = TrySwapDelaySlot(0, 0, 0, true);
 					_setupBranchTest();
 					recDoBranchImm(branchTo, JZ32(0), false, swap);
@@ -703,7 +762,7 @@ namespace R5900
 				void recBC1FL()
 				{
 					EE::Profiler.EmitOp(eeOpcode::BC1FL);
-					const u32 branchTo = ((s32)_Imm_ * 4) + pc;
+					const u32 branchTo = ((s32)MIPS_Imm * 4) + pc;
 					_setupBranchTest();
 					recDoBranchImm(branchTo, JNZ32(0), true, false);
 				}
@@ -711,7 +770,7 @@ namespace R5900
 				void recBC1TL()
 				{
 					EE::Profiler.EmitOp(eeOpcode::BC1TL);
-					const u32 branchTo = ((s32)_Imm_ * 4) + pc;
+					const u32 branchTo = ((s32)MIPS_Imm * 4) + pc;
 					_setupBranchTest();
 					recDoBranchImm(branchTo, JZ32(0), true, false);
 				}
@@ -727,15 +786,15 @@ namespace R5900
 
 					//Console.WriteLn("recC_EQ_xmm()");
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 						{
-							const int regs = fpuCopyToTempForClamp(_Fs_, EEREC_S);
+							const int regs = fpuCopyToTempForClamp({static_cast<int>(FpuFs), EEREC_S});
 							fpuFloat3(regs);
 
 							const int t0reg = _allocTempXMMreg(XMMT_FPS);
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 							fpuFloat3(t0reg);
 
 							xUCOMI.SS(xRegisterSSE(regs), xRegisterSSE(t0reg));
@@ -747,11 +806,11 @@ namespace R5900
 
 						case PROCESS_EE_T:
 						{
-							const int regt = fpuCopyToTempForClamp(_Ft_, EEREC_T);
+							const int regt = fpuCopyToTempForClamp({static_cast<int>(FpuFt), EEREC_T});
 							fpuFloat3(regt);
 
 							const int t0reg = _allocTempXMMreg(XMMT_FPS);
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
 							fpuFloat3(t0reg);
 
 							xUCOMI.SS(xRegisterSSE(t0reg), xRegisterSSE(regt));
@@ -763,10 +822,10 @@ namespace R5900
 
 						case (PROCESS_EE_S | PROCESS_EE_T):
 						{
-							const int regs = fpuCopyToTempForClamp(_Fs_, EEREC_S);
+							const int regs = fpuCopyToTempForClamp({static_cast<int>(FpuFs), EEREC_S});
 							fpuFloat3(regs);
 
-							const int regt = fpuCopyToTempForClamp(_Ft_, EEREC_T);
+							const int regt = fpuCopyToTempForClamp({static_cast<int>(FpuFt), EEREC_T});
 							fpuFloat3(regt);
 
 							xUCOMI.SS(xRegisterSSE(regs), xRegisterSSE(regt));
@@ -778,11 +837,11 @@ namespace R5900
 
 						default:
 							Console.WriteLn(Color_Magenta, "recC_EQ_xmm: Default");
-							xMOV(eax, ptr[&fpuRegs.fpr[_Fs_]]);
-							xCMP(eax, ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOV(eax, ptr[&fpuRegs.fpr[FpuFs]]);
+							xCMP(eax, ptr[&fpuRegs.fpr[FpuFt]]);
 
 							j8Ptr[0] = JZ8(0);
-							xAND(ptr32[&fpuRegs.fprc[31]], ~FPUflagC);
+							xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~FPUflagC));
 							j8Ptr[1] = JMP8(0);
 							x86SetJ8(j8Ptr[0]);
 							xOR(ptr32[&fpuRegs.fprc[31]], FPUflagC);
@@ -791,7 +850,7 @@ namespace R5900
 					}
 
 					j8Ptr[0] = JZ8(0);
-					xAND(ptr32[&fpuRegs.fprc[31]], ~FPUflagC);
+					xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~FPUflagC));
 					j8Ptr[1] = JMP8(0);
 					x86SetJ8(j8Ptr[0]);
 					xOR(ptr32[&fpuRegs.fprc[31]], FPUflagC);
@@ -804,7 +863,7 @@ namespace R5900
 				void recC_F()
 				{
 					EE::Profiler.EmitOp(eeOpcode::CF_F);
-					xAND(ptr32[&fpuRegs.fprc[31]], ~FPUflagC);
+					xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~FPUflagC));
 				}
 				//REC_FPUFUNC(C_F);
 
@@ -814,15 +873,15 @@ namespace R5900
 
 					//Console.WriteLn("recC_LE_xmm()");
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 						{
-							const int regs = fpuCopyToTempForClamp(_Fs_, EEREC_S);
+							const int regs = fpuCopyToTempForClamp({static_cast<int>(FpuFs), EEREC_S});
 							fpuFloat3(regs);
 
 							const int t0reg = _allocTempXMMreg(XMMT_FPS);
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 							fpuFloat3(t0reg);
 
 							xUCOMI.SS(xRegisterSSE(regs), xRegisterSSE(t0reg));
@@ -834,11 +893,11 @@ namespace R5900
 
 						case PROCESS_EE_T:
 						{
-							const int regt = fpuCopyToTempForClamp(_Ft_, EEREC_T);
+							const int regt = fpuCopyToTempForClamp({static_cast<int>(FpuFt), EEREC_T});
 							fpuFloat3(regt);
 
 							const int t0reg = _allocTempXMMreg(XMMT_FPS);
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
 							fpuFloat3(t0reg);
 
 							xUCOMI.SS(xRegisterSSE(t0reg), xRegisterSSE(regt));
@@ -850,10 +909,10 @@ namespace R5900
 
 						case (PROCESS_EE_S | PROCESS_EE_T):
 						{
-							const int regs = fpuCopyToTempForClamp(_Fs_, EEREC_S);
+							const int regs = fpuCopyToTempForClamp({static_cast<int>(FpuFs), EEREC_S});
 							fpuFloat3(regs);
 
-							const int regt = fpuCopyToTempForClamp(_Ft_, EEREC_T);
+							const int regt = fpuCopyToTempForClamp({static_cast<int>(FpuFt), EEREC_T});
 							fpuFloat3(regt);
 
 							xUCOMI.SS(xRegisterSSE(regs), xRegisterSSE(regt));
@@ -865,11 +924,11 @@ namespace R5900
 
 						default: // Untested and incorrect, but this case is never reached AFAIK (cottonvibes)
 							Console.WriteLn(Color_Magenta, "recC_LE_xmm: Default");
-							xMOV(eax, ptr[&fpuRegs.fpr[_Fs_]]);
-							xCMP(eax, ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOV(eax, ptr[&fpuRegs.fpr[FpuFs]]);
+							xCMP(eax, ptr[&fpuRegs.fpr[FpuFt]]);
 
 							j8Ptr[0] = JLE8(0);
-							xAND(ptr32[&fpuRegs.fprc[31]], ~FPUflagC);
+							xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~FPUflagC));
 							j8Ptr[1] = JMP8(0);
 							x86SetJ8(j8Ptr[0]);
 							xOR(ptr32[&fpuRegs.fprc[31]], FPUflagC);
@@ -878,7 +937,7 @@ namespace R5900
 					}
 
 					j8Ptr[0] = JBE8(0);
-					xAND(ptr32[&fpuRegs.fprc[31]], ~FPUflagC);
+					xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~FPUflagC));
 					j8Ptr[1] = JMP8(0);
 					x86SetJ8(j8Ptr[0]);
 					xOR(ptr32[&fpuRegs.fprc[31]], FPUflagC);
@@ -894,15 +953,15 @@ namespace R5900
 
 					//Console.WriteLn("recC_LT_xmm()");
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 						{
-							const int regs = fpuCopyToTempForClamp(_Fs_, EEREC_S);
+							const int regs = fpuCopyToTempForClamp({static_cast<int>(FpuFs), EEREC_S});
 							fpuFloat3(regs);
 
 							const int t0reg = _allocTempXMMreg(XMMT_FPS);
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 							fpuFloat3(t0reg);
 
 							xUCOMI.SS(xRegisterSSE(regs), xRegisterSSE(t0reg));
@@ -914,11 +973,11 @@ namespace R5900
 
 						case PROCESS_EE_T:
 						{
-							const int regt = fpuCopyToTempForClamp(_Ft_, EEREC_T);
+							const int regt = fpuCopyToTempForClamp({static_cast<int>(FpuFt), EEREC_T});
 							fpuFloat3(regt);
 
 							const int t0reg = _allocTempXMMreg(XMMT_FPS);
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
 							fpuFloat3(t0reg);
 
 							xUCOMI.SS(xRegisterSSE(t0reg), xRegisterSSE(regt));
@@ -930,10 +989,10 @@ namespace R5900
 
 						case (PROCESS_EE_S | PROCESS_EE_T):
 						{
-							const int regs = fpuCopyToTempForClamp(_Fs_, EEREC_S);
+							const int regs = fpuCopyToTempForClamp({static_cast<int>(FpuFs), EEREC_S});
 							fpuFloat3(regs);
 
-							const int regt = fpuCopyToTempForClamp(_Ft_, EEREC_T);
+							const int regt = fpuCopyToTempForClamp({static_cast<int>(FpuFt), EEREC_T});
 							fpuFloat3(regt);
 
 							xUCOMI.SS(xRegisterSSE(regs), xRegisterSSE(regt));
@@ -945,11 +1004,11 @@ namespace R5900
 
 						default:
 							Console.WriteLn(Color_Magenta, "recC_LT_xmm: Default");
-							xMOV(eax, ptr[&fpuRegs.fpr[_Fs_]]);
-							xCMP(eax, ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOV(eax, ptr[&fpuRegs.fpr[FpuFs]]);
+							xCMP(eax, ptr[&fpuRegs.fpr[FpuFt]]);
 
 							j8Ptr[0] = JL8(0);
-							xAND(ptr32[&fpuRegs.fprc[31]], ~FPUflagC);
+							xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~FPUflagC));
 							j8Ptr[1] = JMP8(0);
 							x86SetJ8(j8Ptr[0]);
 							xOR(ptr32[&fpuRegs.fprc[31]], FPUflagC);
@@ -958,7 +1017,7 @@ namespace R5900
 					}
 
 					j8Ptr[0] = JB8(0);
-					xAND(ptr32[&fpuRegs.fprc[31]], ~FPUflagC);
+					xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~FPUflagC));
 					j8Ptr[1] = JMP8(0);
 					x86SetJ8(j8Ptr[0]);
 					xOR(ptr32[&fpuRegs.fprc[31]], FPUflagC);
@@ -976,18 +1035,22 @@ namespace R5900
 				void recCVT_S_xmm(int info)
 				{
 					EE::Profiler.EmitOp(eeOpcode::CVTS_F);
-					if (info & PROCESS_EE_D)
+					if (static_cast<u32>(info) & PROCESS_EE_D)
 					{
-						if (info & PROCESS_EE_S)
+						if (static_cast<u32>(info) & PROCESS_EE_S)
+						{
 							xCVTDQ2PS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
+						}
 						else
-							xCVTSI2SS(xRegisterSSE(EEREC_D), ptr32[&fpuRegs.fpr[_Fs_]]);
+						{
+							xCVTSI2SS(xRegisterSSE(EEREC_D), ptr32[&fpuRegs.fpr[FpuFs]]);
+						}
 					}
 					else
 					{
 						const int temp = _allocTempXMMreg(XMMT_FPS);
-						xCVTSI2SS(xRegisterSSE(temp), ptr32[&fpuRegs.fpr[_Fs_]]);
-						xMOVSS(ptr32[&fpuRegs.fpr[_Fd_]], xRegisterSSE(temp));
+						xCVTSI2SS(xRegisterSSE(temp), ptr32[&fpuRegs.fpr[FpuFs]]);
+						xMOVSS(ptr32[&fpuRegs.fpr[FpuFd]], xRegisterSSE(temp));
 						_freeXMMreg(temp);
 					}
 				}
@@ -1006,7 +1069,7 @@ namespace R5900
 					// as we also have an EmitOP() at recCVT_W() on iFPUd.cpp.  hence we have it below the possible return.
 					EE::Profiler.EmitOp(eeOpcode::CVTW);
 
-					int regs = _checkXMMreg(XMMTYPE_FPREG, _Fs_, MODE_READ);
+					int const regs = _checkXMMreg(XMMTYPE_FPREG, FpuFs, MODE_READ);
 
 					if (regs >= 0)
 					{
@@ -1015,12 +1078,12 @@ namespace R5900
 					}
 					else
 					{
-						xCVTTSS2SI(eax, ptr32[&fpuRegs.fpr[_Fs_]]);
-						xMOV(edx, ptr[&fpuRegs.fpr[_Fs_]]);
+						xCVTTSS2SI(eax, ptr32[&fpuRegs.fpr[FpuFs]]);
+						xMOV(edx, ptr[&fpuRegs.fpr[FpuFs]]);
 					}
 
-					//kill register allocation for dst because we write directly to fpuRegs.fpr[_Fd_]
-					_deleteFPtoXMMreg(_Fd_, DELETE_REG_FREE_NO_WRITEBACK);
+					//kill register allocation for dst because we write directly to fpuRegs.fpr[FpuFd]
+					_deleteFPtoXMMreg(FpuFd, DELETE_REG_FREE_NO_WRITEBACK);
 
 					// cvttss2si converts unrepresentable values to 0x80000000, so negative values are already handled.
 					// So we just need to handle positive values.
@@ -1029,7 +1092,7 @@ namespace R5900
 					xCMOVGE(eax, edx); // Saturate it
 
 					//Write the result
-					xMOV(ptr[&fpuRegs.fpr[_Fd_]], eax);
+					xMOV(ptr[&fpuRegs.fpr[FpuFd]], eax);
 				}
 				//------------------------------------------------------------------
 
@@ -1043,7 +1106,7 @@ namespace R5900
 					u32 *ajmp32, *bjmp32;
 					const int t1reg = _allocTempXMMreg(XMMT_FPS);
 
-					xAND(ptr32[&fpuRegs.fprc[31]], ~(FPUflagI | FPUflagD)); // Clear I and D flags
+					xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~(FPUflagI | FPUflagD))); // Clear I and D flags
 
 					/*--- Check for divide by zero ---*/
 					xXOR.PS(xRegisterSSE(t1reg), xRegisterSSE(t1reg));
@@ -1058,10 +1121,10 @@ namespace R5900
 					xMOVMSKPS(eax, xRegisterSSE(t1reg));
 					xAND(eax, 1); //Check sign (if regd == zero, sign will be set)
 					pjmp1 = JZ8(0); //Skip if not set
-					xOR(ptr32[&fpuRegs.fprc[31]], FPUflagI | FPUflagSI); // Set I and SI flags ( 0/0 )
+					xOR(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(FPUflagI | FPUflagSI)); // Set I and SI flags ( 0/0 )
 					pjmp2 = JMP8(0);
 					x86SetJ8(pjmp1); //x/0 but not 0/0
-					xOR(ptr32[&fpuRegs.fprc[31]], FPUflagD | FPUflagSD); // Set D and SD flags ( x/0 )
+					xOR(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(FPUflagD | FPUflagSD)); // Set D and SD flags ( x/0 )
 					x86SetJ8(pjmp2);
 
 					/*--- Make regd +/- Maximum ---*/
@@ -1103,41 +1166,55 @@ namespace R5900
 				void recDIV_S_xmm(int info)
 				{
 					EE::Profiler.EmitOp(eeOpcode::DIV_F);
-					int t0reg = _allocTempXMMreg(XMMT_FPS);
+					int const t0reg = _allocTempXMMreg(XMMT_FPS);
 					//Console.WriteLn("DIV");
 
 					if (EmuConfig.Cpu.FPUFPCR.bitmask != EmuConfig.Cpu.FPUDivFPCR.bitmask)
+					{
 						xLDMXCSR(ptr32[&EmuConfig.Cpu.FPUDivFPCR.bitmask]);
+					}
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 							//Console.WriteLn("FPU: DIV case 1");
 							xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 							if (CHECK_FPU_EXTRA_FLAGS)
+							{
 								recDIVhelper1(EEREC_D, t0reg);
+							}
 							else
+							{
 								recDIVhelper2(EEREC_D, t0reg);
+							}
 							break;
 						case PROCESS_EE_T:
 							//Console.WriteLn("FPU: DIV case 2");
 							if (EEREC_D == EEREC_T)
 							{
 								xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_T));
-								xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_FLAGS)
+								{
 									recDIVhelper1(EEREC_D, t0reg);
+								}
 								else
+								{
 									recDIVhelper2(EEREC_D, t0reg);
+								}
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_FLAGS)
+								{
 									recDIVhelper1(EEREC_D, EEREC_T);
+								}
 								else
+								{
 									recDIVhelper2(EEREC_D, EEREC_T);
+								}
 							}
 							break;
 						case (PROCESS_EE_S | PROCESS_EE_T):
@@ -1147,32 +1224,46 @@ namespace R5900
 								xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_T));
 								xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
 								if (CHECK_FPU_EXTRA_FLAGS)
+								{
 									recDIVhelper1(EEREC_D, t0reg);
+								}
 								else
+								{
 									recDIVhelper2(EEREC_D, t0reg);
+								}
 							}
 							else
 							{
 								xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
 								if (CHECK_FPU_EXTRA_FLAGS)
+								{
 									recDIVhelper1(EEREC_D, EEREC_T);
+								}
 								else
+								{
 									recDIVhelper2(EEREC_D, EEREC_T);
+								}
 							}
 							break;
 						default:
 							//Console.WriteLn("FPU: DIV case 4");
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
-							xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Fs_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
+							xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFs]]);
 							if (CHECK_FPU_EXTRA_FLAGS)
+							{
 								recDIVhelper1(EEREC_D, t0reg);
+							}
 							else
+							{
 								recDIVhelper2(EEREC_D, t0reg);
+							}
 							break;
 					}
 
 					if (EmuConfig.Cpu.FPUFPCR.bitmask != EmuConfig.Cpu.FPUDivFPCR.bitmask)
+					{
 						xLDMXCSR(ptr32[&EmuConfig.Cpu.FPUFPCR.bitmask]);
+					}
 
 					_freeXMMreg(t0reg);
 				}
@@ -1189,19 +1280,19 @@ namespace R5900
 				{
 					const int t0reg = _allocTempXMMreg(XMMT_FPS);
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 							if (regd == EEREC_S)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(t0reg);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(t0reg));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
 								{
 									if (CHECK_FPU_EXTRA_OVERFLOW)
 									{
@@ -1221,9 +1312,9 @@ namespace R5900
 									FPU_ADD(regd, t0reg);
 								}
 							}
-							else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
+							else if ((static_cast<u32>(info) & PROCESS_EE_ACC) && regd == EEREC_ACC)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(EEREC_S);
@@ -1239,14 +1330,14 @@ namespace R5900
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(EEREC_S);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_S));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
 								{
 									if (CHECK_FPU_EXTRA_OVERFLOW)
 									{
@@ -1270,14 +1361,14 @@ namespace R5900
 						case PROCESS_EE_T:
 							if (regd == EEREC_T)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(t0reg);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(t0reg));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
 								{
 									if (CHECK_FPU_EXTRA_OVERFLOW)
 									{
@@ -1297,9 +1388,9 @@ namespace R5900
 									FPU_ADD(regd, t0reg);
 								}
 							}
-							else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
+							else if ((static_cast<u32>(info) & PROCESS_EE_ACC) && regd == EEREC_ACC)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(EEREC_T);
@@ -1315,14 +1406,14 @@ namespace R5900
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(EEREC_T);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_T));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
 								{
 									if (CHECK_FPU_EXTRA_OVERFLOW)
 									{
@@ -1352,7 +1443,7 @@ namespace R5900
 									fpuFloat2(EEREC_T);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_T));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
 								{
 									if (CHECK_FPU_EXTRA_OVERFLOW)
 									{
@@ -1380,7 +1471,7 @@ namespace R5900
 									fpuFloat2(EEREC_S);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_S));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
 								{
 									if (CHECK_FPU_EXTRA_OVERFLOW)
 									{
@@ -1400,7 +1491,7 @@ namespace R5900
 									FPU_ADD(regd, t0reg);
 								}
 							}
-							else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
+							else if ((static_cast<u32>(info) & PROCESS_EE_ACC) && regd == EEREC_ACC)
 							{
 								xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_S));
 								if (CHECK_FPU_EXTRA_OVERFLOW)
@@ -1425,7 +1516,7 @@ namespace R5900
 									fpuFloat2(EEREC_T);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_T));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
 								{
 									if (CHECK_FPU_EXTRA_OVERFLOW)
 									{
@@ -1447,11 +1538,11 @@ namespace R5900
 							}
 							break;
 						default:
-							if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
+							if ((static_cast<u32>(info) & PROCESS_EE_ACC) && regd == EEREC_ACC)
 							{
 								const int t1reg = _allocTempXMMreg(XMMT_FPS);
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
-								xMOVSSZX(xRegisterSSE(t1reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
+								xMOVSSZX(xRegisterSSE(t1reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(t0reg);
@@ -1468,15 +1559,15 @@ namespace R5900
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(t0reg);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(t0reg));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
 								{
 									if (CHECK_FPU_EXTRA_OVERFLOW)
 									{
@@ -1552,10 +1643,14 @@ namespace R5900
 				void recMOV_S_xmm(int info)
 				{
 					EE::Profiler.EmitOp(eeOpcode::MOV_F);
-					if (info & PROCESS_EE_S)
+					if (static_cast<u32>(info) & PROCESS_EE_S)
+					{
 						xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
+					}
 					else
-						xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Fs_]]);
+					{
+						xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFs]]);
+					}
 				}
 
 				FPURECOMPILE_CONSTCODE(MOV_S, XMMINFO_WRITED | XMMINFO_READS);
@@ -1567,24 +1662,28 @@ namespace R5900
 				//------------------------------------------------------------------
 				void recMSUBtemp(int info, int regd)
 				{
-					int t0reg = _allocTempXMMreg(XMMT_FPS);
+					int const t0reg = _allocTempXMMreg(XMMT_FPS);
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 							if (regd == EEREC_S)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(t0reg);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(t0reg));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
+								{
 									xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_ACC));
+								}
 								else
+								{
 									xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.ACC]);
+								}
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat(regd);
@@ -1593,9 +1692,9 @@ namespace R5900
 								FPU_SUB(t0reg, regd);
 								xMOVSS(xRegisterSSE(regd), xRegisterSSE(t0reg));
 							}
-							else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
+							else if ((static_cast<u32>(info) & PROCESS_EE_ACC) && regd == EEREC_ACC)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(EEREC_S);
@@ -1611,17 +1710,21 @@ namespace R5900
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(EEREC_S);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_S));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
+								{
 									xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_ACC));
+								}
 								else
+								{
 									xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.ACC]);
+								}
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat(regd);
@@ -1634,17 +1737,21 @@ namespace R5900
 						case PROCESS_EE_T:
 							if (regd == EEREC_T)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(t0reg);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(t0reg));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
+								{
 									xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_ACC));
+								}
 								else
+								{
 									xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.ACC]);
+								}
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat(regd);
@@ -1653,9 +1760,9 @@ namespace R5900
 								FPU_SUB(t0reg, regd);
 								xMOVSS(xRegisterSSE(regd), xRegisterSSE(t0reg));
 							}
-							else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
+							else if ((static_cast<u32>(info) & PROCESS_EE_ACC) && regd == EEREC_ACC)
 							{
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(EEREC_T);
@@ -1671,17 +1778,21 @@ namespace R5900
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(EEREC_T);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_T));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
+								{
 									xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_ACC));
+								}
 								else
+								{
 									xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.ACC]);
+								}
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat(regd);
@@ -1700,10 +1811,14 @@ namespace R5900
 									fpuFloat2(EEREC_T);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_T));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
+								{
 									xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_ACC));
+								}
 								else
+								{
 									xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.ACC]);
+								}
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat(regd);
@@ -1720,10 +1835,14 @@ namespace R5900
 									fpuFloat2(EEREC_S);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_S));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
+								{
 									xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_ACC));
+								}
 								else
+								{
 									xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.ACC]);
+								}
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat(regd);
@@ -1732,7 +1851,7 @@ namespace R5900
 								FPU_SUB(t0reg, regd);
 								xMOVSS(xRegisterSSE(regd), xRegisterSSE(t0reg));
 							}
-							else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
+							else if ((static_cast<u32>(info) & PROCESS_EE_ACC) && regd == EEREC_ACC)
 							{
 								xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_S));
 								if (CHECK_FPU_EXTRA_OVERFLOW)
@@ -1757,10 +1876,14 @@ namespace R5900
 									fpuFloat2(EEREC_T);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(EEREC_T));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
+								{
 									xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_ACC));
+								}
 								else
+								{
 									xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.ACC]);
+								}
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat(regd);
@@ -1771,11 +1894,11 @@ namespace R5900
 							}
 							break;
 						default:
-							if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
+							if ((static_cast<u32>(info) & PROCESS_EE_ACC) && regd == EEREC_ACC)
 							{
 								const int t1reg = _allocTempXMMreg(XMMT_FPS);
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Fs_]]);
-								xMOVSSZX(xRegisterSSE(t1reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFs]]);
+								xMOVSSZX(xRegisterSSE(t1reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(t0reg);
@@ -1792,18 +1915,22 @@ namespace R5900
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
-								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
+								xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat2(regd);
 									fpuFloat2(t0reg);
 								}
 								xMUL.SS(xRegisterSSE(regd), xRegisterSSE(t0reg));
-								if (info & PROCESS_EE_ACC)
+								if (static_cast<u32>(info) & PROCESS_EE_ACC)
+								{
 									xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_ACC));
+								}
 								else
+								{
 									xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.ACC]);
+								}
 								if (CHECK_FPU_EXTRA_OVERFLOW)
 								{
 									fpuFloat(regd);
@@ -1868,10 +1995,14 @@ namespace R5900
 				void recNEG_S_xmm(int info)
 				{
 					EE::Profiler.EmitOp(eeOpcode::NEG_F);
-					if (info & PROCESS_EE_S)
+					if (static_cast<u32>(info) & PROCESS_EE_S)
+					{
 						xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
+					}
 					else
-						xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Fs_]]);
+					{
+						xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFs]]);
+					}
 
 					//xAND(ptr32[&fpuRegs.fprc[31]], ~(FPUflagO|FPUflagU)); // Clear O and U flags
 					xXOR.PS(xRegisterSSE(EEREC_D), ptr[&s_neg[0]]);
@@ -1900,17 +2031,19 @@ namespace R5900
 
 				void recSUBop(int info, int regd)
 				{
-					int t0reg = _allocTempXMMreg(XMMT_FPS);
+					int const t0reg = _allocTempXMMreg(XMMT_FPS);
 
 					//xAND(ptr32[&fpuRegs.fprc[31]], ~(FPUflagO|FPUflagU)); // Clear O and U flags
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 							//Console.WriteLn("FPU: SUB case 1");
 							if (regd != EEREC_S)
+							{
 								xMOVSS(xRegisterSSE(regd), xRegisterSSE(EEREC_S));
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+							}
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 							recSUBhelper(regd, t0reg);
 							break;
 						case PROCESS_EE_T:
@@ -1918,12 +2051,12 @@ namespace R5900
 							if (regd == EEREC_T)
 							{
 								xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_T));
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
 								recSUBhelper(regd, t0reg);
 							}
 							else
 							{
-								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
+								xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
 								recSUBhelper(regd, EEREC_T);
 							}
 							break;
@@ -1943,8 +2076,8 @@ namespace R5900
 							break;
 						default:
 							Console.Warning("FPU: SUB case 4");
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
-							xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[_Fs_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
+							xMOVSSZX(xRegisterSSE(regd), ptr[&fpuRegs.fpr[FpuFs]]);
 							recSUBhelper(regd, t0reg);
 							break;
 					}
@@ -1991,34 +2124,46 @@ namespace R5900
 						roundmodeFlag = true;
 					}
 
-					if (info & PROCESS_EE_T)
+					if (static_cast<u32>(info) & PROCESS_EE_T)
+					{
 						xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_T));
+					}
 					else
-						xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Ft_]]);
+					{
+						xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFt]]);
+					}
 
 					if (CHECK_FPU_EXTRA_FLAGS)
 					{
-						xAND(ptr32[&fpuRegs.fprc[31]], ~(FPUflagI | FPUflagD)); // Clear I and D flags
+						xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~(FPUflagI | FPUflagD))); // Clear I and D flags
 
 						/*--- Check for negative SQRT ---*/
 						xMOVMSKPS(eax, xRegisterSSE(EEREC_D));
 						xAND(eax, 1); //Check sign
 						u8* pjmp = JZ8(0); //Skip if none are
-						xOR(ptr32[&fpuRegs.fprc[31]], FPUflagI | FPUflagSI); // Set I and SI flags
+						xOR(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(FPUflagI | FPUflagSI)); // Set I and SI flags
 						xAND.PS(xRegisterSSE(EEREC_D), ptr[&s_pos[0]]); // Make EEREC_D Positive
 						x86SetJ8(pjmp);
 					}
 					else
+					{
 						xAND.PS(xRegisterSSE(EEREC_D), ptr[&s_pos[0]]); // Make EEREC_D Positive
+					}
 
-					if (CHECK_FPU_OVERFLOW) // Only need to do positive clamp, since EEREC_D is positive
+					if (CHECK_FPU_OVERFLOW)
+					{ // Only need to do positive clamp, since EEREC_D is positive
 						xMIN.SS(xRegisterSSE(EEREC_D), ptr[&g_maxvals[0]]);
+					}
 					xSQRT.SS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_D));
-					if (CHECK_FPU_EXTRA_OVERFLOW) // Shouldn't need to clamp again since SQRT of a number will always be smaller than the original number, doing it just incase :/
+					if (CHECK_FPU_EXTRA_OVERFLOW)
+					{ // Shouldn't need to clamp again since SQRT of a number will always be smaller than the original number, doing it just incase :/
 						ClampValues(EEREC_D);
+					}
 
 					if (roundmodeFlag)
+					{
 						xLDMXCSR(ptr32[&EmuConfig.Cpu.FPUFPCR.bitmask]);
+					}
 				}
 
 				FPURECOMPILE_CONSTCODE(SQRT_S, XMMINFO_WRITED | XMMINFO_READT);
@@ -2033,15 +2178,15 @@ namespace R5900
 					u8 *pjmp1, *pjmp2;
 					u32* pjmp32;
 					u8 *qjmp1, *qjmp2;
-					int t1reg = _allocTempXMMreg(XMMT_FPS);
+					int const t1reg = _allocTempXMMreg(XMMT_FPS);
 
-					xAND(ptr32[&fpuRegs.fprc[31]], ~(FPUflagI | FPUflagD)); // Clear I and D flags
+					xAND(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(~(FPUflagI | FPUflagD))); // Clear I and D flags
 
 					/*--- (first) Check for negative SQRT ---*/
 					xMOVMSKPS(eax, xRegisterSSE(t0reg));
 					xAND(eax, 1); //Check sign
 					pjmp2 = JZ8(0); //Skip if not set
-					xOR(ptr32[&fpuRegs.fprc[31]], FPUflagI | FPUflagSI); // Set I and SI flags
+					xOR(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(FPUflagI | FPUflagSI)); // Set I and SI flags
 					xAND.PS(xRegisterSSE(t0reg), ptr[&s_pos[0]]); // Make t0reg Positive
 					x86SetJ8(pjmp2);
 
@@ -2057,10 +2202,10 @@ namespace R5900
 					xMOVMSKPS(eax, xRegisterSSE(t1reg));
 					xAND(eax, 1); //Check sign (if regd == zero, sign will be set)
 					qjmp1 = JZ8(0); //Skip if not set
-					xOR(ptr32[&fpuRegs.fprc[31]], FPUflagI | FPUflagSI); // Set I and SI flags ( 0/0 )
+					xOR(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(FPUflagI | FPUflagSI)); // Set I and SI flags ( 0/0 )
 					qjmp2 = JMP8(0);
 					x86SetJ8(qjmp1); //x/0 but not 0/0
-					xOR(ptr32[&fpuRegs.fprc[31]], FPUflagD | FPUflagSD); // Set D and SD flags ( x/0 )
+					xOR(ptr32[&fpuRegs.fprc[31]], static_cast<s32>(FPUflagD | FPUflagSD)); // Set D and SD flags ( x/0 )
 					x86SetJ8(qjmp2);
 
 					/*--- Make regd +/- Maximum ---*/
@@ -2105,43 +2250,59 @@ namespace R5900
 					const int t0reg = _allocTempXMMreg(XMMT_FPS);
 					//Console.WriteLn("FPU: RSQRT");
 
-					switch (info & (PROCESS_EE_S | PROCESS_EE_T))
+					switch (static_cast<u32>(info) & (PROCESS_EE_S | PROCESS_EE_T))
 					{
 						case PROCESS_EE_S:
 							//Console.WriteLn("FPU: RSQRT case 1");
 							xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
 							if (CHECK_FPU_EXTRA_FLAGS)
+							{
 								recRSQRThelper1(EEREC_D, t0reg);
+							}
 							else
+							{
 								recRSQRThelper2(EEREC_D, t0reg);
+							}
 							break;
 						case PROCESS_EE_T:
 							//Console.WriteLn("FPU: RSQRT case 2");
 							xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_T));
-							xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Fs_]]);
+							xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFs]]);
 							if (CHECK_FPU_EXTRA_FLAGS)
+							{
 								recRSQRThelper1(EEREC_D, t0reg);
+							}
 							else
+							{
 								recRSQRThelper2(EEREC_D, t0reg);
+							}
 							break;
 						case (PROCESS_EE_S | PROCESS_EE_T):
 							//Console.WriteLn("FPU: RSQRT case 3");
 							xMOVSS(xRegisterSSE(t0reg), xRegisterSSE(EEREC_T));
 							xMOVSS(xRegisterSSE(EEREC_D), xRegisterSSE(EEREC_S));
 							if (CHECK_FPU_EXTRA_FLAGS)
+							{
 								recRSQRThelper1(EEREC_D, t0reg);
+							}
 							else
+							{
 								recRSQRThelper2(EEREC_D, t0reg);
+							}
 							break;
 						default:
 							//Console.WriteLn("FPU: RSQRT case 4");
-							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[_Ft_]]);
-							xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[_Fs_]]);
+							xMOVSSZX(xRegisterSSE(t0reg), ptr[&fpuRegs.fpr[FpuFt]]);
+							xMOVSSZX(xRegisterSSE(EEREC_D), ptr[&fpuRegs.fpr[FpuFs]]);
 							if (CHECK_FPU_EXTRA_FLAGS)
+							{
 								recRSQRThelper1(EEREC_D, t0reg);
+							}
 							else
+							{
 								recRSQRThelper2(EEREC_D, t0reg);
+							}
 							break;
 					}
 					_freeXMMreg(t0reg);

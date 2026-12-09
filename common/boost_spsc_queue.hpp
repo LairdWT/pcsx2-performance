@@ -124,7 +124,9 @@ public:
 		const size_t next = next_index(write_index);
 
 		if (next == read_index_.load(std::memory_order_acquire))
+		{
 			return false; /* ringbuffer is full */
+		}
 
 		std::construct_at(buffer + write_index, t);
 
@@ -138,7 +140,9 @@ public:
 		const size_t write_index = write_index_.load(std::memory_order_acquire);
 		const size_t read_index = read_index_.load(std::memory_order_relaxed); // only written from pop thread
 		if (empty(write_index, read_index))
+		{
 			return false;
+		}
 
 		ret = buffer[read_index];
 		buffer[read_index].~T();
@@ -169,7 +173,9 @@ public:
 		const size_t write_index = write_index_.load(std::memory_order_acquire);
 		const size_t read_index = read_index_.load(std::memory_order_relaxed); // only written from pop thread
 		if (empty(write_index, read_index))
+		{
 			return false;
+		}
 
 		f(buffer[read_index]);
 		buffer[read_index].~T();

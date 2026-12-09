@@ -72,10 +72,16 @@ namespace SPU2Savestate
 		[[nodiscard]] std::optional<u16*> DecodeDmaOffset(const DmaOffset offset, std::span<u8> memory)
 		{
 			if (offset.value == null_dma_offset)
+			{
 				return std::optional<u16*>{nullptr};
-			if (offset.value > memory.size())
+			}
+			// Older states allowed offsets through the end of the 128 MiB host backing array.
+			constexpr uptr legacy_window_end = uptr{128} << 20u;
+			if (offset.value > legacy_window_end)
+			{
 				return std::nullopt;
-			return reinterpret_cast<u16*>(memory.data() + offset.value);
+			}
+			return reinterpret_cast<u16*>(memory.data() + (offset.value & (memory.size() - 1u)));
 		}
 	} // namespace
 
@@ -108,7 +114,7 @@ s32 SPU2Savestate::FreezeIt(DataBlock& spud)
 		Console.Error("Cannot save SPU2 state: IOP memory is unavailable.");
 		return -1;
 	}
-	const std::span<const u8> iop_memory(iopMem->Main);
+	const std::span<const u8> iop_memory(iopMem->Main, Ps2MemSize::ExposedIopRam);
 	std::array<DmaOffsets, std::extent_v<decltype(Cores)>> offsets;
 	for (size_t i = 0; i < offsets.size(); i++)
 	{
@@ -188,7 +194,7 @@ s32 SPU2Savestate::ThawIt(DataBlock& spud)
 		return -1;
 	}
 
-	const std::span<u8> iop_memory(iopMem->Main);
+	const std::span<u8> iop_memory(iopMem->Main, Ps2MemSize::ExposedIopRam);
 	std::array<V_Core, std::extent_v<decltype(Cores)>> restored;
 	static_assert(sizeof(restored) == sizeof(spud.Cores));
 	std::memcpy(restored.data(), spud.Cores, sizeof(spud.Cores));

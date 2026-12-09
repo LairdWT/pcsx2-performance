@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cstring>
 
-enum Align_Mode
+enum Align_Mode : u8
 {
 	Align_Outside,
 	Align_Inside,
@@ -18,7 +18,7 @@ enum Align_Mode
 	Align_PosInf
 };
 
-enum Round_Mode
+enum Round_Mode : u8
 {
 	Round_NearestInt = 8,
 	Round_NegInf = 9,
@@ -54,9 +54,9 @@ public:
 	{
 	}
 
-	constexpr GSVector2T(T x, T y)
-		: x(x)
-		, y(y)
+	constexpr GSVector2T(T component0, T component1)
+		: x(component0)
+		, y(component1)
 	{
 	}
 
@@ -144,10 +144,10 @@ PCSX2_FORCE_INLINE_ODR GSVector4::GSVector4(const GSVector4i& v)
 
 PCSX2_FORCE_INLINE_ODR void GSVector4i::sw32_inv(GSVector4i& a, GSVector4i& b, GSVector4i& c, GSVector4i& d)
 {
-	GSVector4 af = GSVector4::cast(a);
-	GSVector4 bf = GSVector4::cast(b);
-	GSVector4 cf = GSVector4::cast(c);
-	GSVector4 df = GSVector4::cast(d);
+	const GSVector4 af = GSVector4::cast(a);
+	const GSVector4 bf = GSVector4::cast(b);
+	const GSVector4 cf = GSVector4::cast(c);
+	const GSVector4 df = GSVector4::cast(d);
 
 	a = GSVector4i::cast(af.xzxz(cf));
 	b = GSVector4i::cast(af.ywyw(cf));

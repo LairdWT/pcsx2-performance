@@ -41,15 +41,15 @@ union tTRXPOS
 	struct
 	{
 		u32 SSAX : 11;
-		u32 _PAD1 : 5;
+		u32 pad1 : 5;
 		u32 SSAY : 11;
-		u32 _PAD2 : 5;
+		u32 pad2 : 5;
 		u32 DSAX : 11;
-		u32 _PAD3 : 5;
+		u32 pad3 : 5;
 		u32 DSAY : 11;
 		u32 DIRY : 1;
 		u32 DIRX : 1;
-		u32 _PAD4 : 3;
+		u32 pad4 : 3;
 	};
 };
 
@@ -137,12 +137,12 @@ typedef FnType_VifCmdHandler* Fnptr_VifCmdHandler;
 
 alignas(16) extern const Fnptr_VifCmdHandler vifCmdHandler[2][128];
 
-PCSX2_FORCE_INLINE static int _limit(int a, int max)
+PCSX2_FORCE_INLINE static int vifLimit(int a, int max)
 {
 	return ((a > max) ? max : a);
 }
 
-enum VifModes
+enum VifModes : u8
 {
 	VIF_NORMAL_TO_MEM_MODE = 0,
 	VIF_NORMAL_FROM_MEM_MODE = 1,

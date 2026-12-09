@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
-#define _PC_ // disables MIPS opcode macros.
+#define MIPS_PC // disables MIPS opcode macros.
 
 #include "R3000A.h"
 #include "Common.h"
@@ -166,13 +166,11 @@ static PCSX2_FORCE_INLINE bool WriteFifoToIOP()
 
 	SIF_LOG("Sif 1 IOP doing transfer %04X to %08X", readSize, HW_DMA10_MADR);
 
-	sif1.fifo.read((u32*)iopPhysMem(hw_dma10.madr), readSize);
+	sif1.fifo.readToIop(hw_dma10.madr, readSize);
 	if (DmaProfile::enabled)
 	{
 		s_flow.read_words += readSize;
 	}
-	psxCpu->Clear(hw_dma10.madr, readSize);
-	hw_dma10.madr += readSize << 2;
 	sif1.iop.cycles += readSize >> 2; // fixme: should be >> 4
 	sif1.iop.counter -= readSize;
 
@@ -237,12 +235,16 @@ static PCSX2_FORCE_INLINE bool SIFIOPReadTag()
 
 
 	if (sif1words > 0xFFFFC)
+	{
 		DevCon.Warning("SIF1 Overrun %x", sif1words);
+	}
 	//Maximum transfer amount 1mb-16 also masking out top part which is a "Mode" cache stuff, we don't care :)
 	sif1.iop.counter = sif1words & 0xFFFFC;
 
 	if (sif1tag.IRQ || (sif1tag.ID & 4))
+	{
 		sif1.iop.end = true;
+	}
 
 	return true;
 }
@@ -320,14 +322,16 @@ static PCSX2_FORCE_INLINE void HandleEETransfer()
 		{
 			done = false;
 			if (!ProcessEETag())
+			{
 				return;
+			}
 		}
 	}
 	else
 	{
 		if (dmacRegs.ctrl.STD == STD_SIF1)
 		{
-			if ((sif1ch.chcr.MOD == NORMAL_MODE) || ((sif1ch.chcr.TAG >> 28) & 0x7) == TAG_REFS)
+			if ((sif1ch.chcr.MOD == NORMAL_MODE) || sif1ch.chcr.tag().ID == TAG_REFS)
 			{
 				//DevCon.Warning("SIF1 Stall Control");
 				const int writeSize = std::min((s32)sif1ch.qwc, sif1.fifo.sif_free() >> 2);
@@ -374,8 +378,8 @@ static PCSX2_FORCE_INLINE void HandleIOPTransfer()
 
 static PCSX2_FORCE_INLINE void Sif1End()
 {
-	psHu32(SBUS_F240) &= ~0x40;
-	psHu32(SBUS_F240) &= ~0x4000;
+	psHu32(SBUS_F240) &= ~0x40u;
+	psHu32(SBUS_F240) &= ~0x4000u;
 
 	DMA_LOG("SIF1 DMA End");
 }
@@ -409,7 +413,9 @@ PCSX2_FORCE_INLINE void SIF1Dma()
 	{
 		const int writeSize = std::min((s32)sif1ch.qwc, sif1.fifo.sif_free() >> 2);
 		if ((sif1ch.madr + (writeSize * 16)) > dmacRegs.stadr.ADDR)
+		{
 			return;
+		}
 	}
 
 	sif1_dma_stall = false;
@@ -454,7 +460,7 @@ PCSX2_FORCE_INLINE void sif1Interrupt()
 	{
 		++s_flow.iop_irqs;
 	}
-	HW_DMA10_CHCR &= ~0x01000000; //reset TR flag
+	HW_DMA10_CHCR &= ~0x01000000u; //reset TR flag
 	psxDmaInterrupt2(3);
 }
 
@@ -479,7 +485,7 @@ PCSX2_FORCE_INLINE void dmaSIF1()
 		SIF_LOG("warning, sif1.fifoReadPos != sif1.fifoWritePos");
 	}
 
-	psHu32(SBUS_F240) |= 0x4000;
+	psHu32(SBUS_F240) |= 0x4000u;
 	sif1.ee.busy = true;
 
 	CPU_SET_DMASTALL(DMAC_SIF1, false);
@@ -497,7 +503,7 @@ PCSX2_FORCE_INLINE void dmaSIF1()
 
 	if (sif1ch.chcr.MOD == CHAIN_MODE && sif1ch.qwc > 0)
 	{
-		if ((sif1ch.chcr.tag().ID == TAG_REFE) || (sif1ch.chcr.tag().ID == TAG_END) || (sif1ch.chcr.tag().IRQ && vif1ch.chcr.TIE))
+		if ((sif1ch.chcr.tag().ID == TAG_REFE) || (sif1ch.chcr.tag().ID == TAG_END) || (sif1ch.chcr.tag().IRQ && sif1ch.chcr.TIE))
 		{
 			sif1.ee.end = true;
 		}

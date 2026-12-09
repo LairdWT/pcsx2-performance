@@ -35,7 +35,7 @@ using namespace R5900; // for R5900 disasm tools
 s32 EEsCycle; // used to sync the IOP to the EE
 u64 EEoCycle;
 
-alignas(16) cpuRegistersPack _cpuRegistersPack;
+alignas(16) cpuRegistersPack cpuRegistersPackInstance;
 alignas(16) tlbs tlb[48];
 cachedTlbs_t cachedTlbs;
 
@@ -65,32 +65,36 @@ EEBlockTiming ScaleEEBlockCycles(u32 fixed_cycles, s8 rate)
 		const u32 divisor = 8u * static_cast<u32>(rate);
 		// A short dispatch still consumes one tick. Its cost has already been charged.
 		if (fixed_cycles < divisor)
+		{
 			return {1, 0};
+		}
 		return {fixed_cycles / divisor, fixed_cycles % divisor};
 	}
 
-	u32 elapsed = fixed_cycles >> 3;
+	u32 elapsed = fixed_cycles >> 3u;
 	if (fixed_cycles > 40)
 	{
 		switch (rate)
 		{
 			case -3:
 			case -2:
-				elapsed = ((5 + (-2 * (rate + 1))) * fixed_cycles) >> 5;
+				elapsed = ((5 + (-2 * (rate + 1))) * fixed_cycles) >> 5u;
 				break;
 			case -1:
 				elapsed = (fixed_cycles <= 80 || fixed_cycles > 168 ? 5 : 7) * fixed_cycles / 32;
 				break;
 			case 1:
-				elapsed = static_cast<u32>(elapsed / 1.3f);
+				elapsed = static_cast<u32>(static_cast<float>(elapsed) / 1.3f);
 				break;
 			case 2:
 			case 3:
-				elapsed = fixed_cycles >> (2 + rate);
+				elapsed = fixed_cycles >> static_cast<u32>(2 + rate);
+				break;
+			default:
 				break;
 		}
 	}
-	const u32 mask = (rate == 2 || rate == 3) ? (1u << (rate + 2)) - 1 : 7;
+	const u32 mask = (rate == 2 || rate == 3) ? (1u << static_cast<u32>(rate + 2)) - 1u : 7u;
 	return {std::max(elapsed, 1u), fixed_cycles & mask};
 }
 
@@ -136,7 +140,7 @@ PCSX2_RELEASE_INLINE void cpuException(u32 code, u32 bd)
 	u32 offset = 0;
 
 	cpuRegs.branch = 0; // Tells the interpreter that an exception occurred during a branch.
-	cpuRegs.CP0.n.Cause = code & 0xffff;
+	cpuRegs.CP0.n.Cause = code & 0xffffu;
 
 	if (cpuRegs.CP0.n.Status.b.ERL == 0)
 	{
@@ -144,12 +148,18 @@ PCSX2_RELEASE_INLINE void cpuException(u32 code, u32 bd)
 		errLevel2 = false;
 		checkStatus = (cpuRegs.CP0.n.Status.b.BEV == 0); //  for TLB/general exceptions
 
-		if (((code & 0x7C) >= 0x8) && ((code & 0x7C) <= 0xC))
+		if (((code & 0x7Cu) >= 0x8) && ((code & 0x7Cu) <= 0xC))
+		{
 			offset = 0x0; //TLB Refill
-		else if ((code & 0x7C) == 0x0)
+		}
+		else if ((code & 0x7Cu) == 0x0)
+		{
 			offset = 0x200; //Interrupt
+		}
 		else
+		{
 			offset = 0x180; // Everything else
+		}
 	}
 	else
 	{
@@ -158,7 +168,7 @@ PCSX2_RELEASE_INLINE void cpuException(u32 code, u32 bd)
 		checkStatus = (cpuRegs.CP0.n.Status.b.DEV == 0); // for perf/debug exceptions
 
 		Console.Error("*PCSX2* FIX ME: Level 2 cpuException");
-		if ((code & 0x38000) <= 0x8000)
+		if ((code & 0x38000u) <= 0x8000)
 		{
 			//Reset / NMI
 			cpuRegs.pc = 0xBFC00000;
@@ -166,12 +176,18 @@ PCSX2_RELEASE_INLINE void cpuException(u32 code, u32 bd)
 			cpuUpdateOperationMode();
 			return;
 		}
-		else if ((code & 0x38000) == 0x10000)
+		else if ((code & 0x38000u) == 0x10000)
+		{
 			offset = 0x80; //Performance Counter
-		else if ((code & 0x38000) == 0x18000)
+		}
+		else if ((code & 0x38000u) == 0x18000)
+		{
 			offset = 0x100; //Debug
+		}
 		else
+		{
 			Console.Error("Unknown Level 2 Exception!! Cause %x", code);
+		}
 	}
 
 	if (cpuRegs.CP0.n.Status.b.EXL == 0)
@@ -193,13 +209,19 @@ PCSX2_RELEASE_INLINE void cpuException(u32 code, u32 bd)
 	{
 		offset = 0x180; //Override the cause
 		if (errLevel2)
+		{
 			Console.Warning("cpuException: Status.EXL = 1 cause %x", code);
+		}
 	}
 
 	if (checkStatus)
+	{
 		cpuRegs.pc = 0x80000000 + offset;
+	}
 	else
+	{
 		cpuRegs.pc = 0xBFC00200 + offset;
+	}
 
 	cpuUpdateOperationMode();
 }
@@ -215,8 +237,8 @@ void cpuTlbMiss(u32 addr, u32 bd, u32 excode)
 
 	cpuRegs.CP0.n.BadVAddr = addr;
 	cpuRegs.CP0.n.Context &= 0xFF80000F;
-	cpuRegs.CP0.n.Context |= (addr >> 9) & 0x007FFFF0;
-	cpuRegs.CP0.n.EntryHi = (addr & 0xFFFFE000) | (cpuRegs.CP0.n.EntryHi & 0x1FFF);
+	cpuRegs.CP0.n.Context |= (addr >> 9u) & 0x007FFFF0u;
+	cpuRegs.CP0.n.EntryHi = (addr & 0xFFFFE000) | (cpuRegs.CP0.n.EntryHi & 0x1FFFu);
 
 	cpuRegs.pc -= 4;
 	cpuException(excode, bd);
@@ -253,7 +275,9 @@ PCSX2_FORCE_INLINE void cpuSetNextEventDelta(s32 delta)
 PCSX2_FORCE_INLINE int cpuGetCycles(int interrupt)
 {
 	if (interrupt == VU_MTVU_BUSY && (!THREAD_VU1 || INSTANT_VU1))
+	{
 		return 1;
+	}
 	else
 	{
 		const int cycles = (cpuRegs.sCycle[interrupt] + cpuRegs.eCycle[interrupt]) - cpuRegs.cycle;
@@ -287,22 +311,28 @@ PCSX2_FORCE_INLINE void cpuClearInt(uint i)
 static PCSX2_FORCE_INLINE void TESTINT(u8 n, void (*callback)())
 {
 	if (!(cpuRegs.interrupt & (1 << n)))
+	{
 		return;
+	}
 
 	if (CHECK_INSTANTDMAHACK || cpuTestCycle(cpuRegs.sCycle[n], cpuRegs.eCycle[n]))
 	{
 		if (DmaProfile::enabled && n <= DMAC_MFIFO_GIF)
+		{
 			DmaProfile::Dispatch(n);
+		}
 		cpuClearInt(n);
 		callback();
 	}
 	else
+	{
 		cpuSetNextEvent(cpuRegs.sCycle[n], cpuRegs.eCycle[n]);
+	}
 }
 
 // [TODO] move this function to Dmac.cpp, and remove most of the DMAC-related headers from
 // being included into R5900.cpp.
-static PCSX2_FORCE_INLINE bool _cpuTestInterrupts()
+static PCSX2_FORCE_INLINE bool cpuTestInterrupts()
 {
 
 	if (!dmacRegs.ctrl.DMAE || (psHu8(DMAC_ENABLER + 2) & 1))
@@ -345,20 +375,28 @@ static PCSX2_FORCE_INLINE bool _cpuTestInterrupts()
 		}
 
 		if (eeRunInterruptScan == INT_REQ_LOOP)
+		{
 			eeRunInterruptScan = INT_RUNNING;
+		}
 		else
+		{
 			break;
+		}
 	}
 
 	eeRunInterruptScan = INT_NOT_RUNNING;
 
-	if ((cpuRegs.interrupt & 0x1FFFF) & ~cpuRegs.dmastall)
+	if ((cpuRegs.interrupt & 0x1FFFFu) & ~cpuRegs.dmastall)
+	{
 		return true;
+	}
 	else
+	{
 		return false;
+	}
 }
 
-static PCSX2_FORCE_INLINE void _cpuTestTIMR()
+static PCSX2_FORCE_INLINE void cpuTestTIMR()
 {
 	cpuRegs.CP0.n.Count += cpuRegs.cycle - cpuRegs.lastCOP0Cycle;
 	cpuRegs.lastCOP0Cycle = cpuRegs.cycle;
@@ -376,7 +414,7 @@ static PCSX2_FORCE_INLINE void _cpuTestTIMR()
 	}
 }
 
-static PCSX2_FORCE_INLINE void _cpuTestPERF()
+static PCSX2_FORCE_INLINE void cpuTestPERF()
 {
 	// Perfs are updated when read by games (COP0's MFC0/MTC0 instructions), so we need
 	// only update them at semi-regular intervals to keep cpuRegs.cycle from wrapping
@@ -393,7 +431,7 @@ static PCSX2_FORCE_INLINE void _cpuTestPERF()
 
 static bool cpuIntsEnabled(int Interrupt)
 {
-	bool IntType = !!(cpuRegs.CP0.n.Status.val & Interrupt); //Choose either INTC or DMAC, depending on what called it
+	const bool IntType = !!(cpuRegs.CP0.n.Status.val & Interrupt); //Choose either INTC or DMAC, depending on what called it
 
 	return IntType && cpuRegs.CP0.n.Status.b.EIE && cpuRegs.CP0.n.Status.b.IE &&
 	       !cpuRegs.CP0.n.Status.b.EXL && (cpuRegs.CP0.n.Status.b.ERL == 0);
@@ -401,7 +439,7 @@ static bool cpuIntsEnabled(int Interrupt)
 
 // Shared portion of the branch test, called from both the Interpreter
 // and the recompiler.  (moved here to help alleviate redundant code)
-PCSX2_FORCE_INLINE void _cpuEventTest_Shared()
+PCSX2_FORCE_INLINE void cpuEventTest_Shared()
 {
 	eeEventTestIsActive = true;
 	cpuRegs.nextEventCycle = cpuRegs.cycle + eeWaitCycles;
@@ -411,9 +449,11 @@ PCSX2_FORCE_INLINE void _cpuEventTest_Shared()
 	// cycles (fixes Grandia II [PAL], which does a spin loop on a vsync and expects to
 	// be able to read the value before the exception handler clears it).
 
-	uint mask = intcInterrupt() | dmacInterrupt();
+	const uint mask = intcInterrupt() | dmacInterrupt();
 	if (cpuIntsEnabled(mask))
+	{
 		cpuException(mask, cpuRegs.branch);
+	}
 
 	// ---- IOP -------------
 	// * It's important to run a iopEventTest before calling ExecuteBlock. This
@@ -429,7 +469,9 @@ PCSX2_FORCE_INLINE void _cpuEventTest_Shared()
 	EEoCycle = cpuRegs.cycle;
 
 	if (EEsCycle > 0)
+	{
 		iopEventAction = true;
+	}
 
 	if (iopEventAction)
 	{
@@ -446,10 +488,10 @@ PCSX2_FORCE_INLINE void _cpuEventTest_Shared()
 	if (cpuTestCycle(nextStartCounter, nextDeltaCounter))
 	{
 		rcntUpdate();
-		_cpuTestPERF();
+		cpuTestPERF();
 	}
 
-	_cpuTestTIMR();
+	cpuTestTIMR();
 
 	// ---- Interrupts -------------
 	// These are basically just DMAC-related events, which also piggy-back the same bits as
@@ -461,13 +503,17 @@ PCSX2_FORCE_INLINE void _cpuEventTest_Shared()
 		// where a DMA buffer is overwritten without waiting for the transfer to end, which causes the fonts to get all messed up
 		// so to fix it, we run all the DMA's instantly when in the BIOS.
 		// Only use the lower 17 bits of the cpuRegs.interrupt as the upper bits are for VU0/1 sync which can't be done in a tight loop
-		if (CHECK_INSTANTDMAHACK && dmacRegs.ctrl.DMAE && !(psHu8(DMAC_ENABLER + 2) & 1) && (cpuRegs.interrupt & 0x1FFFF))
+		if (CHECK_INSTANTDMAHACK && dmacRegs.ctrl.DMAE && !(psHu8(DMAC_ENABLER + 2) & 1) && (cpuRegs.interrupt & 0x1FFFFu))
 		{
-			while ((cpuRegs.interrupt & 0x1FFFF) && _cpuTestInterrupts())
+			while ((cpuRegs.interrupt & 0x1FFFFu) && cpuTestInterrupts())
+			{
 				;
+			}
 		}
 		else
-			_cpuTestInterrupts();
+		{
+			cpuTestInterrupts();
+		}
 	}
 
 	// ---- VU Sync -------------
@@ -505,10 +551,14 @@ PCSX2_RELEASE_INLINE void cpuTestINTCInts()
 	// Check the COP0's Status register for general interrupt disables, and the 0x400
 	// bit (which is INTC master toggle).
 	if (!cpuIntsEnabled(0x400))
+	{
 		return;
+	}
 
 	if ((psHu32(INTC_STAT) & psHu32(INTC_MASK)) == 0)
+	{
 		return;
+	}
 
 	cpuSetNextEventDelta(4);
 	if (eeEventTestIsActive && (psxRegs.iopCycleEE > 0))
@@ -523,11 +573,15 @@ PCSX2_FORCE_INLINE void cpuTestDMACInts()
 	// Check the COP0's Status register for general interrupt disables, and the 0x800
 	// bit (which is the DMAC master toggle).
 	if (!cpuIntsEnabled(0x800))
+	{
 		return;
+	}
 
 	if (((psHu16(0xe012) & psHu16(0xe010)) == 0) &&
 		((psHu16(0xe010) & 0x8000) == 0))
+	{
 		return;
+	}
 
 	cpuSetNextEventDelta(4);
 	if (eeEventTestIsActive && (psxRegs.iopCycleEE > 0))
@@ -541,8 +595,8 @@ PCSX2_FORCE_INLINE void cpuTestTIMRInts()
 {
 	if ((cpuRegs.CP0.n.Status.val & 0x10007) == 0x10001)
 	{
-		_cpuTestPERF();
-		_cpuTestTIMR();
+		cpuTestPERF();
+		cpuTestTIMR();
 	}
 }
 
@@ -556,9 +610,13 @@ PCSX2_FORCE_INLINE void cpuTestHwInts()
 PCSX2_FORCE_INLINE void CPU_SET_DMASTALL(EE_EventType n, bool set)
 {
 	if (set)
+	{
 		cpuRegs.dmastall |= 1 << n;
+	}
 	else
+	{
 		cpuRegs.dmastall &= ~(1 << n);
+	}
 }
 
 PCSX2_FORCE_INLINE void CPU_INT(EE_EventType n, s32 ecycle)
@@ -570,7 +628,7 @@ PCSX2_FORCE_INLINE void CPU_INT(EE_EventType n, s32 ecycle)
 		// A doubled graphics bus can bring a deferred transfer under this threshold.
 		// Keep its positive delay so it cannot retire in the same interrupt scan.
 		const bool timed_graphics = ecycle > 0 && EmuConfig.Speedhacks.FastGraphicsDMA &&
-			(n == DMAC_VIF1 || n == DMAC_GIF || n == DMAC_MFIFO_VIF || n == DMAC_MFIFO_GIF);
+		                            (n == DMAC_VIF1 || n == DMAC_GIF || n == DMAC_MFIFO_VIF || n == DMAC_MFIFO_GIF);
 		if (!timed_graphics)
 		{
 			eeRunInterruptScan = INT_REQ_LOOP;
@@ -585,7 +643,9 @@ PCSX2_FORCE_INLINE void CPU_INT(EE_EventType n, s32 ecycle)
 	// This can be used on games with PATH3 masking issues for example, or when
 	// some FMV look bad.
 	if (CHECK_EETIMINGHACK && n < VIF_VU0_FINISH)
+	{
 		ecycle = 8;
+	}
 
 	cpuRegs.interrupt |= 1 << n;
 	cpuRegs.sCycle[n] = cpuRegs.cycle;
@@ -609,20 +669,26 @@ PCSX2_FORCE_INLINE void CPU_INT(EE_EventType n, s32 ecycle)
 int ParseArgumentString(u32 arg_block)
 {
 	if (!arg_block)
+	{
 		return 0;
+	}
 
 	int argc = 0;
 	bool wasSpace = true; // status of last char. scanned
-	int args_len = strlen((char*)PSM(arg_block));
+	const int args_len = strlen((char*)PSM(arg_block));
 	for (int i = 0; i < args_len; i++)
 	{
-		char curchar = *(char*)PSM(arg_block + i);
+		const char curchar = *(char*)PSM(arg_block + i);
 		if (curchar == '\0')
+		{
 			break; // should never reach this
+		}
 
-		bool isSpace = (curchar == ' ');
+		const bool isSpace = (curchar == ' ');
 		if (isSpace)
+		{
 			memset(PSM(arg_block + i), 0, 1);
+		}
 		else if (wasSpace) // then we're at a new arg
 		{
 			if (argc < kMaxArgs)
@@ -642,7 +708,9 @@ int ParseArgumentString(u32 arg_block)
 	// Check our args block
 	Console.WriteLn("ParseArgumentString: Saving these strings:");
 	for (int a = 0; a < argc; a++)
+	{
 		Console.WriteLn("%p -> '%s'.", g_argPtrs[a], (char*)PSM(g_argPtrs[a]));
+	}
 #endif
 	return argc;
 }
@@ -658,11 +726,15 @@ void eeloadHook()
 		Console.WriteLn("eeloadHook: EELOAD was called with %d arguments according to $a0 and %d according to vargs block:",
 			argc, memRead32(cpuRegs.GPR.n.a1.UD[0] - 4));
 		for (int a = 0; a < argc; a++)
+		{
 			Console.WriteLn("argv[%d]: %p -> %p -> '%s'", a, cpuRegs.GPR.n.a1.UL[0] + (a * 4),
 				memRead32(cpuRegs.GPR.n.a1.UD[0] + (a * 4)), (char*)PSM(memRead32(cpuRegs.GPR.n.a1.UD[0] + (a * 4))));
+		}
 #endif
 		if (argc > 1)
+		{
 			elfname = (char*)PSM(memRead32(cpuRegs.GPR.n.a1.UD[0] + 4)); // argv[1] in OSDSYS's invocation "EELOAD <game ELF>"
+		}
 
 		// This code fires if the user chooses "full boot". First the Sony Computer Entertainment screen appears. This is the result
 		// of an EELOAD call that does not want to accept launch arguments (but we patch it to do so in eeloadHook2() in fast boot
@@ -685,7 +757,7 @@ void eeloadHook()
 				memset(PSM(arg_ptr + arg_len), 0x20, 1);
 			}
 			strcpy((char*)PSM(arg_ptr + arg_len + 1), EmuConfig.CurrentGameArgs.c_str());
-			u32 first_arg_ptr = memRead32(cpuRegs.GPR.n.a1.UD[0]);
+			const u32 first_arg_ptr = memRead32(cpuRegs.GPR.n.a1.UD[0]);
 #if DEBUG_LAUNCHARG
 			Console.WriteLn("eeloadHook: arg block is '%s'.", (char*)PSM(first_arg_ptr));
 #endif
@@ -693,14 +765,18 @@ void eeloadHook()
 
 			// Write pointer to next slot in $a1
 			for (int a = 0; a < argc; a++)
+			{
 				memWrite32(cpuRegs.GPR.n.a1.UD[0] + (a * 4), g_argPtrs[a]);
+			}
 			cpuRegs.GPR.n.a0.SD[0] = argc;
 #if DEBUG_LAUNCHARG
 			// Check our work
 			Console.WriteLn("eeloadHook: New arguments are:");
 			for (int a = 0; a < argc; a++)
+			{
 				Console.WriteLn("argv[%d]: %p -> '%s'", a, memRead32(cpuRegs.GPR.n.a1.UD[0] + (a * 4)),
 					(char*)PSM(memRead32(cpuRegs.GPR.n.a1.UD[0] + (a * 4))));
+			}
 #endif
 		}
 		// else it's presumed that the invocation is "EELOAD <game ELF> <<launch args>>", coming from PS2LOGO, and we needn't do
@@ -711,7 +787,9 @@ void eeloadHook()
 	// it calls rom0:OSDSYS by default, which displays the Sony Computer Entertainment screen. OSDSYS then calls "EELOAD
 	// rom0:PS2LOGO" and we end up above.
 	else
+	{
 		Console.WriteLn("eeloadHook: EELOAD was called with no arguments.");
+	}
 #endif
 
 	// If "fast boot" was chosen, then on EELOAD's first call we won't yet know what the game's ELF is. Find the name and write it
@@ -782,7 +860,9 @@ void eeloadHook()
 void eeloadHook2()
 {
 	if (EmuConfig.CurrentGameArgs.empty())
+	{
 		return;
+	}
 
 	if (!g_osdsys_str)
 	{
@@ -795,16 +875,16 @@ void eeloadHook2()
 
 	// Add args string after game's ELF name that was written over "rom0:OSDSYS" by eeloadHook(). In between the ELF name and args
 	// string we insert a space character so that ParseArgumentString() has one continuous string to process.
-	int game_len = strlen((char*)PSM(g_osdsys_str));
+	const int game_len = strlen((char*)PSM(g_osdsys_str));
 	memset(PSM(g_osdsys_str + game_len), 0x20, 1);
 	strcpy((char*)PSM(g_osdsys_str + game_len + 1), EmuConfig.CurrentGameArgs.c_str());
 #if DEBUG_LAUNCHARG
 	Console.WriteLn("eeloadHook2: arg block is '%s'.", (char*)PSM(g_osdsys_str));
 #endif
-	int argc = ParseArgumentString(g_osdsys_str);
+	const int argc = ParseArgumentString(g_osdsys_str);
 
 	// Back up 4 bytes from start of args block for every arg + 4 bytes for start of argv pointer block, write pointers
-	uptr block_start = g_osdsys_str - (argc * 4);
+	const uptr block_start = g_osdsys_str - (argc * 4);
 	for (int a = 0; a < argc; a++)
 	{
 #if DEBUG_LAUNCHARG
@@ -823,13 +903,15 @@ void eeloadHook2()
 
 inline bool isBranchOrJump(u32 addr)
 {
-	u32 op = memRead32(addr);
+	const u32 op = memRead32(addr);
 	const OPCODE& opcode = GetInstruction(op);
 
 	// Return false for eret & syscall as they are branch type in pcsx2 debugging tools,
 	// but shouldn't have delay slot in isBreakpointNeeded/isMemcheckNeeded.
 	if ((opcode.flags == (IS_BRANCH | BRANCHTYPE_SYSCALL)) || (opcode.flags == (IS_BRANCH | BRANCHTYPE_ERET)))
+	{
 		return false;
+	}
 
 	return (opcode.flags & IS_BRANCH) != 0;
 }
@@ -842,11 +924,15 @@ int isBreakpointNeeded(u32 addr)
 {
 	int bpFlags = 0;
 	if (CBreakPoints::IsAddressBreakPoint(BREAKPOINT_EE, addr))
+	{
 		bpFlags += 1;
+	}
 
 	// there may be a breakpoint in the delay slot
 	if (isBranchOrJump(addr) && CBreakPoints::IsAddressBreakPoint(BREAKPOINT_EE, addr + 4))
+	{
 		bpFlags += 2;
+	}
 
 	return bpFlags;
 }
@@ -854,17 +940,23 @@ int isBreakpointNeeded(u32 addr)
 int isMemcheckNeeded(u32 pc)
 {
 	if (CBreakPoints::GetNumMemchecks() == 0)
+	{
 		return 0;
+	}
 
 	u32 addr = pc;
 	if (isBranchOrJump(addr))
+	{
 		addr += 4;
+	}
 
-	u32 op = memRead32(addr);
+	const u32 op = memRead32(addr);
 	const OPCODE& opcode = GetInstruction(op);
 
 	if (opcode.flags & IS_MEMORY)
+	{
 		return addr == pc ? 1 : 2;
+	}
 
 	return 0;
 }

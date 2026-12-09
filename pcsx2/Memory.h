@@ -147,13 +147,13 @@ namespace SysMemory
 } // namespace SysMemory
 
 
-#define PSM(mem) (vtlb_GetPhyPtr((mem) & 0x1fffffff))
+#define PSM(mem) (vtlb_GetPhyPtr(static_cast<u32>(mem) & 0x1fffffffu))
 
-#define psHu8(mem) (*(u8*)&eeHw[(mem) & 0xffff])
-#define psHu16(mem) (*(u16*)&eeHw[(mem) & 0xffff])
-#define psHu32(mem) (*(u32*)&eeHw[(mem) & 0xffff])
-#define psHu64(mem) (*(u64*)&eeHw[(mem) & 0xffff])
-#define psHu128(mem) (*(u128*)&eeHw[(mem) & 0xffff])
+#define psHu8(mem) (*(u8*)&eeHw[static_cast<u32>(mem) & 0xffffu])
+#define psHu16(mem) (*(u16*)&eeHw[static_cast<u32>(mem) & 0xffffu])
+#define psHu32(mem) (*(u32*)&eeHw[static_cast<u32>(mem) & 0xffffu])
+#define psHu64(mem) (*(u64*)&eeHw[static_cast<u32>(mem) & 0xffffu])
+#define psHu128(mem) (*(u128*)&eeHw[static_cast<u32>(mem) & 0xffffu])
 
 #define psSu32(mem) (*(u32*)&eeMem->Scratch[(mem) & 0x3fff])
 #define psSu64(mem) (*(u64*)&eeMem->Scratch[(mem) & 0x3fff])

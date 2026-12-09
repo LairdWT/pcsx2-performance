@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include <bit>
+
 #include "Common.h"
 
 #include <bit>
@@ -74,14 +76,10 @@ static PCSX2_FORCE_INLINE bool PERF_ShouldCountEvent(uint evt)
 		case 4: // BTAC/TLB miss
 		case 5: // ITLB/DTLB miss
 		case 6: // Data/Instruction cache miss
-			return false;
-
 		case 7: // Access to DTLB / WBB single request fail
 		case 8: // Non-blocking load / WBB burst request fail
 		case 9:
 		case 10:
-			return false;
-
 		case 11: // CPU address bus busy / CPU data bus busy
 			return false;
 
@@ -90,9 +88,9 @@ static PCSX2_FORCE_INLINE bool PERF_ShouldCountEvent(uint evt)
 		case 14: // COP2/COP1 instruction complete
 		case 15: // Load/Store completed
 			return true;
+		default:
+			return false;
 	}
-
-	return false;
 }
 
 // Diagnostics for event modes that we just ignore for now.  Using these perf units could
@@ -101,10 +99,14 @@ static PCSX2_FORCE_INLINE bool PERF_ShouldCountEvent(uint evt)
 void COP0_DiagnosticPCCR()
 {
 	if (cpuRegs.PERF.n.pccr.b.Event0 >= 7 && cpuRegs.PERF.n.pccr.b.Event0 <= 10)
+	{
 		Console.Warning("PERF/PCR0 Unsupported Update Event Mode = 0x%x", cpuRegs.PERF.n.pccr.b.Event0);
+	}
 
 	if (cpuRegs.PERF.n.pccr.b.Event1 >= 7 && cpuRegs.PERF.n.pccr.b.Event1 <= 10)
+	{
 		Console.Warning("PERF/PCR1 Unsupported Update Event Mode = 0x%x", cpuRegs.PERF.n.pccr.b.Event1);
+	}
 }
 extern int branch;
 PCSX2_FORCE_INLINE void COP0_UpdatePCCR()
@@ -130,7 +132,9 @@ PCSX2_FORCE_INLINE void COP0_UpdatePCCR()
 		{
 			u32 incr = cpuRegs.cycle - cpuRegs.lastPERFCycle[0];
 			if (incr == 0)
+			{
 				incr++;
+			}
 
 			// use prev/XOR method for one-time exceptions (but likely less correct)
 			//u32 prev = cpuRegs.PERF.n.pcr0;
@@ -181,7 +185,9 @@ PCSX2_FORCE_INLINE void COP0_UpdatePCCR()
 		{
 			u32 incr = cpuRegs.cycle - cpuRegs.lastPERFCycle[1];
 			if (incr == 0)
+			{
 				incr++;
+			}
 
 			cpuRegs.PERF.n.pcr1 += incr;
 
@@ -242,7 +248,9 @@ void MapTLB(const tlbs& t, int i)
 	if (t.isSPR())
 	{
 		if (t.VPN2() != 0x70000000)
+		{
 			Console.Warning("COP0: Mapping Scratchpad to non-default address 0x%08X", t.VPN2());
+		}
 
 		vtlb_VMapBuffer(t.VPN2(), eeMem->Scratch, Ps2MemSize::Scratch);
 	}
@@ -371,9 +379,13 @@ void WriteTLB(int i)
 	else
 	{
 		if (!tlb[i].EntryLo0.isValidCacheMode())
+		{
 			tlb[i].EntryLo0.C = 2;
+		}
 		if (!tlb[i].EntryLo1.isValidCacheMode())
+		{
 			tlb[i].EntryLo1.C = 2;
+		}
 	}
 
 	if (!tlb[i].isSPR() && ((tlb[i].EntryLo0.V && tlb[i].EntryLo0.isCached()) || (tlb[i].EntryLo1.V && tlb[i].EntryLo1.isCached())))
@@ -488,36 +500,40 @@ namespace R5900
 						}
 					}
 					if (cpuRegs.CP0.n.Index == 0xFFFFFFFF)
+					{
 						cpuRegs.CP0.n.Index = 0x80000000;
+					}
 				}
 
 				void MFC0()
 				{
 					// Note on _Rd_ Condition 9: CP0.Count should be updated even if _Rt_ is 0.
-					if ((_Rd_ != 9) && !_Rt_)
+					if ((MIPS_Rd != 9) && !MIPS_Rt)
+					{
 						return;
+					}
 
 					//if(bExecBIOS == FALSE && _Rd_ == 25) Console.WriteLn("MFC0 _Rd_ %x = %x", _Rd_, cpuRegs.CP0.r[_Rd_]);
-					switch (_Rd_)
+					switch (MIPS_Rd)
 					{
 						case 12:
-							cpuRegs.GPR.r[_Rt_].SD[0] = (s32)(cpuRegs.CP0.r[_Rd_] & 0xf0c79c1f);
+							cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)(cpuRegs.CP0.r[MIPS_Rd] & 0xf0c79c1f);
 							break;
 
 						case 25:
-							if (0 == (_Imm_ & 1)) // MFPS, register value ignored
+							if (0 == (MIPS_Imm & 1)) // MFPS, register value ignored
 							{
-								cpuRegs.GPR.r[_Rt_].SD[0] = (s32)cpuRegs.PERF.n.pccr.val;
+								cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)cpuRegs.PERF.n.pccr.val;
 							}
-							else if (0 == (_Imm_ & 2)) // MFPC 0, only LSB of register matters
+							else if (0 == (MIPS_Imm & 2)) // MFPC 0, only LSB of register matters
 							{
 								COP0_UpdatePCCR();
-								cpuRegs.GPR.r[_Rt_].SD[0] = (s32)cpuRegs.PERF.n.pcr0;
+								cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)cpuRegs.PERF.n.pcr0;
 							}
 							else // MFPC 1
 							{
 								COP0_UpdatePCCR();
-								cpuRegs.GPR.r[_Rt_].SD[0] = (s32)cpuRegs.PERF.n.pcr1;
+								cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)cpuRegs.PERF.n.pcr1;
 							}
 							/*Console.WriteLn("MFC0 PCCR = %x PCR0 = %x PCR1 = %x IMM= %x",  params
 cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
@@ -529,37 +545,41 @@ cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
 
 						case 9:
 						{
-							s64 incr = cpuRegs.cycle - cpuRegs.lastCOP0Cycle;
+							s64 incr = std::bit_cast<s64>(cpuRegs.cycle - cpuRegs.lastCOP0Cycle);
 							if (incr == 0)
+							{
 								incr++;
+							}
 							cpuRegs.CP0.n.Count += incr;
 							cpuRegs.lastCOP0Cycle = cpuRegs.cycle;
-							if (!_Rt_)
+							if (!MIPS_Rt)
+							{
 								break;
+							}
 						}
 							[[fallthrough]];
 
 						default:
-							cpuRegs.GPR.r[_Rt_].SD[0] = (s32)cpuRegs.CP0.r[_Rd_];
+							cpuRegs.GPR.r[MIPS_Rt].SD[0] = (s32)cpuRegs.CP0.r[MIPS_Rd];
 					}
 				}
 
 				void MTC0()
 				{
 					//if(bExecBIOS == FALSE && _Rd_ == 25) Console.WriteLn("MTC0 _Rd_ %x = %x", _Rd_, cpuRegs.CP0.r[_Rd_]);
-					switch (_Rd_)
+					switch (MIPS_Rd)
 					{
 						case 9:
 							cpuRegs.lastCOP0Cycle = cpuRegs.cycle;
-							cpuRegs.CP0.r[9] = cpuRegs.GPR.r[_Rt_].UL[0];
+							cpuRegs.CP0.r[9] = cpuRegs.GPR.r[MIPS_Rt].UL[0];
 							break;
 
 						case 12:
-							WriteCP0Status(cpuRegs.GPR.r[_Rt_].UL[0]);
+							WriteCP0Status(cpuRegs.GPR.r[MIPS_Rt].UL[0]);
 							break;
 
 						case 16:
-							WriteCP0Config(cpuRegs.GPR.r[_Rt_].UL[0]);
+							WriteCP0Config(cpuRegs.GPR.r[MIPS_Rt].UL[0]);
 							break;
 
 						case 24:
@@ -569,29 +589,31 @@ cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
 						case 25:
 							/*if(bExecBIOS == FALSE && _Rd_ == 25) Console.WriteLn("MTC0 PCCR = %x PCR0 = %x PCR1 = %x IMM= %x", params
 	cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
-							if (0 == (_Imm_ & 1)) // MTPS
+							if (0 == (MIPS_Imm & 1)) // MTPS
 							{
-								if (0 != (_Imm_ & 0x3E)) // only effective when the register is 0
+								if (0 != (MIPS_Imm & 0x3E))
+								{ // only effective when the register is 0
 									break;
+								}
 								// Updates PCRs and sets the PCCR.
 								COP0_UpdatePCCR();
-								cpuRegs.PERF.n.pccr.val = cpuRegs.GPR.r[_Rt_].UL[0];
+								cpuRegs.PERF.n.pccr.val = cpuRegs.GPR.r[MIPS_Rt].UL[0];
 								COP0_DiagnosticPCCR();
 							}
-							else if (0 == (_Imm_ & 2)) // MTPC 0, only LSB of register matters
+							else if (0 == (MIPS_Imm & 2)) // MTPC 0, only LSB of register matters
 							{
-								cpuRegs.PERF.n.pcr0 = cpuRegs.GPR.r[_Rt_].UL[0];
+								cpuRegs.PERF.n.pcr0 = cpuRegs.GPR.r[MIPS_Rt].UL[0];
 								cpuRegs.lastPERFCycle[0] = cpuRegs.cycle;
 							}
 							else // MTPC 1
 							{
-								cpuRegs.PERF.n.pcr1 = cpuRegs.GPR.r[_Rt_].UL[0];
+								cpuRegs.PERF.n.pcr1 = cpuRegs.GPR.r[MIPS_Rt].UL[0];
 								cpuRegs.lastPERFCycle[1] = cpuRegs.cycle;
 							}
 							break;
 
 						default:
-							cpuRegs.CP0.r[_Rd_] = cpuRegs.GPR.r[_Rt_].UL[0];
+							cpuRegs.CP0.r[MIPS_Rd] = cpuRegs.GPR.r[MIPS_Rt].UL[0];
 							break;
 					}
 				}
@@ -606,29 +628,41 @@ cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
 				void BC0F()
 				{
 					if (CPCOND0() == 0)
-						intDoBranch(_BranchTarget_);
+					{
+						intDoBranch(MIPS_BranchTarget);
+					}
 				}
 
 				void BC0T()
 				{
 					if (CPCOND0() == 1)
-						intDoBranch(_BranchTarget_);
+					{
+						intDoBranch(MIPS_BranchTarget);
+					}
 				}
 
 				void BC0FL()
 				{
 					if (CPCOND0() == 0)
-						intDoBranch(_BranchTarget_);
+					{
+						intDoBranch(MIPS_BranchTarget);
+					}
 					else
+					{
 						cpuRegs.pc += 4;
+					}
 				}
 
 				void BC0TL()
 				{
 					if (CPCOND0() == 1)
-						intDoBranch(_BranchTarget_);
+					{
+						intDoBranch(MIPS_BranchTarget);
+					}
 					else
+					{
 						cpuRegs.pc += 4;
+					}
 				}
 
 				void ERET()
@@ -671,7 +705,7 @@ cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
 
 				void DI()
 				{
-					if (cpuRegs.CP0.n.Status.b._EDI || cpuRegs.CP0.n.Status.b.EXL ||
+					if (cpuRegs.CP0.n.Status.b.EDI || cpuRegs.CP0.n.Status.b.EXL ||
 						cpuRegs.CP0.n.Status.b.ERL || (cpuRegs.CP0.n.Status.b.KSU == 0))
 					{
 						cpuRegs.CP0.n.Status.b.EIE = 0;
@@ -682,7 +716,7 @@ cpuRegs.PERF.n.pccr, cpuRegs.PERF.n.pcr0, cpuRegs.PERF.n.pcr1, _Imm_ & 0x3F);*/
 
 				void EI()
 				{
-					if (cpuRegs.CP0.n.Status.b._EDI || cpuRegs.CP0.n.Status.b.EXL ||
+					if (cpuRegs.CP0.n.Status.b.EDI || cpuRegs.CP0.n.Status.b.EXL ||
 						cpuRegs.CP0.n.Status.b.ERL || (cpuRegs.CP0.n.Status.b.KSU == 0))
 					{
 						cpuRegs.CP0.n.Status.b.EIE = 1;

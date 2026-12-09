@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#include <bit>
+
 #include "IopGte.h"
 #include "R3000A.h"
 #include "IopMem.h"
@@ -21,7 +23,7 @@
 #endif
 
 #define SUM_FLAG \
-	if (gteFLAG & 0x7F87E000) \
+	if (gteFLAG & 0x7F87E000u) \
 		gteFLAG |= 0x80000000;
 
 #ifdef _MSC_VER_
@@ -39,7 +41,7 @@
 #define gteVY2 ((s16*)psxRegs.CP2D.r)[9]
 #define gteVZ2 ((s16*)psxRegs.CP2D.r)[10]
 #define gteRGB psxRegs.CP2D.r[6]
-#define gteOTZ ((s16*)psxRegs.CP2D.r)[7 * 2]
+#define gteOTZ ((s16*)psxRegs.CP2D.r)[14]
 #define gteIR0 ((s32*)psxRegs.CP2D.r)[8]
 #define gteIR1 ((s32*)psxRegs.CP2D.r)[9]
 #define gteIR2 ((s32*)psxRegs.CP2D.r)[10]
@@ -48,18 +50,18 @@
 #define gteSXY1 ((s32*)psxRegs.CP2D.r)[13]
 #define gteSXY2 ((s32*)psxRegs.CP2D.r)[14]
 #define gteSXYP ((s32*)psxRegs.CP2D.r)[15]
-#define gteSX0 ((s16*)psxRegs.CP2D.r)[12 * 2]
-#define gteSY0 ((s16*)psxRegs.CP2D.r)[12 * 2 + 1]
-#define gteSX1 ((s16*)psxRegs.CP2D.r)[13 * 2]
-#define gteSY1 ((s16*)psxRegs.CP2D.r)[13 * 2 + 1]
-#define gteSX2 ((s16*)psxRegs.CP2D.r)[14 * 2]
-#define gteSY2 ((s16*)psxRegs.CP2D.r)[14 * 2 + 1]
-#define gteSXP ((s16*)psxRegs.CP2D.r)[15 * 2]
-#define gteSYP ((s16*)psxRegs.CP2D.r)[15 * 2 + 1]
-#define gteSZx ((u16*)psxRegs.CP2D.r)[16 * 2]
-#define gteSZ0 ((u16*)psxRegs.CP2D.r)[17 * 2]
-#define gteSZ1 ((u16*)psxRegs.CP2D.r)[18 * 2]
-#define gteSZ2 ((u16*)psxRegs.CP2D.r)[19 * 2]
+#define gteSX0 ((s16*)psxRegs.CP2D.r)[24]
+#define gteSY0 ((s16*)psxRegs.CP2D.r)[25]
+#define gteSX1 ((s16*)psxRegs.CP2D.r)[26]
+#define gteSY1 ((s16*)psxRegs.CP2D.r)[27]
+#define gteSX2 ((s16*)psxRegs.CP2D.r)[28]
+#define gteSY2 ((s16*)psxRegs.CP2D.r)[29]
+#define gteSXP ((s16*)psxRegs.CP2D.r)[30]
+#define gteSYP ((s16*)psxRegs.CP2D.r)[31]
+#define gteSZx ((u16*)psxRegs.CP2D.r)[32]
+#define gteSZ0 ((u16*)psxRegs.CP2D.r)[34]
+#define gteSZ1 ((u16*)psxRegs.CP2D.r)[36]
+#define gteSZ2 ((u16*)psxRegs.CP2D.r)[38]
 #define gteRGB0 psxRegs.CP2D.r[20]
 #define gteRGB1 psxRegs.CP2D.r[21]
 #define gteRGB2 psxRegs.CP2D.r[22]
@@ -72,28 +74,28 @@
 #define gteLZCS psxRegs.CP2D.r[30]
 #define gteLZCR psxRegs.CP2D.r[31]
 
-#define gteR ((u8*)psxRegs.CP2D.r)[6 * 4]
-#define gteG ((u8*)psxRegs.CP2D.r)[6 * 4 + 1]
-#define gteB ((u8*)psxRegs.CP2D.r)[6 * 4 + 2]
-#define gteCODE ((u8*)psxRegs.CP2D.r)[6 * 4 + 3]
+#define gteR ((u8*)psxRegs.CP2D.r)[24]
+#define gteG ((u8*)psxRegs.CP2D.r)[25]
+#define gteB ((u8*)psxRegs.CP2D.r)[26]
+#define gteCODE ((u8*)psxRegs.CP2D.r)[27]
 #define gteC gteCODE
 
-#define gteR0 ((u8*)psxRegs.CP2D.r)[20 * 4]
-#define gteG0 ((u8*)psxRegs.CP2D.r)[20 * 4 + 1]
-#define gteB0 ((u8*)psxRegs.CP2D.r)[20 * 4 + 2]
-#define gteCODE0 ((u8*)psxRegs.CP2D.r)[20 * 4 + 3]
+#define gteR0 ((u8*)psxRegs.CP2D.r)[80]
+#define gteG0 ((u8*)psxRegs.CP2D.r)[81]
+#define gteB0 ((u8*)psxRegs.CP2D.r)[82]
+#define gteCODE0 ((u8*)psxRegs.CP2D.r)[83]
 #define gteC0 gteCODE0
 
-#define gteR1 ((u8*)psxRegs.CP2D.r)[21 * 4]
-#define gteG1 ((u8*)psxRegs.CP2D.r)[21 * 4 + 1]
-#define gteB1 ((u8*)psxRegs.CP2D.r)[21 * 4 + 2]
-#define gteCODE1 ((u8*)psxRegs.CP2D.r)[21 * 4 + 3]
+#define gteR1 ((u8*)psxRegs.CP2D.r)[84]
+#define gteG1 ((u8*)psxRegs.CP2D.r)[85]
+#define gteB1 ((u8*)psxRegs.CP2D.r)[86]
+#define gteCODE1 ((u8*)psxRegs.CP2D.r)[87]
 #define gteC1 gteCODE1
 
-#define gteR2 ((u8*)psxRegs.CP2D.r)[22 * 4]
-#define gteG2 ((u8*)psxRegs.CP2D.r)[22 * 4 + 1]
-#define gteB2 ((u8*)psxRegs.CP2D.r)[22 * 4 + 2]
-#define gteCODE2 ((u8*)psxRegs.CP2D.r)[22 * 4 + 3]
+#define gteR2 ((u8*)psxRegs.CP2D.r)[88]
+#define gteG2 ((u8*)psxRegs.CP2D.r)[89]
+#define gteB2 ((u8*)psxRegs.CP2D.r)[90]
+#define gteCODE2 ((u8*)psxRegs.CP2D.r)[91]
 #define gteC2 gteCODE2
 
 
@@ -148,9 +150,9 @@ __inline unsigned long MFC2(int reg)
 	switch (reg)
 	{
 		case 29:
-			gteORGB = (((gteIR1 >> 7) & 0x1f)) |
-			          (((gteIR2 >> 7) & 0x1f) << 5) |
-			          (((gteIR3 >> 7) & 0x1f) << 10);
+			gteORGB = (((static_cast<u32>(gteIR1) >> 7u) & 0x1fu)) |
+			          (((static_cast<u32>(gteIR2) >> 7u) & 0x1fu) << 5u) |
+			          (((static_cast<u32>(gteIR3) >> 7u) & 0x1fu) << 10u);
 			//			gteORGB = (gteIR1      ) |
 			//					  (gteIR2 <<  5) |
 			//					  (gteIR3 << 10);
@@ -178,22 +180,22 @@ __inline void MTC2(unsigned long value, int reg)
 		case 15:
 			gteSXY0 = gteSXY1;
 			gteSXY1 = gteSXY2;
-			gteSXY2 = value;
-			gteSXYP = value;
+			gteSXY2 = std::bit_cast<s32>(static_cast<u32>(value));
+			gteSXYP = std::bit_cast<s32>(static_cast<u32>(value));
 			break;
 
 		case 16:
 		case 17:
 		case 18:
 		case 19:
-			psxRegs.CP2D.r[reg] = (value & 0xffff);
+			psxRegs.CP2D.r[reg] = (value & 0xffffu);
 			break;
 
 		case 28:
 			psxRegs.CP2D.r[28] = value;
-			gteIR1 = ((value) & 0x1f) << 7;
-			gteIR2 = ((value >> 5) & 0x1f) << 7;
-			gteIR3 = ((value >> 10) & 0x1f) << 7;
+			gteIR1 = static_cast<s32>(((value) & 0x1fu) << 7u);
+			gteIR2 = static_cast<s32>(((value >> 5u) & 0x1fu) << 7u);
+			gteIR3 = static_cast<s32>(((value >> 10u) & 0x1fu) << 7u);
 			//			gteIR1 = (value      ) & 0x1f;
 			//			gteIR2 = (value >>  5) & 0x1f;
 			//			gteIR3 = (value >> 10) & 0x1f;
@@ -204,7 +206,7 @@ __inline void MTC2(unsigned long value, int reg)
 
 		case 30:
 			psxRegs.CP2D.r[30] = value;
-			psxRegs.CP2D.r[31] = Common::CountLeadingSignBits(value);
+			psxRegs.CP2D.r[31] = Common::CountLeadingSignBits(std::bit_cast<s32>(static_cast<u32>(value)));
 			break;
 
 		default:
@@ -214,38 +216,42 @@ __inline void MTC2(unsigned long value, int reg)
 
 void gteMFC2()
 {
-	if (!_Rt_)
+	if (!MIPS_Rt)
+	{
 		return;
-	psxRegs.GPR.r[_Rt_] = MFC2(_Rd_);
+	}
+	psxRegs.GPR.r[MIPS_Rt] = MFC2(MIPS_Rd);
 }
 
 void gteCFC2()
 {
-	if (!_Rt_)
+	if (!MIPS_Rt)
+	{
 		return;
-	psxRegs.GPR.r[_Rt_] = psxRegs.CP2C.r[_Rd_];
+	}
+	psxRegs.GPR.r[MIPS_Rt] = psxRegs.CP2C.r[MIPS_Rd];
 }
 
 void gteMTC2()
 {
-	MTC2(psxRegs.GPR.r[_Rt_], _Rd_);
+	MTC2(psxRegs.GPR.r[MIPS_Rt], MIPS_Rd);
 }
 
 void gteCTC2()
 {
-	psxRegs.CP2C.r[_Rd_] = psxRegs.GPR.r[_Rt_];
+	psxRegs.CP2C.r[MIPS_Rd] = psxRegs.GPR.r[MIPS_Rt];
 }
 
-#define _oB_ (psxRegs.GPR.r[_Rs_] + _Imm_)
+#define _oB_ (psxRegs.GPR.r[MIPS_Rs] + MIPS_Imm)
 
 void gteLWC2()
 {
-	MTC2(iopMemRead32(_oB_), _Rt_);
+	MTC2(iopMemRead32(_oB_), MIPS_Rt);
 }
 
 void gteSWC2()
 {
-	iopMemWrite32(_oB_, MFC2(_Rt_));
+	iopMemWrite32(_oB_, MFC2(MIPS_Rt));
 }
 
 /////LIMITATIONS AND OTHER STUFF************************************
@@ -377,11 +383,11 @@ __inline double NC_OVERFLOW1(double x)
 {
 	if (x < -2147483648.0)
 	{
-		gteFLAG |= 1 << 29;
+		gteFLAG |= 1u << 29u;
 	}
 	else if (x > 2147483647.0)
 	{
-		gteFLAG |= 1 << 26;
+		gteFLAG |= 1u << 26u;
 	}
 
 	return x;
@@ -391,11 +397,11 @@ __inline double NC_OVERFLOW2(double x)
 {
 	if (x < -2147483648.0)
 	{
-		gteFLAG |= 1 << 28;
+		gteFLAG |= 1u << 28u;
 	}
 	else if (x > 2147483647.0)
 	{
-		gteFLAG |= 1 << 25;
+		gteFLAG |= 1u << 25u;
 	}
 
 	return x;
@@ -405,11 +411,11 @@ __inline double NC_OVERFLOW3(double x)
 {
 	if (x < -2147483648.0)
 	{
-		gteFLAG |= 1 << 27;
+		gteFLAG |= 1u << 27u;
 	}
 	else if (x > 2147483647.0)
 	{
-		gteFLAG |= 1 << 24;
+		gteFLAG |= 1u << 24u;
 	}
 
 	return x;
@@ -419,11 +425,11 @@ __inline double NC_OVERFLOW4(double x)
 {
 	if (x < -2147483648.0)
 	{
-		gteFLAG |= 1 << 16;
+		gteFLAG |= 1u << 16u;
 	}
 	else if (x > 2147483647.0)
 	{
-		gteFLAG |= 1 << 15;
+		gteFLAG |= 1u << 15u;
 	}
 
 	return x;
@@ -433,11 +439,11 @@ __inline s32 FNC_OVERFLOW1(s64 x)
 {
 	if (x < (s64)0xffffffff80000000)
 	{
-		gteFLAG |= 1 << 29;
+		gteFLAG |= 1u << 29u;
 	}
 	else if (x > 2147483647)
 	{
-		gteFLAG |= 1 << 26;
+		gteFLAG |= 1u << 26u;
 	}
 
 	return (s32)x;
@@ -447,11 +453,11 @@ __inline s32 FNC_OVERFLOW2(s64 x)
 {
 	if (x < (s64)0xffffffff80000000)
 	{
-		gteFLAG |= 1 << 28;
+		gteFLAG |= 1u << 28u;
 	}
 	else if (x > 2147483647)
 	{
-		gteFLAG |= 1 << 25;
+		gteFLAG |= 1u << 25u;
 	}
 
 	return (s32)x;
@@ -461,11 +467,11 @@ __inline s32 FNC_OVERFLOW3(s64 x)
 {
 	if (x < (s64)0xffffffff80000000)
 	{
-		gteFLAG |= 1 << 27;
+		gteFLAG |= 1u << 27u;
 	}
 	else if (x > 2147483647)
 	{
-		gteFLAG |= 1 << 24;
+		gteFLAG |= 1u << 24u;
 	}
 
 	return (s32)x;
@@ -475,65 +481,65 @@ __inline s32 FNC_OVERFLOW4(s64 x)
 {
 	if (x < (s64)0xffffffff80000000)
 	{
-		gteFLAG |= 1 << 16;
+		gteFLAG |= 1u << 16u;
 	}
 	else if (x > 2147483647)
 	{
-		gteFLAG |= 1 << 15;
+		gteFLAG |= 1u << 15u;
 	}
 
 	return (s32)x;
 }
 
-#define _LIMX(negv, posv, flagb) \
+#define LIMX(negv, posv, flagb) \
 	{ \
 		if (x < (negv)) \
 		{ \
 			x = (negv); \
-			gteFLAG |= (1 << (flagb)); \
+			gteFLAG |= (1u << static_cast<u32>(flagb)); \
 		} \
 		else if (x > (posv)) \
 		{ \
 			x = (posv); \
-			gteFLAG |= (1 << (flagb)); \
+			gteFLAG |= (1u << static_cast<u32>(flagb)); \
 		} \
 		return (x); \
 	}
 
-__inline double limA1S(double x) { _LIMX(-32768.0, 32767.0, 24); }
-__inline double limA2S(double x) { _LIMX(-32768.0, 32767.0, 23); }
-__inline double limA3S(double x) { _LIMX(-32768.0, 32767.0, 22); }
-__inline double limA1U(double x) { _LIMX(0.0, 32767.0, 24); }
-__inline double limA2U(double x) { _LIMX(0.0, 32767.0, 23); }
-__inline double limA3U(double x) { _LIMX(0.0, 32767.0, 22); }
-__inline double limB1(double x) { _LIMX(0.0, 255.0, 21); }
-__inline double limB2(double x) { _LIMX(0.0, 255.0, 20); }
-__inline double limB3(double x) { _LIMX(0.0, 255.0, 19); }
-__inline double limC(double x) { _LIMX(0.0, 65535.0, 18); }
-__inline double limD1(double x) { _LIMX(-1024.0, 1023.0, 14); }
-__inline double limD2(double x) { _LIMX(-1024.0, 1023.0, 13); }
-__inline double limE(double x) { _LIMX(0.0, 4095.0, 12); }
+__inline double limA1S(double x) { LIMX(-32768.0, 32767.0, 24); }
+__inline double limA2S(double x) { LIMX(-32768.0, 32767.0, 23); }
+__inline double limA3S(double x) { LIMX(-32768.0, 32767.0, 22); }
+__inline double limA1U(double x) { LIMX(0.0, 32767.0, 24); }
+__inline double limA2U(double x) { LIMX(0.0, 32767.0, 23); }
+__inline double limA3U(double x) { LIMX(0.0, 32767.0, 22); }
+__inline double limB1(double x) { LIMX(0.0, 255.0, 21); }
+__inline double limB2(double x) { LIMX(0.0, 255.0, 20); }
+__inline double limB3(double x) { LIMX(0.0, 255.0, 19); }
+__inline double limC(double x) { LIMX(0.0, 65535.0, 18); }
+__inline double limD1(double x) { LIMX(-1024.0, 1023.0, 14); }
+__inline double limD2(double x) { LIMX(-1024.0, 1023.0, 13); }
+__inline double limE(double x) { LIMX(0.0, 4095.0, 12); }
 
 __inline double limG1(double x)
 {
 	if (x > 2147483647.0)
 	{
-		gteFLAG |= (1 << 16);
+		gteFLAG |= (1u << 16u);
 	}
 	else if (x < -2147483648.0)
 	{
-		gteFLAG |= (1 << 15);
+		gteFLAG |= (1u << 15u);
 	}
 
 	if (x > 1023.0)
 	{
 		x = 1023.0;
-		gteFLAG |= (1 << 14);
+		gteFLAG |= (1u << 14u);
 	}
 	else if (x < -1024.0)
 	{
 		x = -1024.0;
-		gteFLAG |= (1 << 14);
+		gteFLAG |= (1u << 14u);
 	}
 
 	return (x);
@@ -543,97 +549,97 @@ __inline double limG2(double x)
 {
 	if (x > 2147483647.0)
 	{
-		gteFLAG |= (1 << 16);
+		gteFLAG |= (1u << 16u);
 	}
 	else if (x < -2147483648.0)
 	{
-		gteFLAG |= (1 << 15);
+		gteFLAG |= (1u << 15u);
 	}
 
 	if (x > 1023.0)
 	{
 		x = 1023.0;
-		gteFLAG |= (1 << 13);
+		gteFLAG |= (1u << 13u);
 	}
 	else if (x < -1024.0)
 	{
 		x = -1024.0;
-		gteFLAG |= (1 << 13);
+		gteFLAG |= (1u << 13u);
 	}
 
 	return (x);
 }
 
-__inline s32 F12limA1S(s64 x) { _LIMX(-(32768 << 12), 32767 << 12, 24); }
-__inline s32 F12limA2S(s64 x) { _LIMX(-(32768 << 12), 32767 << 12, 23); }
-__inline s32 F12limA3S(s64 x) { _LIMX(-(32768 << 12), 32767 << 12, 22); }
-__inline s32 F12limA1U(s64 x) { _LIMX(0, 32767 << 12, 24); }
-__inline s32 F12limA2U(s64 x) { _LIMX(0, 32767 << 12, 23); }
-__inline s32 F12limA3U(s64 x) { _LIMX(0, 32767 << 12, 22); }
+__inline s32 F12limA1S(s64 x) { LIMX(-(134217728), 134213632, 24); }
+__inline s32 F12limA2S(s64 x) { LIMX(-(134217728), 134213632, 23); }
+__inline s32 F12limA3S(s64 x) { LIMX(-(134217728), 134213632, 22); }
+__inline s32 F12limA1U(s64 x) { LIMX(0, 134213632, 24); }
+__inline s32 F12limA2U(s64 x) { LIMX(0, 134213632, 23); }
+__inline s32 F12limA3U(s64 x) { LIMX(0, 134213632, 22); }
 
-__inline s16 FlimA1S(s32 x) { _LIMX(-32768, 32767, 24); }
-__inline s16 FlimA2S(s32 x) { _LIMX(-32768, 32767, 23); }
-__inline s16 FlimA3S(s32 x) { _LIMX(-32768, 32767, 22); }
-__inline s16 FlimA1U(s32 x) { _LIMX(0, 32767, 24); }
-__inline s16 FlimA2U(s32 x) { _LIMX(0, 32767, 23); }
-__inline s16 FlimA3U(s32 x) { _LIMX(0, 32767, 22); }
-__inline u8 FlimB1(s32 x) { _LIMX(0, 255, 21); }
-__inline u8 FlimB2(s32 x) { _LIMX(0, 255, 20); }
-__inline u8 FlimB3(s32 x) { _LIMX(0, 255, 19); }
-__inline u16 FlimC(s32 x) { _LIMX(0, 65535, 18); }
-__inline s32 FlimD1(s32 x) { _LIMX(-1024, 1023, 14); }
-__inline s32 FlimD2(s32 x) { _LIMX(-1024, 1023, 13); }
-__inline s32 FlimE(s32 x) { _LIMX(0, 65535, 12); }
+__inline s16 FlimA1S(s32 x) { LIMX(-32768, 32767, 24); }
+__inline s16 FlimA2S(s32 x) { LIMX(-32768, 32767, 23); }
+__inline s16 FlimA3S(s32 x) { LIMX(-32768, 32767, 22); }
+__inline s16 FlimA1U(s32 x) { LIMX(0, 32767, 24); }
+__inline s16 FlimA2U(s32 x) { LIMX(0, 32767, 23); }
+__inline s16 FlimA3U(s32 x) { LIMX(0, 32767, 22); }
+__inline u8 FlimB1(s32 x) { LIMX(0, 255, 21); }
+__inline u8 FlimB2(s32 x) { LIMX(0, 255, 20); }
+__inline u8 FlimB3(s32 x) { LIMX(0, 255, 19); }
+__inline u16 FlimC(s32 x) { LIMX(0, 65535, 18); }
+__inline s32 FlimD1(s32 x) { LIMX(-1024, 1023, 14); }
+__inline s32 FlimD2(s32 x) { LIMX(-1024, 1023, 13); }
+__inline s32 FlimE(s32 x) { LIMX(0, 65535, 12); }
 //__inline s32 FlimE  (s32 x) { _LIMX(0, 4095, 12); }
 
 __inline s32 FlimG1(s64 x)
 {
 	if (x > 2147483647)
 	{
-		gteFLAG |= (1 << 16);
+		gteFLAG |= (1u << 16u);
 	}
 	else if (x < (s64)0xffffffff80000000)
 	{
-		gteFLAG |= (1 << 15);
+		gteFLAG |= (1u << 15u);
 	}
 
 	if (x > 1023)
 	{
 		x = 1023;
-		gteFLAG |= (1 << 14);
+		gteFLAG |= (1u << 14u);
 	}
 	else if (x < -1024)
 	{
 		x = -1024;
-		gteFLAG |= (1 << 14);
+		gteFLAG |= (1u << 14u);
 	}
 
-	return (x);
+	return static_cast<s32>(x);
 }
 
 __inline s32 FlimG2(s64 x)
 {
 	if (x > 2147483647)
 	{
-		gteFLAG |= (1 << 16);
+		gteFLAG |= (1u << 16u);
 	}
 	else if (x < (s64)0xffffffff80000000)
 	{
-		gteFLAG |= (1 << 15);
+		gteFLAG |= (1u << 15u);
 	}
 
 	if (x > 1023)
 	{
 		x = 1023;
-		gteFLAG |= (1 << 13);
+		gteFLAG |= (1u << 13u);
 	}
 	else if (x < -1024)
 	{
 		x = -1024;
-		gteFLAG |= (1 << 13);
+		gteFLAG |= (1u << 13u);
 	}
 
-	return (x);
+	return static_cast<s32>(x);
 }
 
 #define MAC2IR() \
@@ -641,36 +647,36 @@ __inline s32 FlimG2(s64 x)
 		if (gteMAC1 < (long)(-32768)) \
 		{ \
 			gteIR1 = (long)(-32768); \
-			gteFLAG |= 1 << 24; \
+			gteFLAG |= 1u << 24u; \
 		} \
 		else if (gteMAC1 > (long)(32767)) \
 		{ \
 			gteIR1 = (long)(32767); \
-			gteFLAG |= 1 << 24; \
+			gteFLAG |= 1u << 24u; \
 		} \
 		else \
 			gteIR1 = (long)gteMAC1; \
 		if (gteMAC2 < (long)(-32768)) \
 		{ \
 			gteIR2 = (long)(-32768); \
-			gteFLAG |= 1 << 23; \
+			gteFLAG |= 1u << 23u; \
 		} \
 		else if (gteMAC2 > (long)(32767)) \
 		{ \
 			gteIR2 = (long)(32767); \
-			gteFLAG |= 1 << 23; \
+			gteFLAG |= 1u << 23u; \
 		} \
 		else \
 			gteIR2 = (long)gteMAC2; \
 		if (gteMAC3 < (long)(-32768)) \
 		{ \
 			gteIR3 = (long)(-32768); \
-			gteFLAG |= 1 << 22; \
+			gteFLAG |= 1u << 22u; \
 		} \
 		else if (gteMAC3 > (long)(32767)) \
 		{ \
 			gteIR3 = (long)(32767); \
-			gteFLAG |= 1 << 22; \
+			gteFLAG |= 1u << 22u; \
 		} \
 		else \
 			gteIR3 = (long)gteMAC3; \
@@ -682,36 +688,36 @@ __inline s32 FlimG2(s64 x)
 		if (gteMAC1 < (long)0) \
 		{ \
 			gteIR1 = (long)0; \
-			gteFLAG |= 1 << 24; \
+			gteFLAG |= 1u << 24u; \
 		} \
 		else if (gteMAC1 > (long)(32767)) \
 		{ \
 			gteIR1 = (long)(32767); \
-			gteFLAG |= 1 << 24; \
+			gteFLAG |= 1u << 24u; \
 		} \
 		else \
 			gteIR1 = (long)gteMAC1; \
 		if (gteMAC2 < (long)0) \
 		{ \
 			gteIR2 = (long)0; \
-			gteFLAG |= 1 << 23; \
+			gteFLAG |= 1u << 23u; \
 		} \
 		else if (gteMAC2 > (long)(32767)) \
 		{ \
 			gteIR2 = (long)(32767); \
-			gteFLAG |= 1 << 23; \
+			gteFLAG |= 1u << 23u; \
 		} \
 		else \
 			gteIR2 = (long)gteMAC2; \
 		if (gteMAC3 < (long)0) \
 		{ \
 			gteIR3 = (long)0; \
-			gteFLAG |= 1 << 22; \
+			gteFLAG |= 1u << 22u; \
 		} \
 		else if (gteMAC3 > (long)(32767)) \
 		{ \
 			gteIR3 = (long)(32767); \
-			gteFLAG |= 1 << 22; \
+			gteFLAG |= 1u << 22u; \
 		} \
 		else \
 			gteIR3 = (long)gteMAC3; \
@@ -737,7 +743,7 @@ gteMAC3 = NC_OVERFLOW3(((signed long)(gteR31*gteVX0 + gteR32*gteVY0 + gteR33*gte
 		if (gteSZ##vn == 0) \
 		{ \
 			DSZ = 2.0f; \
-			gteFLAG |= 1 << 17; \
+			gteFLAG |= 1u << 17u; \
 		} \
 		else \
 		{ \
@@ -745,7 +751,7 @@ gteMAC3 = NC_OVERFLOW3(((signed long)(gteR31*gteVX0 + gteR32*gteVY0 + gteR33*gte
 			if (DSZ > 2.0) \
 			{ \
 				DSZ = 2.0f; \
-				gteFLAG |= 1 << 17; \
+				gteFLAG |= 1u << 17u; \
 			} \
 			/*		if (DSZ > 2147483647.0) { DSZ = 2.0f; gteFLAG |= 1<<17; }*/ \
 		} \
@@ -770,7 +776,7 @@ gteMAC3 = NC_OVERFLOW3(((signed long)(gteR31*gteVX0 + gteR32*gteVY0 + gteR33*gte
 		if (gteSZ##vn == 0) \
 		{ \
 			FDSZ = 2 << 16; \
-			gteFLAG |= 1 << 17; \
+			gteFLAG |= 1u << 17u; \
 		} \
 		else \
 		{ \
@@ -778,7 +784,7 @@ gteMAC3 = NC_OVERFLOW3(((signed long)(gteR31*gteVX0 + gteR32*gteVY0 + gteR33*gte
 			if ((u64)FDSZ > (2 << 16)) \
 			{ \
 				FDSZ = 2 << 16; \
-				gteFLAG |= 1 << 17; \
+				gteFLAG |= 1u << 17u; \
 			} \
 		} \
 \
@@ -1144,7 +1150,7 @@ void gteRTPT()
 #define gte_C32 gteLB2
 #define gte_C33 gteLB3
 
-#define _MVMVA_FUNC(_v0, _v1, _v2, mx) \
+#define MVMVA_FUNC(_v0, _v1, _v2, mx) \
 	{ \
 		SSX = (_v0) * mx##11 + (_v1) * mx##12 + (_v2) * mx##13; \
 		SSY = (_v0) * mx##21 + (_v1) * mx##22 + (_v2) * mx##23; \
@@ -1160,49 +1166,49 @@ void gteMVMVA()
 	GTE_LOG("GTE_MVMVA %lx\n", psxRegs.code & 0x1ffffff);
 #endif
 
-	switch (psxRegs.code & 0x78000)
+	switch (psxRegs.code & 0x78000u)
 	{
 		case 0x00000: // V0 * R
-			_MVMVA_FUNC(gteVX0, gteVY0, gteVZ0, gteR);
+			MVMVA_FUNC(gteVX0, gteVY0, gteVZ0, gteR);
 			break;
 		case 0x08000: // V1 * R
-			_MVMVA_FUNC(gteVX1, gteVY1, gteVZ1, gteR);
+			MVMVA_FUNC(gteVX1, gteVY1, gteVZ1, gteR);
 			break;
 		case 0x10000: // V2 * R
-			_MVMVA_FUNC(gteVX2, gteVY2, gteVZ2, gteR);
+			MVMVA_FUNC(gteVX2, gteVY2, gteVZ2, gteR);
 			break;
 		case 0x18000: // IR * R
-			_MVMVA_FUNC((short)gteIR1, (short)gteIR2, (short)gteIR3, gteR);
+			MVMVA_FUNC((short)gteIR1, (short)gteIR2, (short)gteIR3, gteR);
 			break;
 		case 0x20000: // V0 * L
-			_MVMVA_FUNC(gteVX0, gteVY0, gteVZ0, gteL);
+			MVMVA_FUNC(gteVX0, gteVY0, gteVZ0, gteL);
 			break;
 		case 0x28000: // V1 * L
-			_MVMVA_FUNC(gteVX1, gteVY1, gteVZ1, gteL);
+			MVMVA_FUNC(gteVX1, gteVY1, gteVZ1, gteL);
 			break;
 		case 0x30000: // V2 * L
-			_MVMVA_FUNC(gteVX2, gteVY2, gteVZ2, gteL);
+			MVMVA_FUNC(gteVX2, gteVY2, gteVZ2, gteL);
 			break;
 		case 0x38000: // IR * L
-			_MVMVA_FUNC((short)gteIR1, (short)gteIR2, (short)gteIR3, gteL);
+			MVMVA_FUNC((short)gteIR1, (short)gteIR2, (short)gteIR3, gteL);
 			break;
 		case 0x40000: // V0 * C
-			_MVMVA_FUNC(gteVX0, gteVY0, gteVZ0, gte_C);
+			MVMVA_FUNC(gteVX0, gteVY0, gteVZ0, gte_C);
 			break;
 		case 0x48000: // V1 * C
-			_MVMVA_FUNC(gteVX1, gteVY1, gteVZ1, gte_C);
+			MVMVA_FUNC(gteVX1, gteVY1, gteVZ1, gte_C);
 			break;
 		case 0x50000: // V2 * C
-			_MVMVA_FUNC(gteVX2, gteVY2, gteVZ2, gte_C);
+			MVMVA_FUNC(gteVX2, gteVY2, gteVZ2, gte_C);
 			break;
 		case 0x58000: // IR * C
-			_MVMVA_FUNC((short)gteIR1, (short)gteIR2, (short)gteIR3, gte_C);
+			MVMVA_FUNC((short)gteIR1, (short)gteIR2, (short)gteIR3, gte_C);
 			break;
 		default:
 			SSX = SSY = SSZ = 0;
 	}
 
-	if (psxRegs.code & 0x80000)
+	if (psxRegs.code & 0x80000u)
 	{
 		//		SSX /= 4096.0; SSY /= 4096.0; SSZ /= 4096.0;
 		SSX >>= 12;
@@ -1210,7 +1216,7 @@ void gteMVMVA()
 		SSZ >>= 12;
 	}
 
-	switch (psxRegs.code & 0x6000)
+	switch (psxRegs.code & 0x6000u)
 	{
 		case 0x0000: // Add TR
 			SSX += gteTRX;
@@ -1227,6 +1233,8 @@ void gteMVMVA()
 			SSY += gteGFC;
 			SSZ += gteBFC;
 			break;
+		default:
+			break;
 	}
 
 	gteFLAG = 0;
@@ -1239,10 +1247,14 @@ void gteMVMVA()
 	gteMAC1 = FNC_OVERFLOW1(SSX);
 	gteMAC2 = FNC_OVERFLOW2(SSY);
 	gteMAC3 = FNC_OVERFLOW3(SSZ);
-	if (psxRegs.code & 0x400)
+	if (psxRegs.code & 0x400u)
+	{
 		MAC2IR1()
+	}
 	else
+	{
 		MAC2IR()
+	}
 
 	SUM_FLAG;
 }
@@ -1349,7 +1361,7 @@ void gteAVSZ3()
 	gteOTZ = limC((double)(gteMAC0 >> 12));*/
 	gteMAC0 = ((gteSZ0 + gteSZ1 + gteSZ2) * (gteZSF3)) >> 12;
 
-	gteOTZ = FlimC(gteMAC0);
+	gteOTZ = std::bit_cast<s16>(FlimC(gteMAC0));
 	//	gteOTZ = limC((double)gteMAC0);
 
 	SUM_FLAG
@@ -1416,7 +1428,7 @@ void gteAVSZ4()
 	*/
 	gteMAC0 = ((gteSZx + gteSZ0 + gteSZ1 + gteSZ2) * (gteZSF4)) >> 12;
 
-	gteOTZ = FlimC(gteMAC0);
+	gteOTZ = std::bit_cast<s16>(FlimC(gteMAC0));
 	//	gteOTZ = limC((double)gteMAC0);
 
 	SUM_FLAG
@@ -1481,7 +1493,7 @@ void gteSQR()
 	gteMAC2 = NC_OVERFLOW2(gteIR2 * gteIR2);
 	gteMAC3 = NC_OVERFLOW3(gteIR3 * gteIR3);
 	}*/
-	if (psxRegs.code & 0x80000)
+	if (psxRegs.code & 0x80000u)
 	{
 		gteMAC1 = FNC_OVERFLOW1((gteIR1 * gteIR1) >> 12);
 		gteMAC2 = FNC_OVERFLOW2((gteIR2 * gteIR2) >> 12);
@@ -2275,7 +2287,7 @@ void gteOP()
 	gteMAC2 = NC_OVERFLOW2(gteD3 * gteIR1 - gteD1 * gteIR3);
 	gteMAC3 = NC_OVERFLOW3(gteD1 * gteIR2 - gteD2 * gteIR1);
 	}*/
-	if (psxRegs.code & 0x80000)
+	if (psxRegs.code & 0x80000u)
 	{
 		gteMAC1 = FNC_OVERFLOW1((gteD2 * gteIR3 - gteD3 * gteIR2) >> 12);
 		gteMAC2 = FNC_OVERFLOW2((gteD3 * gteIR1 - gteD1 * gteIR3) >> 12);
@@ -2471,7 +2483,7 @@ void gteGPF()
 	gteMAC2 = NC_OVERFLOW2(gteIR0 * gteIR2);
 	gteMAC3 = NC_OVERFLOW3(gteIR0 * gteIR3);
 	}*/
-	if (psxRegs.code & 0x80000)
+	if (psxRegs.code & 0x80000u)
 	{
 		gteMAC1 = FNC_OVERFLOW1((gteIR0 * gteIR1) >> 12);
 		gteMAC2 = FNC_OVERFLOW2((gteIR0 * gteIR2) >> 12);
@@ -2587,7 +2599,7 @@ void gteGPL()
 	gteMAC2 = NC_OVERFLOW2(gteMAC2 + (gteIR0 * gteIR2));
 	gteMAC3 = NC_OVERFLOW3(gteMAC3 + (gteIR0 * gteIR3));
 	}*/
-	if (psxRegs.code & 0x80000)
+	if (psxRegs.code & 0x80000u)
 	{
 		gteMAC1 = FNC_OVERFLOW1(gteMAC1 + ((gteIR0 * gteIR1) >> 12));
 		gteMAC2 = FNC_OVERFLOW2(gteMAC2 + ((gteIR0 * gteIR2) >> 12));

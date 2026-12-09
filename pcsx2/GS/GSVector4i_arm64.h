@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <span>
+
 #include "common/Assertions.h"
 
 class alignas(16) GSVector4i
@@ -1659,10 +1661,11 @@ public:
 		return vgetq_lane_s64(vreinterpretq_s64_s32(v.v4s), 0);
 	}
 
-	PCSX2_FORCE_INLINE static void storent(void* RESTRICT dst, const void* RESTRICT src, size_t size)
+	PCSX2_FORCE_INLINE static void storent(void* RESTRICT dst, std::span<const u8> source)
 	{
-		const GSVector4i* s = (const GSVector4i*)src;
-		GSVector4i* d = (GSVector4i*)dst;
+		size_t size = source.size();
+		const GSVector4i* s = reinterpret_cast<const GSVector4i*>(source.data());
+		GSVector4i* d = static_cast<GSVector4i*>(dst);
 
 		if (size == 0)
 			return;
@@ -1819,14 +1822,15 @@ public:
 		return true;
 	}
 
-	PCSX2_FORCE_INLINE static bool update(const void* dst, const void* src, size_t size)
+	PCSX2_FORCE_INLINE static bool update(void* dst, std::span<const u8> source)
 	{
+		size_t size = source.size();
 		pxAssert((size & 15) == 0);
 
 		size >>= 4;
 
-		GSVector4i* s = (GSVector4i*)src;
-		GSVector4i* d = (GSVector4i*)dst;
+		const GSVector4i* s = reinterpret_cast<const GSVector4i*>(source.data());
+		GSVector4i* d = static_cast<GSVector4i*>(dst);
 
 		GSVector4i v = GSVector4i::xffffffff();
 

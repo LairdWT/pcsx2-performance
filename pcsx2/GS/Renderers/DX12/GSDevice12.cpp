@@ -47,14 +47,16 @@ static constexpr std::array<float, 4> s_present_clear_color = {};
 static D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE GetLoadOpForTexture(GSTexture12* tex)
 {
 	if (!tex)
+	{
 		return D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_NO_ACCESS;
+	}
 
 	// clang-format off
 	switch (tex->GetState())
 	{
 	case GSTexture12::State::Cleared:       tex->SetState(GSTexture::State::Dirty); return D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR;
 	case GSTexture12::State::Invalidated:   tex->SetState(GSTexture::State::Dirty); return D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_DISCARD;
-	case GSTexture12::State::Dirty:         return D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_PRESERVE;
+	case GSTexture12::State::Dirty:
 	default:                                return D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_PRESERVE;
 	}
 	// clang-format on
@@ -88,7 +90,9 @@ D3D_SHADER_MACRO* GSDevice12::ShaderMacro::GetPtr(void)
 	mout.clear();
 
 	for (auto& i : mlist)
+	{
 		mout.emplace_back(i.name.c_str(), i.def.c_str());
+	}
 
 	mout.emplace_back(nullptr, nullptr);
 	return (D3D_SHADER_MACRO*)mout.data();
@@ -107,7 +111,9 @@ GSDevice12::ComPtr<ID3DBlob> GSDevice12::SerializeRootSignature(const D3D12_ROOT
 	{
 		Console.Error("D3D12SerializeRootSignature() failed: %08X", hr);
 		if (error_blob)
+		{
 			Console.Error("%s", error_blob->GetBufferPointer());
+		}
 
 		return {};
 	}
@@ -119,7 +125,9 @@ GSDevice12::ComPtr<ID3D12RootSignature> GSDevice12::CreateRootSignature(const D3
 {
 	ComPtr<ID3DBlob> blob = SerializeRootSignature(desc);
 	if (!blob)
+	{
 		return {};
+	}
 
 	ComPtr<ID3D12RootSignature> rs;
 	const HRESULT hr =
@@ -155,7 +163,9 @@ bool GSDevice12::SupportsProgrammableSamplePositions()
 {
 	D3D12_FEATURE_DATA_D3D12_OPTIONS2 options = {};
 	if (SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS2, &options, sizeof(options))))
+	{
 		return options.ProgrammableSamplePositionsTier != D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_NOT_SUPPORTED;
+	}
 
 	return false;
 }
@@ -176,7 +186,9 @@ D3D_SHADER_MODEL GSDevice12::DetectShaderModelSupport()
 			D3D12_FEATURE_DATA_SHADER_MODEL shader_model_device = {static_cast<D3D_SHADER_MODEL>(i)};
 			const HRESULT hr = m_device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader_model_device, sizeof(shader_model_device));
 			if (SUCCEEDED(hr))
+			{
 				return shader_model_device.HighestShaderModel;
+			}
 		}
 	}
 
@@ -187,22 +199,30 @@ D3D_SHADER_MODEL GSDevice12::DetectShaderModelSupport()
 std::optional<GSDevice::LocalMemoryBudget> GSDevice12::GetLocalMemoryBudget() const
 {
 	if (!m_adapter)
+	{
 		return std::nullopt;
+	}
 	const auto adapter = m_adapter.try_query<IDXGIAdapter3>();
 	DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
 	if (!adapter || FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
+	{
 		return std::nullopt;
+	}
 	return LocalMemoryBudget{info.CurrentUsage, info.Budget};
 }
 
 u32 GSDevice12::GetAdapterVendorID() const
 {
 	if (!m_adapter)
+	{
 		return 0;
+	}
 
 	DXGI_ADAPTER_DESC desc;
 	if (FAILED(m_adapter->GetDesc(&desc)))
+	{
 		return 0;
+	}
 
 	return desc.VendorId;
 }
@@ -216,20 +236,26 @@ uint SDKVersion(const std::string& path)
 
 	const DWORD size = GetFileVersionInfoSizeW(wpath.c_str(), nullptr);
 	if (size == 0)
+	{
 		return 0;
+	}
 
 	BOOL ret;
 
 	std::vector<char> info_data(size);
 	ret = GetFileVersionInfoW(wpath.c_str(), 0, size, info_data.data());
 	if (!ret)
+	{
 		return 0;
+	}
 
 	uint len;
 	VS_FIXEDFILEINFO* file_ver;
 	ret = VerQueryValueW(info_data.data(), L"\\", reinterpret_cast<void**>(&file_ver), &len);
 	if (!ret)
+	{
 		return 0;
+	}
 
 	return file_ver->dwFileVersionMS & 0xFFFF;
 }
@@ -238,13 +264,17 @@ void GSDevice12::LoadAgilitySDK()
 {
 	static bool agility_loaded = false;
 	if (agility_loaded)
+	{
 		return;
+	}
 
 	// On older versions of Windows 10 (example 2019 LTSC) D3D12GetInterface may fail because it doesn't exist,
 	// in such case we can check if D3D12GetInterface exists first.
 	const HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
 	if (!d3d12)
+	{
 		return;
+	}
 
 	using PFN_D3D12GetInterface = HRESULT(WINAPI*)(REFCLSID rclsid, REFIID riid, void** ppv);
 	auto pD3D12GetInterface = reinterpret_cast<PFN_D3D12GetInterface>(GetProcAddress(d3d12, "D3D12GetInterface"));
@@ -267,11 +297,15 @@ void GSDevice12::LoadAgilitySDK()
 	std::string sdk_path = Path::Combine(Path::GetDirectory(FileSystem::GetProgramPath()), "\\D3D12\\");
 	std::string core_path = Path::Combine(sdk_path, "D3D12Core.dll");
 	if (!FileSystem::FileExists(core_path.c_str()))
+	{
 		return;
+	}
 
 	const uint agility_version = SDKVersion(core_path);
 	if (agility_version == 0)
+	{
 		return;
+	}
 
 	ComPtr<ID3D12DeviceFactory> device_factory;
 	// CreateDeviceFactory seems to use a utf8 string for the path.
@@ -303,7 +337,9 @@ bool GSDevice12::CreateDevice(u32& vendor_id)
 
 	m_dxgi_factory = D3D::CreateFactory(GSConfig.UseDebugDevice);
 	if (!m_dxgi_factory)
+	{
 		return false;
+	}
 
 	m_adapter = D3D::GetAdapterByName(m_dxgi_factory.get(), GSConfig.Adapter);
 	vendor_id = GetAdapterVendorID();
@@ -349,7 +385,9 @@ bool GSDevice12::CreateDevice(u32& vendor_id)
 	{
 		const LUID luid(m_device->GetAdapterLuid());
 		if (FAILED(m_dxgi_factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(m_adapter.put()))))
+		{
 			Console.Error("D3D12: Failed to get lookup adapter by device LUID");
+		}
 	}
 
 	ComPtr<ID3D12DeviceConfiguration> config = m_device.try_query<ID3D12DeviceConfiguration>();
@@ -464,7 +502,9 @@ bool GSDevice12::CreateCommandLists()
 				D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(res.command_allocators[i].put()));
 			pxAssertRel(SUCCEEDED(hr), "Create command allocator");
 			if (FAILED(hr))
+			{
 				return false;
+			}
 
 			if (m_enhanced_barriers)
 			{
@@ -487,7 +527,9 @@ bool GSDevice12::CreateCommandLists()
 			hr = res.command_lists[i].list4->Close();
 			pxAssertRel(SUCCEEDED(hr), "Closing new command list failed");
 			if (FAILED(hr))
+			{
 				return false;
+			}
 		}
 
 		if (!res.descriptor_allocator.Create(m_device.get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, MAX_GPU_SRVS))
@@ -525,7 +567,9 @@ void GSDevice12::MoveToNextCommandList()
 	res.command_lists[1].list4->Reset(res.command_allocators[1].get(), nullptr);
 	res.descriptor_allocator.Reset();
 	if (res.sampler_allocator.ShouldReset())
+	{
 		res.sampler_allocator.Reset();
+	}
 
 	ReadGPUTiming();
 	StartGPUTiming();
@@ -651,7 +695,9 @@ bool GSDevice12::ExecuteCommandList(WaitType wait_for_completion)
 
 	MoveToNextCommandList();
 	if (wait_for_completion != WaitType::None)
+	{
 		WaitForFence(res.ready_fence_value, wait_for_completion == WaitType::Spin);
+	}
 
 	// Push constants need to be refreshed each command list.
 	m_dirty_flags |= DIRTY_FLAG_VS_PUSH_CONSTANTS;
@@ -662,13 +708,17 @@ bool GSDevice12::ExecuteCommandList(WaitType wait_for_completion)
 void GSDevice12::InvalidateSamplerGroups()
 {
 	for (CommandListResources& res : m_command_lists)
+	{
 		res.sampler_allocator.InvalidateCache();
+	}
 }
 
 void GSDevice12::DeferObjectDestruction(ID3D12DeviceChild* resource)
 {
 	if (!resource)
+	{
 		return;
+	}
 
 	resource->AddRef();
 	m_command_lists[m_current_command_list].pending_resources.emplace_back(nullptr, resource);
@@ -677,10 +727,14 @@ void GSDevice12::DeferObjectDestruction(ID3D12DeviceChild* resource)
 void GSDevice12::DeferResourceDestruction(D3D12MA::Allocation* allocation, ID3D12Resource* resource)
 {
 	if (!resource)
+	{
 		return;
+	}
 
 	if (allocation)
+	{
 		allocation->AddRef();
+	}
 
 	resource->AddRef();
 	m_command_lists[m_current_command_list].pending_resources.emplace_back(allocation, resource);
@@ -694,7 +748,9 @@ void GSDevice12::DeferDescriptorDestruction(D3D12DescriptorHeapManager& manager,
 void GSDevice12::DeferDescriptorDestruction(D3D12DescriptorHeapManager& manager, D3D12DescriptorHandle* handle)
 {
 	if (handle->index == D3D12DescriptorHandle::INVALID_INDEX)
+	{
 		return;
+	}
 
 	m_command_lists[m_current_command_list].pending_descriptors.emplace_back(manager, handle->index);
 	handle->Clear();
@@ -703,14 +759,18 @@ void GSDevice12::DeferDescriptorDestruction(D3D12DescriptorHeapManager& manager,
 void GSDevice12::DestroyPendingResources(CommandListResources& cmdlist)
 {
 	for (const auto& dd : cmdlist.pending_descriptors)
+	{
 		dd.first.Free(dd.second);
+	}
 	cmdlist.pending_descriptors.clear();
 
 	for (const auto& it : cmdlist.pending_resources)
 	{
 		it.second->Release();
 		if (it.first)
+		{
 			it.first->Release();
+		}
 	}
 	cmdlist.pending_resources.clear();
 }
@@ -718,13 +778,17 @@ void GSDevice12::DestroyPendingResources(CommandListResources& cmdlist)
 void GSDevice12::WaitForFence(u64 fence, bool spin)
 {
 	if (m_completed_fence_value >= fence)
+	{
 		return;
+	}
 
 	if (spin)
 	{
 		u64 value;
 		while ((value = m_fence->GetCompletedValue()) < fence)
+		{
 			ShortSpin();
+		}
 		m_completed_fence_value = value;
 	}
 	else
@@ -747,7 +811,9 @@ void GSDevice12::WaitForFence(u64 fence, bool spin)
 	{
 		CommandListResources& res = m_command_lists[index];
 		if (m_completed_fence_value < res.ready_fence_value)
+		{
 			break;
+		}
 
 		DestroyPendingResources(res);
 		index = (index + 1) % NUM_COMMAND_LISTS;
@@ -781,11 +847,15 @@ bool GSDevice12::CreatePipelineStatisticsQuery()
 	const D3D12_RESOURCE_DESCU resource_desc = {{D3D12_RESOURCE_DIMENSION_BUFFER, 0, BUFFER_SIZE, 1, 1, 1,
 		DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE}};
 	if (m_enhanced_barriers)
+	{
 		hr = m_allocator->CreateResource3(&allocation_desc, &resource_desc.desc1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr,
 			0, nullptr, m_pipeline_statistics_query_allocation.put(), IID_PPV_ARGS(m_pipeline_statistics_query_buffer.put()));
+	}
 	else
+	{
 		hr = m_allocator->CreateResource(&allocation_desc, &resource_desc.desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
 			m_pipeline_statistics_query_allocation.put(), IID_PPV_ARGS(m_pipeline_statistics_query_buffer.put()));
+	}
 	if (FAILED(hr))
 	{
 		Console.Error("D3D12: CreateResource() for pipeline statistics failed with %08X", hr);
@@ -811,11 +881,15 @@ bool GSDevice12::CreateTimestampQuery()
 	const D3D12_RESOURCE_DESCU resource_desc = {{D3D12_RESOURCE_DIMENSION_BUFFER, 0, BUFFER_SIZE, 1, 1, 1,
 		DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE}};
 	if (m_enhanced_barriers)
+	{
 		hr = m_allocator->CreateResource3(&allocation_desc, &resource_desc.desc1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr,
 			0, nullptr, m_timestamp_query_allocation.put(), IID_PPV_ARGS(m_timestamp_query_buffer.put()));
+	}
 	else
+	{
 		hr = m_allocator->CreateResource(&allocation_desc, &resource_desc.desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
 			m_timestamp_query_allocation.put(), IID_PPV_ARGS(m_timestamp_query_buffer.put()));
+	}
 	if (FAILED(hr))
 	{
 		Console.Error("D3D12: CreateResource() for timestamp failed with %08X", hr);
@@ -878,7 +952,9 @@ void GSDevice12::EndGPUTiming()
 	{
 		// write the timestamp back at the end of the cmdlist
 		if (InRenderPass())
+		{
 			EndRenderPass(); // Can't end query in a render pass
+		}
 		res.command_lists[1].list4->EndQuery(m_timestamp_query_heap.get(), D3D12_QUERY_TYPE_TIMESTAMP,
 			(m_current_command_list * NUM_TIMESTAMP_QUERIES_PER_CMDLIST) + 1);
 		res.command_lists[1].list4->ResolveQueryData(m_timestamp_query_heap.get(), D3D12_QUERY_TYPE_TIMESTAMP,
@@ -932,14 +1008,20 @@ bool GSDevice12::AllocatePreinitializedGPUBuffer(u32 size, ID3D12Resource** gpu_
 	ComPtr<D3D12MA::Allocation> cpu_allocation;
 	HRESULT hr;
 	if (m_enhanced_barriers)
+	{
 		hr = m_allocator->CreateResource3(
 			&cpu_ad, &rd.desc1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, cpu_allocation.put(), IID_PPV_ARGS(cpu_buffer.put()));
+	}
 	else
+	{
 		hr = m_allocator->CreateResource(
 			&cpu_ad, &rd.desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, cpu_allocation.put(), IID_PPV_ARGS(cpu_buffer.put()));
+	}
 	pxAssertMsg(SUCCEEDED(hr), "Allocate CPU buffer");
 	if (FAILED(hr))
+	{
 		return false;
+	}
 
 	static constexpr const D3D12_RANGE read_range = {};
 	const D3D12_RANGE write_range = {0, size};
@@ -947,20 +1029,28 @@ bool GSDevice12::AllocatePreinitializedGPUBuffer(u32 size, ID3D12Resource** gpu_
 	hr = cpu_buffer->Map(0, &read_range, &mapped);
 	pxAssertMsg(SUCCEEDED(hr), "Map CPU buffer");
 	if (FAILED(hr))
+	{
 		return false;
+	}
 	fill_callback(mapped);
 	cpu_buffer->Unmap(0, &write_range);
 
 	const D3D12MA::ALLOCATION_DESC gpu_ad = {D3D12MA::ALLOCATION_FLAG_COMMITTED, D3D12_HEAP_TYPE_DEFAULT};
 	if (m_enhanced_barriers)
+	{
 		hr = m_allocator->CreateResource3(
 			&gpu_ad, &rd.desc1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, gpu_allocation, IID_PPV_ARGS(gpu_buffer));
+	}
 	else
+	{
 		hr = m_allocator->CreateResource(
 			&gpu_ad, &rd.desc, D3D12_RESOURCE_STATE_COMMON, nullptr, gpu_allocation, IID_PPV_ARGS(gpu_buffer));
+	}
 	pxAssertMsg(SUCCEEDED(hr), "Allocate GPU buffer");
 	if (FAILED(hr))
+	{
 		return false;
+	}
 
 	GetInitCommandList().list4->CopyBufferRegion(*gpu_buffer, 0, cpu_buffer.get(), 0, size);
 
@@ -998,11 +1088,15 @@ bool GSDevice12::HasSurface() const
 bool GSDevice12::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 {
 	if (!GSDevice::Create(vsync_mode, allow_present_throttle))
+	{
 		return false;
+	}
 
 	u32 vendor_id = 0;
 	if (!CreateDevice(vendor_id))
+	{
 		return false;
+	}
 
 	if (!CheckFeatures(vendor_id))
 	{
@@ -1013,10 +1107,14 @@ bool GSDevice12::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 	m_name = D3D::GetAdapterName(m_adapter.get());
 
 	if (!CreateDescriptorHeaps() || !CreateCommandLists() || !CreateTimestampQuery() || !CreatePipelineStatisticsQuery())
+	{
 		return false;
+	}
 
 	if (!AcquireWindow(true) || (m_window_info.type != WindowInfo::Type::Surfaceless && !CreateSwapChain()))
+	{
 		return false;
+	}
 
 	if (!CreateNullTexture())
 	{
@@ -1036,7 +1134,9 @@ bool GSDevice12::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 	}
 
 	if (!m_shader_cache.Open(static_cast<D3D::ShaderModel>(m_shader_model), GSConfig.UseDebugDevice))
+	{
 		Console.Warning("D3D12: Shader cache failed to open.");
+	}
 
 	if (!CreateRootSignatures())
 	{
@@ -1045,7 +1145,9 @@ bool GSDevice12::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 	}
 
 	if (!CreateBuffers())
+	{
 		return false;
+	}
 
 	if (!CompileConvertPipelines() || !CompilePresentPipelines() || !CompileInterlacePipelines() ||
 		!CompileMergePipelines() || !CompilePostProcessingPipelines())
@@ -1055,10 +1157,14 @@ bool GSDevice12::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
 	}
 
 	if (!CompileCASPipelines())
+	{
 		return false;
+	}
 
 	if (!CompileImGuiPipeline())
+	{
 		return false;
+	}
 
 	InitializeState();
 	InitializeSamplers();
@@ -1093,19 +1199,25 @@ void GSDevice12::SetVSyncMode(GSVSyncMode mode, bool allow_present_throttle)
 	}
 
 	if (m_vsync_mode == mode)
+	{
 		return;
+	}
 
 	const u32 old_buffer_count = GetSwapChainBufferCount();
 	m_vsync_mode = mode;
 	if (!m_swap_chain)
+	{
 		return;
+	}
 
 	if (GetSwapChainBufferCount() != old_buffer_count)
 	{
 		ExecuteCommandList(true);
 		DestroySwapChain();
 		if (!CreateSwapChain())
+		{
 			pxFailRel("Failed to recreate swap chain after vsync change.");
+		}
 	}
 }
 
@@ -1121,7 +1233,9 @@ bool GSDevice12::CreateSwapChain()
 	constexpr DXGI_FORMAT swap_chain_format = DXGI_FORMAT_R8G8B8A8_UNORM;
 
 	if (m_window_info.type != WindowInfo::Type::Win32)
+	{
 		return false;
+	}
 
 	const HWND window_hwnd = reinterpret_cast<HWND>(m_window_info.window_handle);
 	RECT client_rc{};
@@ -1162,7 +1276,9 @@ bool GSDevice12::CreateSwapChain()
 
 	m_using_allow_tearing = (m_allow_tearing_supported && !m_is_exclusive_fullscreen);
 	if (m_using_allow_tearing)
+	{
 		swap_chain_desc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+	}
 
 	HRESULT hr = S_OK;
 
@@ -1188,7 +1304,9 @@ bool GSDevice12::CreateSwapChain()
 			m_is_exclusive_fullscreen = false;
 			m_using_allow_tearing = m_allow_tearing_supported;
 			if (m_using_allow_tearing)
+			{
 				swap_chain_desc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+			}
 		}
 	}
 
@@ -1199,7 +1317,9 @@ bool GSDevice12::CreateSwapChain()
 			m_command_queue.get(), window_hwnd, &swap_chain_desc, nullptr, nullptr, m_swap_chain.put());
 
 		if (FAILED(hr))
+		{
 			Console.Warning("D3D12: Failed to create windowed swap chain.");
+		}
 	}
 
 	// MWA needs to be called on the correct factory.
@@ -1209,7 +1329,9 @@ bool GSDevice12::CreateSwapChain()
 	{
 		hr = swap_chain_factory->MakeWindowAssociation(window_hwnd, DXGI_MWA_NO_WINDOW_CHANGES);
 		if (FAILED(hr))
+		{
 			Console.ErrorFmt("D3D12: MakeWindowAssociation() to disable ALT+ENTER failed: {}", Error::CreateHResult(hr).GetDescription());
+		}
 	}
 	else
 	{
@@ -1240,7 +1362,9 @@ bool GSDevice12::CreateSwapChainRTV()
 	DXGI_SWAP_CHAIN_DESC swap_chain_desc;
 	HRESULT hr = m_swap_chain->GetDesc(&swap_chain_desc);
 	if (FAILED(hr))
+	{
 		return false;
+	}
 
 	for (u32 i = 0; i < swap_chain_desc.BufferCount; i++)
 	{
@@ -1289,7 +1413,9 @@ bool GSDevice12::CreateSwapChainRTV()
 void GSDevice12::DestroySwapChainRTVs()
 {
 	for (std::unique_ptr<GSTexture12>& buffer : m_swap_chain_buffers)
+	{
 		buffer->Destroy(false);
+	}
 	m_swap_chain_buffers.clear();
 	m_current_swap_chain_buffer = 0;
 }
@@ -1297,14 +1423,18 @@ void GSDevice12::DestroySwapChainRTVs()
 void GSDevice12::DestroySwapChain()
 {
 	if (!m_swap_chain)
+	{
 		return;
+	}
 
 	DestroySwapChainRTVs();
 
 	// switch out of fullscreen before destroying
 	BOOL is_fullscreen;
 	if (SUCCEEDED(m_swap_chain->GetFullscreenState(&is_fullscreen, nullptr)) && is_fullscreen)
+	{
 		m_swap_chain->SetFullscreenState(FALSE, nullptr);
+	}
 
 	m_swap_chain.reset();
 	m_is_exclusive_fullscreen = false;
@@ -1316,7 +1446,9 @@ bool GSDevice12::UpdateWindow()
 	DestroySwapChain();
 
 	if (!AcquireWindow(false))
+	{
 		return false;
+	}
 
 	if (m_window_info.type != WindowInfo::Type::Surfaceless && !CreateSwapChain())
 	{
@@ -1374,12 +1506,16 @@ std::string GSDevice12::GetDriverInfo() const
 void GSDevice12::ResizeWindow(u32 new_window_width, u32 new_window_height, float new_window_scale)
 {
 	if (!m_swap_chain)
+	{
 		return;
+	}
 
 	m_window_info.surface_scale = new_window_scale;
 
 	if (m_window_info.surface_width == new_window_width && m_window_info.surface_height == new_window_height)
+	{
 		return;
+	}
 
 	ExecuteCommandList(true);
 
@@ -1388,10 +1524,14 @@ void GSDevice12::ResizeWindow(u32 new_window_width, u32 new_window_height, float
 	HRESULT hr = m_swap_chain->ResizeBuffers(
 		0, 0, 0, DXGI_FORMAT_UNKNOWN, m_using_allow_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
 	if (FAILED(hr))
+	{
 		Console.Error("D3D12: ResizeBuffers() failed: 0x%08X", hr);
+	}
 
 	if (!CreateSwapChainRTV())
+	{
 		pxFailRel("Failed to recreate swap chain RTV after resize");
+	}
 }
 
 bool GSDevice12::SupportsExclusiveFullscreen() const
@@ -1404,7 +1544,9 @@ GSDevice::PresentResult GSDevice12::BeginPresent(bool frame_skip)
 	EndRenderPass();
 
 	if (m_device_lost)
+	{
 		return PresentResult::DeviceLost;
+	}
 
 	if (frame_skip || !m_swap_chain)
 	{
@@ -1491,7 +1633,9 @@ void GSDevice12::PushDebugGroup(const char* fmt, ...)
 {
 #ifdef ENABLE_OGL_DEBUG
 	if (!GSConfig.UseDebugDevice)
+	{
 		return;
+	}
 
 	std::va_list ap;
 	va_start(ap, fmt);
@@ -1509,7 +1653,9 @@ void GSDevice12::PopDebugGroup()
 {
 #ifdef ENABLE_OGL_DEBUG
 	if (!GSConfig.UseDebugDevice)
+	{
 		return;
+	}
 
 	s_debug_scope_depth = (s_debug_scope_depth == 0) ? 0 : (s_debug_scope_depth - 1u);
 
@@ -1521,7 +1667,9 @@ void GSDevice12::InsertDebugMessage(DebugMessageCategory category, const char* f
 {
 #ifdef ENABLE_OGL_DEBUG
 	if (!GSConfig.UseDebugDevice)
+	{
 		return;
+	}
 
 	std::va_list ap;
 	va_start(ap, fmt);
@@ -1529,7 +1677,9 @@ void GSDevice12::InsertDebugMessage(DebugMessageCategory category, const char* f
 	va_end(ap);
 
 	if (buf.empty())
+	{
 		return;
+	}
 
 	static constexpr float colors[][3] = {
 		{0.1f, 0.1f, 0.0f}, // Cache
@@ -1710,15 +1860,25 @@ void GSDevice12::LookupNativeFormat(GSTexture::Format format, DXGI_FORMAT* d3d_f
 
 	const auto& mapping = s_format_mapping[static_cast<int>(format)];
 	if (d3d_format)
+	{
 		*d3d_format = (format == GSTexture::Format::DepthStencil && !m_typed_casting_supported) ? DXGI_FORMAT_R32G8X24_TYPELESS : mapping[0];
+	}
 	if (srv_format)
+	{
 		*srv_format = mapping[1];
+	}
 	if (rtv_format)
+	{
 		*rtv_format = mapping[2];
+	}
 	if (dsv_format)
+	{
 		*dsv_format = mapping[3];
+	}
 	if (uav_format)
+	{
 		*uav_format = mapping[4];
+	}
 }
 
 GSTexture* GSDevice12::CreateSurface(GSTexture::Usage usage, int width, int height, int levels, GSTexture::Format format)
@@ -1727,7 +1887,9 @@ GSTexture* GSDevice12::CreateSurface(GSTexture::Usage usage, int width, int heig
 	LookupNativeFormat(format, &dxgi_format, &srv_format, &rtv_format, &dsv_format, &uav_format);
 
 	if (!GSTexture::IsShaderWrite(usage))
+	{
 		uav_format = DXGI_FORMAT_UNKNOWN; // We don't need the UAV descriptor.
+	}
 
 	std::unique_ptr<GSTexture12> tex(GSTexture12::Create(usage, format, width, height, levels,
 		dxgi_format, srv_format, rtv_format, dsv_format, uav_format));
@@ -1758,7 +1920,9 @@ void GSDevice12::CopyRect(GSTexture* sTex, GSTexture* dTex, const GSVector4i& r,
 	}
 
 	if (dTex->IsDepthStencil())
+	{
 		InvalidateDSAsRT(dTex);
+	}
 
 	GSTexture12* const sTex12 = static_cast<GSTexture12*>(sTex);
 	GSTexture12* const dTex12 = static_cast<GSTexture12*>(dTex);
@@ -1781,7 +1945,9 @@ void GSDevice12::CopyRect(GSTexture* sTex, GSTexture* dTex, const GSVector4i& r,
 		if (dTex12->IsRenderTargetOrDepthStencil())
 		{
 			if (ProcessClearsBeforeCopy(sTex, dTex, full_draw_copy))
+			{
 				return;
+			}
 
 			// Do an attachment clear.
 			EndRenderPass();
@@ -1813,14 +1979,18 @@ void GSDevice12::CopyRect(GSTexture* sTex, GSTexture* dTex, const GSVector4i& r,
 	// if the destination has been cleared, and we're not overwriting the whole thing, commit the clear first
 	// (the area outside of where we're copying to)
 	if (dTex12->GetState() == GSTexture::State::Cleared && !full_draw_copy)
+	{
 		dTex12->CommitClear();
+	}
 
 	EndRenderPass();
 
 	sTex12->TransitionToState(GSTexture12::ResourceState::CopySrc);
 	sTex12->SetUseFenceCounter(GetCurrentFenceValue());
 	if (m_tfx_textures[0] && sTex12->GetSRVDescriptor() == m_tfx_textures[0])
+	{
 		PSSetShaderResource(TEXTURE_TEXTURE, nullptr, false);
+	}
 
 	dTex12->TransitionToState(GSTexture12::ResourceState::CopyDst);
 	dTex12->SetUseFenceCounter(GetCurrentFenceValue());
@@ -2036,7 +2206,9 @@ void GSDevice12::DoMultiStretchRects(
 		verts[vcount++] = {GSVector4(right, bottom, 0.5f, 1.0f), GSVector2(sRect.z, sRect.w)};
 
 		if (i > 0)
+		{
 			idx[icount++] = vstart;
+		}
 
 		idx[icount++] = vstart;
 		idx[icount++] = vstart + 1;
@@ -2058,14 +2230,18 @@ void GSDevice12::DoMultiStretchRects(
 	const GSVector4i rc(dTex->GetRect());
 	OMSetRenderTargets(dTex->IsRenderTarget() ? dTex : nullptr, nullptr, dTex->IsDepthStencil() ? dTex : nullptr, rc);
 	if (!InRenderPass())
+	{
 		BeginRenderPassForStretchRect(dTex, rc, rc, false);
+	}
 	SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 	SetUtilityTexture(rects[0].src, rects[0].filter == Biln ? m_linear_sampler_cpu : m_point_sampler_cpu);
 
 	SetPipeline(GetConvertPipeline(shader.SetMask(rects[0].wmask.wrgba)));
 
 	if (ApplyUtilityState())
+	{
 		DrawIndexedPrimitive();
+	}
 }
 
 void GSDevice12::BeginRenderPassForStretchRect(
@@ -2125,7 +2301,9 @@ void GSDevice12::DoStretchRect(GSTexture12* sTex, const GSVector4& sRect, GSText
 
 	const bool drawing_to_current_rt = (is_present || InRenderPass());
 	if (!drawing_to_current_rt)
+	{
 		BeginRenderPassForStretchRect(dTex, dtex_rc, dst_rc, allow_discard);
+	}
 
 	DrawStretchRect(sRect, dRect, size);
 }
@@ -2153,7 +2331,9 @@ void GSDevice12::DrawStretchRect(const GSVector4& sRect, const GSVector4& dRect,
 	SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 
 	if (ApplyUtilityState())
+	{
 		DrawPrimitive();
+	}
 }
 
 void GSDevice12::DoMerge(GSTexture* sTex[3], GSVector4* sRect, GSTexture* dTex, GSVector4* dRect,
@@ -2226,7 +2406,9 @@ void GSDevice12::DoMerge(GSTexture* sTex[3], GSVector4* sRect, GSTexture* dTex, 
 		EndRenderPass();
 		OMSetRenderTargets(sTex[2], nullptr, nullptr, fbarea);
 		if (dcleared)
+		{
 			SetUtilityTexture(dTex, sampler);
+		}
 
 		// sTex[2] can be sTex[0], in which case it might be cleared (e.g. Xenosaga).
 		BeginRenderPassForStretchRect(static_cast<GSTexture12*>(sTex[2]), fbarea, GSVector4i(dRect[2]));
@@ -2361,14 +2543,18 @@ bool GSDevice12::CompileCASPipelines()
 
 	std::optional<std::string> cas_source = ReadShaderSource("shaders/dx11/cas.hlsl");
 	if (!cas_source.has_value() || !GetCASShaderSource(&cas_source.value()))
+	{
 		return false;
+	}
 
 	static constexpr D3D_SHADER_MACRO sharpen_macros[] = {{"CAS_SHARPEN_ONLY", "1"}, {nullptr, nullptr}};
 
 	const ComPtr<ID3DBlob> cs_upscale(m_shader_cache.GetPixelShader(cas_source.value(), nullptr, "ps_main"));
 	const ComPtr<ID3DBlob> cs_sharpen(m_shader_cache.GetPixelShader(cas_source.value(), sharpen_macros, "ps_main"));
 	if (!cs_upscale || !cs_sharpen)
+	{
 		return false;
+	}
 
 	gpb.SetRootSignature(m_utility_root_signature.get());
 	gpb.SetRenderTarget(0, DXGI_FORMAT_R8G8B8A8_UNORM);
@@ -2438,7 +2624,9 @@ void GSDevice12::RenderImGui()
 	ImGui::Render();
 	const ImDrawData* draw_data = ImGui::GetDrawData();
 	if (draw_data->CmdLists.Size == 0)
+	{
 		return;
+	}
 
 	UpdateImGuiTextures();
 
@@ -2508,7 +2696,9 @@ void GSDevice12::RenderImGui()
 
 			const GSVector4 clip = GSVector4::load<false>(&pcmd->ClipRect);
 			if ((clip.zwzw() <= clip.xyxy()).mask() != 0)
+			{
 				continue;
+			}
 
 			SetScissor(GSVector4i(clip));
 
@@ -2568,14 +2758,16 @@ void GSDevice12::IASetVertexBuffer(const void* vertex, size_t stride, size_t cou
 	{
 		ExecuteCommandListAndRestartRenderPass(false, "Uploading to vertex buffer");
 		if (!m_vertex_stream_buffer.ReserveMemory(size, static_cast<u32>(stride)))
+		{
 			pxFailRel("Failed to reserve space for vertices");
+		}
 	}
 
 	m_vertex.start = m_vertex_stream_buffer.GetCurrentOffset() / stride;
 	m_vertex.count = count;
 	SetVertexBuffer(m_vertex_stream_buffer.GetGPUPointer(), m_vertex_stream_buffer.GetSize(), stride);
 
-	GSVector4i::storent(m_vertex_stream_buffer.GetCurrentHostPointer(), vertex, count * stride);
+	GSVector4i::storent(m_vertex_stream_buffer.GetCurrentHostPointer(), {static_cast<const u8*>(vertex), count * stride});
 	m_vertex_stream_buffer.CommitMemory(size);
 }
 
@@ -2586,7 +2778,9 @@ void GSDevice12::UploadIndices(D3D12StreamBuffer& buffer, const void* index, siz
 	{
 		ExecuteCommandListAndRestartRenderPass(false, "Uploading bytes to index buffer");
 		if (!buffer.ReserveMemory(size, sizeof(u16)))
+		{
 			pxFailRel("Failed to reserve space for indices");
+		}
 	}
 
 	m_index.start = buffer.GetCurrentOffset() / sizeof(u16);
@@ -2629,9 +2823,13 @@ void GSDevice12::OMSetRenderTargets(GSTexture* rt, GSTexture* ds_as_rt, GSTextur
 			if (tex && tex->GetState() != GSTexture::State::Dirty)
 			{
 				if (tex->GetState() == GSTexture::State::Cleared)
+				{
 					EndRenderPass();
+				}
 				else
+				{
 					tex->SetState(GSTexture::State::Dirty);
+				}
 			}
 		}
 	}
@@ -2644,16 +2842,24 @@ void GSDevice12::OMSetRenderTargets(GSTexture* rt, GSTexture* ds_as_rt, GSTextur
 	if (!InRenderPass())
 	{
 		if (d12Rt)
+		{
 			d12Rt->TransitionToState(GSTexture12::ResourceState::RenderTarget);
+		}
 		if (d12DsRt)
+		{
 			d12DsRt->TransitionToState(GSTexture12::ResourceState::RenderTarget);
+		}
 		if (d12Ds)
+		{
 			d12Ds->TransitionToState(depth_read ? GSTexture12::ResourceState::DepthReadStencil : GSTexture12::ResourceState::DepthWriteStencil);
+		}
 	}
 
 	// Invalidate DS as RT if we're updating DS alone.
 	if (d12Ds && !d12DsRt)
+	{
 		InvalidateDSAsRT(d12Ds);
+	}
 
 	// Make sure something didn't go wrong with DS as RT caching.
 	pxAssert(!d12DsRt || m_ds_as_rt_orig == d12Ds);
@@ -2705,7 +2911,9 @@ bool GSDevice12::GetSampler(D3D12DescriptorHandle* cpu_handle, GSHWDrawConfig::S
 	};
 
 	if (!GetSamplerHeapManager().Allocate(cpu_handle))
+	{
 		return false;
+	}
 
 	m_device.get()->CreateSampler(&sd, *cpu_handle);
 	m_samplers.emplace(ss.key, *cpu_handle);
@@ -2716,7 +2924,9 @@ void GSDevice12::ClearSamplerCache()
 {
 	ExecuteCommandList(false);
 	for (const auto& it : m_samplers)
+	{
 		m_sampler_heap_manager.Free(it.second.index);
+	}
 	m_samplers.clear();
 	InvalidateSamplerGroups();
 	InitializeSamplers();
@@ -2730,7 +2940,9 @@ bool GSDevice12::GetTextureGroupDescriptors(
 	D3D12DescriptorHandle* gpu_handle, const D3D12DescriptorHandle* cpu_handles, u32 count)
 {
 	if (!GetDescriptorAllocator().Allocate(count, gpu_handle))
+	{
 		return false;
+	}
 
 	if (count == 1)
 	{
@@ -2772,7 +2984,9 @@ bool GSDevice12::CreateNullTexture()
 		GSTexture12::Create(GSTexture::ShaderWriteTarget, GSTexture::Format::Color, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
 			DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_R8G8B8A8_UNORM);
 	if (!m_null_texture)
+	{
 		return false;
+	}
 
 	m_null_texture->TransitionToState(GSTexture12::ResourceState::PixelShaderResource);
 	D3D12::SetObjectName(m_null_texture->GetResource(), "Null texture");
@@ -2839,7 +3053,9 @@ bool GSDevice12::CreateRootSignatures()
 	rsb.AddDescriptorTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, NUM_UTILITY_SAMPLERS, D3D12_SHADER_VISIBILITY_PIXEL);
 	rsb.AddDescriptorTable(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 0, NUM_UTILITY_SAMPLERS, D3D12_SHADER_VISIBILITY_PIXEL);
 	if (!(m_utility_root_signature = rsb.Create()))
+	{
 		return false;
+	}
 	D3D12::SetObjectName(m_utility_root_signature.get(), "Convert root signature");
 
 	//////////////////////////////////////////////////////////////////////////
@@ -2859,7 +3075,9 @@ bool GSDevice12::CreateRootSignatures()
 	rsb.AddDescriptorTableMultiRange(2, rt_types, rt_start_regs, rt_num_regs, D3D12_SHADER_VISIBILITY_PIXEL);
 	rsb.Add32BitConstants(2, sizeof(m_vs_pc_cache) / sizeof(u32), D3D12_SHADER_VISIBILITY_VERTEX);
 	if (!(m_tfx_root_signature = rsb.Create()))
+	{
 		return false;
+	}
 	D3D12::SetObjectName(m_tfx_root_signature.get(), "TFX root signature");
 	return true;
 }
@@ -2878,7 +3096,9 @@ bool GSDevice12::CompileConvertPipelines()
 
 	m_convert_vs = GetUtilityVertexShader(m_convert_source, "vs_main");
 	if (!m_convert_vs)
+	{
 		return false;
+	}
 
 	D3D12::GraphicsPipelineBuilder gpb;
 	gpb.SetRootSignature(m_utility_root_signature.get());
@@ -2941,14 +3161,18 @@ bool GSDevice12::CompileConvertPipelines()
 
 		ComPtr<ID3DBlob> ps(m_shader_cache.GetPixelShader(m_convert_source, sm.GetPtr(), shader.EntryPoint()));
 		if (!ps)
+		{
 			return false;
+		}
 
 		gpb.SetPixelShader(ps.get());
 
 		ComPtr<ID3D12PipelineState> pipe = gpb.Create(m_device.get(), m_shader_cache, false);
 
 		if (!pipe)
+		{
 			return false;
+		}
 
 		D3D12::SetObjectName(pipe.get(),
 			TinyString::from_format("Convert pipeline ({}, mask={:x}, depth={}, biln={})",
@@ -2969,7 +3193,9 @@ bool GSDevice12::CompileConvertPipelines()
 				gpb.SetDepthStencilFormat(ds ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : DXGI_FORMAT_UNKNOWN);
 				arr[ds] = gpb.Create(m_device.get(), m_shader_cache, false);
 				if (!arr[ds])
+				{
 					return false;
+				}
 
 				D3D12::SetObjectName(arr[ds].get(), TinyString::from_format("ColorClip {}/copy pipeline (ds={})", is_setup ? "setup" : "finish", ds));
 			}
@@ -2990,7 +3216,9 @@ bool GSDevice12::CompileConvertPipelines()
 
 		ComPtr<ID3DBlob> ps(m_shader_cache.GetPixelShader(m_convert_source, sm.GetPtr(), entry_point.c_str()));
 		if (!ps)
+		{
 			return false;
+		}
 
 		gpb.SetRootSignature(m_utility_root_signature.get());
 		gpb.SetRenderTarget(0, DXGI_FORMAT_R32_FLOAT);
@@ -3005,7 +3233,9 @@ bool GSDevice12::CompileConvertPipelines()
 			gpb.SetDepthStencilFormat(ds ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : DXGI_FORMAT_UNKNOWN);
 			m_primid_image_setup_pipelines[ds][datm] = gpb.Create(m_device.get(), m_shader_cache, false);
 			if (!m_primid_image_setup_pipelines[ds][datm])
+			{
 				return false;
+			}
 
 			D3D12::SetObjectName(m_primid_image_setup_pipelines[ds][datm].get(),
 				TinyString::from_format("DATE image clear pipeline (ds={}, datm={})", ds, (datm == 1 || datm == 3)));
@@ -3026,7 +3256,9 @@ bool GSDevice12::CompilePresentPipelines()
 
 	ComPtr<ID3DBlob> vs = GetUtilityVertexShader(*shader, "vs_main");
 	if (!vs)
+	{
 		return false;
+	}
 
 	D3D12::GraphicsPipelineBuilder gpb;
 	gpb.SetRootSignature(m_utility_root_signature.get());
@@ -3044,13 +3276,17 @@ bool GSDevice12::CompilePresentPipelines()
 
 		ComPtr<ID3DBlob> ps(GetUtilityPixelShader(*shader, ShaderEntryPoint(i)));
 		if (!ps)
+		{
 			return false;
+		}
 
 		gpb.SetPixelShader(ps.get());
 
 		m_present[index] = gpb.Create(m_device.get(), m_shader_cache, false);
 		if (!m_present[index])
+		{
 			return false;
+		}
 
 		D3D12::SetObjectName(m_present[index].get(), TinyString::from_format("Present pipeline {}", static_cast<int>(i)));
 	}
@@ -3080,13 +3316,17 @@ bool GSDevice12::CompileInterlacePipelines()
 	{
 		ComPtr<ID3DBlob> ps(GetUtilityPixelShader(*source, StringUtil::StdStringFromFormat("ps_main%d", i).c_str()));
 		if (!ps)
+		{
 			return false;
+		}
 
 		gpb.SetPixelShader(ps.get());
 
 		m_interlace[i] = gpb.Create(m_device.get(), m_shader_cache, false);
 		if (!m_interlace[i])
+		{
 			return false;
+		}
 
 		D3D12::SetObjectName(m_interlace[i].get(), TinyString::from_format("Interlace pipeline {}", static_cast<int>(i)));
 	}
@@ -3115,7 +3355,9 @@ bool GSDevice12::CompileMergePipelines()
 	{
 		ComPtr<ID3DBlob> ps(GetUtilityPixelShader(*shader, StringUtil::StdStringFromFormat("ps_main%d", i).c_str()));
 		if (!ps)
+		{
 			return false;
+		}
 
 		gpb.SetPixelShader(ps.get());
 		gpb.SetBlendState(0, true, D3D12_BLEND_SRC_ALPHA, D3D12_BLEND_INV_SRC_ALPHA, D3D12_BLEND_OP_ADD,
@@ -3123,7 +3365,9 @@ bool GSDevice12::CompileMergePipelines()
 
 		m_merge[i] = gpb.Create(m_device.get(), m_shader_cache, false);
 		if (!m_merge[i])
+		{
 			return false;
+		}
 
 		D3D12::SetObjectName(m_merge[i].get(), TinyString::from_format("Merge pipeline {}", i));
 	}
@@ -3154,13 +3398,17 @@ bool GSDevice12::CompilePostProcessingPipelines()
 		sm.AddMacro("FXAA_HLSL", "1");
 		ComPtr<ID3DBlob> ps = m_shader_cache.GetPixelShader(*shader, sm.GetPtr());
 		if (!ps)
+		{
 			return false;
+		}
 
 		gpb.SetPixelShader(ps.get());
 
 		m_fxaa_pipeline = gpb.Create(m_device.get(), m_shader_cache, false);
 		if (!m_fxaa_pipeline)
+		{
 			return false;
+		}
 
 		D3D12::SetObjectName(m_fxaa_pipeline.get(), "FXAA pipeline");
 	}
@@ -3175,13 +3423,17 @@ bool GSDevice12::CompilePostProcessingPipelines()
 
 		ComPtr<ID3DBlob> ps(GetUtilityPixelShader(*shader, "ps_main"));
 		if (!ps)
+		{
 			return false;
+		}
 
 		gpb.SetPixelShader(ps.get());
 
 		m_shadeboost_pipeline = gpb.Create(m_device.get(), m_shader_cache, false);
 		if (!m_shadeboost_pipeline)
+		{
 			return false;
+		}
 
 		D3D12::SetObjectName(m_shadeboost_pipeline.get(), "Shadeboost pipeline");
 	}
@@ -3214,7 +3466,9 @@ void GSDevice12::DestroyResources()
 	for (const auto& it : m_samplers)
 	{
 		if (it.second)
+		{
 			m_sampler_heap_manager.Free(it.second.index);
+		}
 	}
 	m_samplers.clear();
 	InvalidateSamplerGroups();
@@ -3266,7 +3520,9 @@ const ID3DBlob* GSDevice12::GetTFXVertexShader(GSHWDrawConfig::VSSelector sel)
 {
 	auto it = m_tfx_vertex_shaders.find(sel.key);
 	if (it != m_tfx_vertex_shaders.end())
+	{
 		return it->second.get();
+	}
 
 	ShaderMacro sm;
 	sm.AddMacro("VERTEX_SHADER", 1);
@@ -3285,7 +3541,9 @@ const ID3DBlob* GSDevice12::GetTFXPixelShader(const GSHWDrawConfig::PSSelector& 
 {
 	auto it = m_tfx_pixel_shaders.find(sel);
 	if (it != m_tfx_pixel_shaders.end())
+	{
 		return it->second.get();
+	}
 
 	ShaderMacro sm;
 	sm.AddMacro("PIXEL_SHADER", 1);
@@ -3380,7 +3638,9 @@ GSDevice12::ComPtr<ID3D12PipelineState> GSDevice12::CreateTFXPipeline(const Pipe
 	const ID3DBlob* vs = GetTFXVertexShader(p.vs);
 	const ID3DBlob* ps = GetTFXPixelShader(pps);
 	if (!vs || !ps)
+	{
 		return nullptr;
+	}
 
 	// Common state
 	D3D12::GraphicsPipelineBuilder gpb;
@@ -3404,7 +3664,9 @@ GSDevice12::ComPtr<ID3D12PipelineState> GSDevice12::CreateTFXPipeline(const Pipe
 		gpb.SetRenderTarget(num_rts++, DXGI_FORMAT_R32_FLOAT);
 	}
 	if (p.ds)
+	{
 		gpb.SetDepthStencilFormat(DXGI_FORMAT_D32_FLOAT_S8X24_UINT);
+	}
 
 	// Shaders
 	gpb.SetVertexShader(vs);
@@ -3491,7 +3753,9 @@ const ID3D12PipelineState* GSDevice12::GetTFXPipeline(const PipelineSelector& p)
 {
 	auto it = m_tfx_pipelines.find(p);
 	if (it != m_tfx_pipelines.end())
+	{
 		return it->second.get();
+	}
 
 	ComPtr<ID3D12PipelineState> pipeline(CreateTFXPipeline(p));
 	it = m_tfx_pipelines.emplace(p, std::move(pipeline)).first;
@@ -3502,7 +3766,9 @@ bool GSDevice12::BindDrawPipeline(const PipelineSelector& p)
 {
 	const ID3D12PipelineState* pipeline = GetTFXPipeline(p);
 	if (!pipeline)
+	{
 		return false;
+	}
 
 	SetPipeline(pipeline);
 
@@ -3512,9 +3778,13 @@ bool GSDevice12::BindDrawPipeline(const PipelineSelector& p)
 void GSDevice12::InitializeState()
 {
 	for (u32 i = 0; i < TEXTURE_RT_UAV; i++)
+	{
 		m_tfx_textures[i] = m_null_texture->GetSRVDescriptor();
+	}
 	for (u32 i = TEXTURE_RT_UAV; i < NUM_TOTAL_TFX_TEXTURES; i++)
+	{
 		m_tfx_textures[i] = m_null_texture->GetUAVDescriptor();
+	}
 	m_tfx_sampler_sel = GSHWDrawConfig::SamplerSelector::Point().key;
 
 	InvalidateCachedState();
@@ -3527,17 +3797,25 @@ void GSDevice12::InitializeSamplers()
 	result = result && GetSampler(&m_tfx_sampler, m_tfx_sampler_sel);
 
 	if (!result)
+	{
 		pxFailRel("Failed to initialize samplers");
+	}
 }
 
 GSDevice12::WaitType GSDevice12::GetWaitType(bool wait, bool spin)
 {
 	if (!wait)
+	{
 		return WaitType::None;
+	}
 	if (spin)
+	{
 		return WaitType::Spin;
+	}
 	else
+	{
 		return WaitType::Sleep;
+	}
 }
 
 void GSDevice12::ExecuteCommandList(bool wait_for_completion)
@@ -3607,7 +3885,9 @@ void GSDevice12::SetVertexBuffer(D3D12_GPU_VIRTUAL_ADDRESS buffer, size_t size, 
 {
 	if (m_vertex_buffer.BufferLocation == buffer && m_vertex_buffer.SizeInBytes == size &&
 		m_vertex_buffer.StrideInBytes == stride)
+	{
 		return;
+	}
 
 	m_vertex_buffer.BufferLocation = buffer;
 	m_vertex_buffer.SizeInBytes = size;
@@ -3618,7 +3898,9 @@ void GSDevice12::SetVertexBuffer(D3D12_GPU_VIRTUAL_ADDRESS buffer, size_t size, 
 void GSDevice12::SetIndexBuffer(D3D12_GPU_VIRTUAL_ADDRESS buffer, size_t size, DXGI_FORMAT type)
 {
 	if (m_index_buffer.BufferLocation == buffer && m_index_buffer.SizeInBytes == size && m_index_buffer.Format == type)
+	{
 		return;
+	}
 
 	m_index_buffer.BufferLocation = buffer;
 	m_index_buffer.SizeInBytes = size;
@@ -3629,7 +3911,9 @@ void GSDevice12::SetIndexBuffer(D3D12_GPU_VIRTUAL_ADDRESS buffer, size_t size, D
 void GSDevice12::SetPrimitiveTopology(D3D12_PRIMITIVE_TOPOLOGY topology)
 {
 	if (m_primitive_topology == topology)
+	{
 		return;
+	}
 
 	m_primitive_topology = topology;
 	m_dirty_flags |= DIRTY_FLAG_PRIMITIVE_TOPOLOGY;
@@ -3638,7 +3922,9 @@ void GSDevice12::SetPrimitiveTopology(D3D12_PRIMITIVE_TOPOLOGY topology)
 void GSDevice12::SetBlendConstants(u8 color)
 {
 	if (m_blend_constant_color == color)
+	{
 		return;
+	}
 
 	m_blend_constant_color = color;
 	m_dirty_flags |= DIRTY_FLAG_BLEND_CONSTANTS;
@@ -3647,7 +3933,9 @@ void GSDevice12::SetBlendConstants(u8 color)
 void GSDevice12::SetStencilRef(u8 ref)
 {
 	if (m_stencil_ref == ref)
+	{
 		return;
+	}
 
 	m_stencil_ref = ref;
 	m_dirty_flags |= DIRTY_FLAG_STENCIL_REF;
@@ -3684,7 +3972,9 @@ void GSDevice12::PSSetShaderResource(int i, GSTexture* sr, bool check_state, Res
 	}
 
 	if (m_tfx_textures[i] == handle)
+	{
 		return;
+	}
 
 	m_tfx_textures[i] = handle;
 	m_dirty_flags |= (i < NUM_TFX_TEXTURES) ? DIRTY_FLAG_TFX_TEXTURES : DIRTY_FLAG_TFX_RT_TEXTURES;
@@ -3693,7 +3983,9 @@ void GSDevice12::PSSetShaderResource(int i, GSTexture* sr, bool check_state, Res
 void GSDevice12::PSSetSampler(GSHWDrawConfig::SamplerSelector sel)
 {
 	if (m_tfx_sampler_sel == sel.key)
+	{
 		return;
+	}
 
 	GetSampler(&m_tfx_sampler, sel);
 	m_tfx_sampler_sel = sel.key;
@@ -3760,7 +4052,9 @@ void GSDevice12::PSSetROVs(GSTexture* rt, GSTexture* ds, bool write_rt, bool wri
 void GSDevice12::SetUtilityRootSignature()
 {
 	if (m_current_root_signature == RootSignature::Utility)
+	{
 		return;
+	}
 
 	m_current_root_signature = RootSignature::Utility;
 	m_dirty_flags |= DIRTY_FLAG_TEXTURES_DESCRIPTOR_TABLE | DIRTY_FLAG_SAMPLERS_DESCRIPTOR_TABLE | DIRTY_FLAG_PIPELINE;
@@ -3876,11 +4170,15 @@ void GSDevice12::RenderTextureMipmap(
 	// Safe to use the init buffer after exec, because everything will be done with the texture.
 	D3D12DescriptorHandle rtv_handle;
 	while (!GetRTVHeapManager().Allocate(&rtv_handle))
+	{
 		ExecuteCommandList(false);
+	}
 
 	D3D12DescriptorHandle srv_handle;
 	while (!GetDescriptorHeapManager().Allocate(&srv_handle))
+	{
 		ExecuteCommandList(false);
+	}
 
 	// Setup views. This will be a partial view for the SRV.
 	D3D12_RENDER_TARGET_VIEW_DESC rtv_desc = {texture->GetDXGIFormat(), D3D12_RTV_DIMENSION_TEXTURE2D};
@@ -3894,22 +4192,30 @@ void GSDevice12::RenderTextureMipmap(
 
 	// We need to set the descriptors up manually, because we're not going through GSTexture.
 	if (!GetTextureGroupDescriptors(&m_utility_texture_gpu, &srv_handle, 1))
+	{
 		ExecuteCommandList(false);
+	}
 	if (m_utility_sampler_cpu != m_linear_sampler_cpu)
 	{
 		m_dirty_flags |= DIRTY_FLAG_SAMPLERS_DESCRIPTOR_TABLE;
 		if (!GetSamplerAllocator().LookupSingle(&m_utility_sampler_gpu, m_linear_sampler_cpu))
+		{
 			ExecuteCommandList(false);
+		}
 	}
 
 	// *now* we don't have to worry about running out of anything.
 	const D3D12CommandList& cmdlist = GetCommandList();
 	if (texture->GetResourceState() != GSTexture12::ResourceState::PixelShaderResource)
+	{
 		texture->TransitionSubresourceToState(
 			cmdlist, src_level, texture->GetResourceState(), GSTexture12::ResourceState::PixelShaderResource);
+	}
 	if (texture->GetResourceState() != GSTexture12::ResourceState::RenderTarget)
+	{
 		texture->TransitionSubresourceToState(
 			cmdlist, dst_level, texture->GetResourceState(), GSTexture12::ResourceState::RenderTarget);
+	}
 
 	// We set the state directly here.
 	constexpr u32 MODIFIED_STATE = DIRTY_FLAG_VIEWPORT | DIRTY_FLAG_SCISSOR | DIRTY_FLAG_RENDER_TARGET;
@@ -3933,11 +4239,15 @@ void GSDevice12::RenderTextureMipmap(
 		GSVector2i(dst_width, dst_height));
 
 	if (texture->GetResourceState() != GSTexture12::ResourceState::PixelShaderResource)
+	{
 		texture->TransitionSubresourceToState(
 			cmdlist, src_level, GSTexture12::ResourceState::PixelShaderResource, texture->GetResourceState());
+	}
 	if (texture->GetResourceState() != GSTexture12::ResourceState::RenderTarget)
+	{
 		texture->TransitionSubresourceToState(
 			cmdlist, dst_level, GSTexture12::ResourceState::RenderTarget, texture->GetResourceState());
+	}
 
 	// Must destroy after current cmdlist.
 	DeferDescriptorDestruction(m_descriptor_heap_manager, &srv_handle);
@@ -3958,14 +4268,18 @@ void GSDevice12::BeginRenderPass(D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE color_b
 	D3D12_RENDER_PASS_ENDING_ACCESS_TYPE stencil_end, GSVector4 clear_color, float clear_depth, u8 clear_stencil)
 {
 	if (m_in_render_pass)
+	{
 		EndRenderPass();
+	}
 
 	// we're setting the RT here.
 	m_dirty_flags &= ~DIRTY_FLAG_RENDER_TARGET;
 	m_in_render_pass = true;
 
 	if (stencil_end == D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_DISCARD)
+	{
 		GL_INS("D3D12: BeginRenderPass() end stencil is DISCARDED.");
+	}
 
 	std::array<D3D12_RENDER_PASS_RENDER_TARGET_DESC, 2> rt = {};
 	u32 num_rts = 0;
@@ -4029,7 +4343,9 @@ void GSDevice12::BeginRenderPass(D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE color_b
 void GSDevice12::EndRenderPass()
 {
 	if (!m_in_render_pass)
+	{
 		return;
+	}
 
 	m_in_render_pass = false;
 
@@ -4044,7 +4360,9 @@ void GSDevice12::EndRenderPass()
 void GSDevice12::SetViewport(const D3D12_VIEWPORT& viewport)
 {
 	if (std::memcmp(&viewport, &m_viewport, sizeof(m_viewport)) == 0)
+	{
 		return;
+	}
 
 	std::memcpy(&m_viewport, &viewport, sizeof(m_viewport));
 	m_dirty_flags |= DIRTY_FLAG_VIEWPORT;
@@ -4053,7 +4371,9 @@ void GSDevice12::SetViewport(const D3D12_VIEWPORT& viewport)
 void GSDevice12::SetScissor(const GSVector4i& scissor)
 {
 	if (m_scissor.eq(scissor))
+	{
 		return;
+	}
 
 	m_scissor = scissor;
 	m_dirty_flags |= DIRTY_FLAG_SCISSOR;
@@ -4062,7 +4382,9 @@ void GSDevice12::SetScissor(const GSVector4i& scissor)
 void GSDevice12::SetPipeline(const ID3D12PipelineState* pipeline)
 {
 	if (m_current_pipeline == pipeline)
+	{
 		return;
+	}
 
 	m_current_pipeline = pipeline;
 	m_dirty_flags |= DIRTY_FLAG_PIPELINE;
@@ -4071,19 +4393,29 @@ void GSDevice12::SetPipeline(const ID3D12PipelineState* pipeline)
 PCSX2_RELEASE_INLINE void GSDevice12::ApplyBaseState(u32 flags, ID3D12GraphicsCommandList* cmdlist)
 {
 	if (flags & DIRTY_FLAG_VERTEX_BUFFER)
+	{
 		cmdlist->IASetVertexBuffers(0, 1, &m_vertex_buffer);
+	}
 
 	if (flags & DIRTY_FLAG_INDEX_BUFFER)
+	{
 		cmdlist->IASetIndexBuffer(&m_index_buffer);
+	}
 
 	if (flags & DIRTY_FLAG_PRIMITIVE_TOPOLOGY)
+	{
 		cmdlist->IASetPrimitiveTopology(m_primitive_topology);
+	}
 
 	if ((flags & DIRTY_FLAG_PIPELINE) && m_current_pipeline)
+	{
 		cmdlist->SetPipelineState(const_cast<ID3D12PipelineState*>(m_current_pipeline));
+	}
 
 	if (flags & DIRTY_FLAG_VIEWPORT)
+	{
 		cmdlist->RSSetViewports(1, &m_viewport);
+	}
 
 	if (flags & DIRTY_FLAG_SCISSOR)
 	{
@@ -4098,16 +4430,22 @@ PCSX2_RELEASE_INLINE void GSDevice12::ApplyBaseState(u32 flags, ID3D12GraphicsCo
 	}
 
 	if (flags & DIRTY_FLAG_STENCIL_REF)
+	{
 		cmdlist->OMSetStencilRef(m_stencil_ref);
+	}
 
 	if (flags & DIRTY_FLAG_RENDER_TARGET)
 	{
 		std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 2> rt;
 		u32 num_rts = 0;
 		if (m_current_render_target)
+		{
 			rt[num_rts++] = m_current_render_target->GetWriteDescriptor().cpu_handle;
+		}
 		if (m_current_depth_render_target)
+		{
 			rt[num_rts++] = m_current_depth_render_target->GetWriteDescriptor().cpu_handle;
+		}
 		if (num_rts)
 		{
 			cmdlist->OMSetRenderTargets(num_rts, rt.data(), FALSE,
@@ -4129,7 +4467,9 @@ PCSX2_RELEASE_INLINE void GSDevice12::ApplyBaseState(u32 flags, ID3D12GraphicsCo
 bool GSDevice12::ApplyTFXState(bool already_execed)
 {
 	if (m_current_root_signature == RootSignature::TFX && m_dirty_flags == 0)
+	{
 		return true;
+	}
 
 	u32 flags = m_dirty_flags;
 	m_dirty_flags &= ~(DIRTY_TFX_STATE | DIRTY_CONSTANT_BUFFER_STATE);
@@ -4220,11 +4560,17 @@ bool GSDevice12::ApplyTFXState(bool already_execed)
 	}
 
 	if (flags & DIRTY_FLAG_VS_CONSTANT_BUFFER_BINDING)
+	{
 		cmdlist->SetGraphicsRootConstantBufferView(TFX_ROOT_SIGNATURE_PARAM_VS_CBV, m_tfx_constant_buffers[0]);
+	}
 	if (flags & DIRTY_FLAG_PS_CONSTANT_BUFFER_BINDING)
+	{
 		cmdlist->SetGraphicsRootConstantBufferView(TFX_ROOT_SIGNATURE_PARAM_PS_CBV, m_tfx_constant_buffers[1]);
+	}
 	if (m_features.vs_expand && (flags & DIRTY_FLAG_VS_PUSH_CONSTANTS))
+	{
 		SetVSPushConstants(m_vs_pc_cache.base_vertex, m_vs_pc_cache.base_index, true);
+	}
 	if (flags & DIRTY_FLAG_VS_VERTEX_BUFFER_BINDING)
 	{
 		cmdlist->SetGraphicsRootShaderResourceView(TFX_ROOT_SIGNATURE_PARAM_VS_VB_SRV,
@@ -4236,11 +4582,17 @@ bool GSDevice12::ApplyTFXState(bool already_execed)
 			m_expand_index_stream_buffer.GetGPUPointer());
 	}
 	if (flags & DIRTY_FLAG_TEXTURES_DESCRIPTOR_TABLE)
+	{
 		cmdlist->SetGraphicsRootDescriptorTable(TFX_ROOT_SIGNATURE_PARAM_PS_TEXTURES, m_tfx_textures_handle_gpu);
+	}
 	if (flags & DIRTY_FLAG_SAMPLERS_DESCRIPTOR_TABLE)
+	{
 		cmdlist->SetGraphicsRootDescriptorTable(TFX_ROOT_SIGNATURE_PARAM_PS_SAMPLERS, m_tfx_samplers_handle_gpu);
+	}
 	if (flags & DIRTY_FLAG_TEXTURES_DESCRIPTOR_TABLE_2)
+	{
 		cmdlist->SetGraphicsRootDescriptorTable(TFX_ROOT_SIGNATURE_PARAM_PS_RT_TEXTURES, m_tfx_rt_textures_handle_gpu);
+	}
 
 	ApplyBaseState(flags, cmdlist);
 	return true;
@@ -4249,7 +4601,9 @@ bool GSDevice12::ApplyTFXState(bool already_execed)
 bool GSDevice12::ApplyUtilityState(bool already_execed)
 {
 	if (m_current_root_signature == RootSignature::Utility && m_dirty_flags == 0)
+	{
 		return true;
+	}
 
 	u32 flags = m_dirty_flags;
 	m_dirty_flags &= ~DIRTY_UTILITY_STATE;
@@ -4264,9 +4618,13 @@ bool GSDevice12::ApplyUtilityState(bool already_execed)
 	}
 
 	if (flags & DIRTY_FLAG_TEXTURES_DESCRIPTOR_TABLE)
+	{
 		cmdlist->SetGraphicsRootDescriptorTable(UTILITY_ROOT_SIGNATURE_PARAM_PS_TEXTURES, m_utility_texture_gpu);
+	}
 	if (flags & DIRTY_FLAG_SAMPLERS_DESCRIPTOR_TABLE)
+	{
 		cmdlist->SetGraphicsRootDescriptorTable(UTILITY_ROOT_SIGNATURE_PARAM_PS_SAMPLERS, m_utility_sampler_gpu);
+	}
 
 	ApplyBaseState(flags, cmdlist);
 	return true;
@@ -4275,13 +4633,17 @@ bool GSDevice12::ApplyUtilityState(bool already_execed)
 void GSDevice12::SetVSConstantBuffer(const GSHWDrawConfig::VSConstantBuffer& cb)
 {
 	if (m_vs_cb_cache.Update(cb))
+	{
 		m_dirty_flags |= DIRTY_FLAG_VS_CONSTANT_BUFFER;
+	}
 }
 
 void GSDevice12::SetPSConstantBuffer(const GSHWDrawConfig::PSConstantBuffer& cb)
 {
 	if (m_ps_cb_cache.Update(cb))
+	{
 		m_dirty_flags |= DIRTY_FLAG_PS_CONSTANT_BUFFER;
+	}
 }
 
 void GSDevice12::SetVSPushConstants(u32 base_vertex, u32 base_index, bool force_update)
@@ -4326,7 +4688,9 @@ void GSDevice12::SetupDATE(GSTexture* rt, GSTexture* ds, SetDATM datm, const GSV
 		D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR, D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE,
 		GSVector4::zero(), 0.0f, 0);
 	if (ApplyUtilityState())
+	{
 		DrawPrimitive();
+	}
 
 	EndRenderPass();
 }
@@ -4347,7 +4711,9 @@ GSTexture12* GSDevice12::SetupPrimitiveTrackingDATE(GSHWDrawConfig& config, Pipe
 	GSTexture12* image =
 		static_cast<GSTexture12*>(CreateRenderTarget(rtsize.x, rtsize.y, GSTexture::Format::PrimID, false));
 	if (!image)
+	{
 		return nullptr;
+	}
 
 	EndRenderPass();
 
@@ -4377,7 +4743,9 @@ GSTexture12* GSDevice12::SetupPrimitiveTrackingDATE(GSHWDrawConfig& config, Pipe
 	SetPipeline(m_primid_image_setup_pipelines[pipe.ds][static_cast<u8>(config.datm)].get());
 	IASetVertexBuffer(vertices, sizeof(vertices[0]), std::size(vertices));
 	if (ApplyUtilityState())
+	{
 		DrawPrimitive();
+	}
 
 	// image is now filled with either -1 or INT_MAX, so now we can do the prepass
 	SetPrimitiveTopology(s_primitive_topology_mapping[static_cast<u8>(config.topology)]);
@@ -4393,7 +4761,9 @@ GSTexture12* GSDevice12::SetupPrimitiveTrackingDATE(GSHWDrawConfig& config, Pipe
 	init_pipe.ps.no_color = false;
 	init_pipe.ps.no_color1 = true;
 	if (BindDrawPipeline(init_pipe))
+	{
 		Draw(config);
+	}
 
 	// image is initialized/prepass is done, so finish up and get ready to do the "real" draw
 	EndRenderPass();
@@ -4413,7 +4783,9 @@ void GSDevice12::FeedbackBarrier(const GSTexture12* texture)
 	if (m_enhanced_barriers)
 	{
 		if (m_rp_reorders_barriers)
+		{
 			EndRenderPass();
+		}
 
 		// Enhanced barriers allows for single resource feedback.
 		const D3D12_BARRIER_SYNC sync = D3D12_BARRIER_SYNC_RENDER_TARGET | D3D12_BARRIER_SYNC_PIXEL_SHADING;
@@ -4527,10 +4899,14 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 		PSSetSampler(config.sampler);
 	}
 	if (config.pal)
+	{
 		PSSetShaderResource(TEXTURE_PALETTE, config.pal, true);
+	}
 
 	if (config.blend.constant_enable)
+	{
 		SetBlendConstants(config.blend.constant);
+	}
 
 	// Primitive ID tracking DATE setup.
 	GSTexture12* date_image = nullptr;
@@ -4562,7 +4938,9 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 				Console.Warning("D3D12: Failed to allocate ColorClip render target, aborting draw.");
 
 				if (date_image)
+				{
 					Recycle(date_image);
+				}
 
 				return;
 			}
@@ -4583,7 +4961,9 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 
 			// we're not drawing to the RT, so we can use it as a source
 			if (config.require_one_barrier && !m_features.texture_barrier)
+			{
 				PSSetShaderResource(TEXTURE_RT, draw_rt, true);
+			}
 		}
 
 		draw_rt = colclip_rt;
@@ -4592,7 +4972,9 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 	// Clear texture binding when it's bound to RT or DS.
 	if (!config.tex && ((draw_rt && static_cast<GSTexture12*>(draw_rt)->GetSRVDescriptor() == m_tfx_textures[0]) ||
 						   (draw_ds && static_cast<GSTexture12*>(draw_ds)->GetSRVDescriptor() == m_tfx_textures[0])))
+	{
 		PSSetShaderResource(TEXTURE_TEXTURE, nullptr, false);
+	}
 
 	// Avoid restarting the render pass just to switch from rt+depth to rt and vice versa.
 	// Keep the depth even if doing colclip hw draws, because the next draw will probably re-enable depth.
@@ -4651,12 +5033,18 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 			}
 
 			if (config.require_one_barrier)
+			{
 				PSSetShaderResource(TEXTURE_RT, draw_rt_clone, true);
+			}
 			if (config.tex_hazard == GSHWDrawConfig::TEX_HAZARD_RT)
+			{
 				PSSetShaderResource(TEXTURE_TEXTURE, draw_rt_clone, true);
+			}
 		}
 		else
+		{
 			Console.Warning("D3D12: Failed to allocate temp texture for RT copy.");
+		}
 	}
 
 	PSSetROVs(draw_rt_rov, draw_ds_rov, config.ps.HasColorOutput(), config.ps.HasDepthROVWrite());
@@ -4723,7 +5111,9 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 	// VB/IB upload, if we did DATE setup and it's not colclip hw this has already been done
 	SetPrimitiveTopology(s_primitive_topology_mapping[static_cast<u8>(config.topology)]);
 	if (!date_image || colclip_rt)
+	{
 		UploadHWDrawVerticesAndIndices(config);
+	}
 
 	// now we can do the actual draw
 	SendHWDraw(pipe, config, draw_rt, draw_ds_as_rt, draw_rt_rov, draw_ds_rov,
@@ -4733,14 +5123,18 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 	if (config.blend_multi_pass.enable)
 	{
 		if (config.blend_multi_pass.blend.constant_enable)
+		{
 			SetBlendConstants(config.blend_multi_pass.blend.constant);
+		}
 
 		pipe.bs = config.blend_multi_pass.blend;
 		pipe.ps.no_color1 = config.blend_multi_pass.no_color1;
 		pipe.ps.blend_hw = config.blend_multi_pass.blend_hw;
 		pipe.ps.dither = config.blend_multi_pass.dither;
 		if (BindDrawPipeline(pipe))
+		{
 			Draw(config);
+		}
 	}
 
 	// and the alpha pass
@@ -4763,10 +5157,14 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 	}
 
 	if (date_image)
+	{
 		Recycle(date_image);
+	}
 
 	if (draw_rt_clone)
+	{
 		Recycle(draw_rt_clone);
+	}
 
 	// now blit the colclip texture back to the original target
 	if (colclip_rt)
@@ -4814,7 +5212,9 @@ void GSDevice12::SendHWDraw(const PipelineSelector& pipe, const GSHWDrawConfig& 
 	if (!m_features.texture_barrier) [[unlikely]]
 	{
 		if (BindDrawPipeline(pipe))
+		{
 			Draw(config);
+		}
 		return;
 	}
 
@@ -4822,14 +5222,22 @@ void GSDevice12::SendHWDraw(const PipelineSelector& pipe, const GSHWDrawConfig& 
 	{
 #ifdef PCSX2_DEVBUILD
 		if ((one_barrier || full_barrier) && !(config.IsFeedbackLoopRT(config.ps) || config.IsFeedbackLoopDepth(config.ps))) [[unlikely]]
+		{
 			Console.Warning("D3D12: Possible unnecessary barrier detected.");
+		}
 #endif
 		if ((one_barrier || full_barrier) && feedback_rt)
+		{
 			PSSetShaderResource(TEXTURE_RT, draw_rt, false, ResourceType::FBL);
+		}
 		if (config.tex_hazard == GSHWDrawConfig::TEX_HAZARD_RT)
+		{
 			PSSetShaderResource(TEXTURE_TEXTURE, draw_rt, false, ResourceType::FBL);
+		}
 		if ((one_barrier || full_barrier) && feedback_depth)
+		{
 			PSSetShaderResource(TEXTURE_DEPTH, draw_ds, false, ResourceType::FBL);
+		}
 
 		if (full_barrier)
 		{
@@ -4845,12 +5253,18 @@ void GSDevice12::SendHWDraw(const PipelineSelector& pipe, const GSHWDrawConfig& 
 				const u32 count = config.drawlist->at(n) * indices_per_prim;
 
 				if (feedback_rt)
+				{
 					FeedbackBarrier(draw_rt);
+				}
 				if (feedback_depth)
+				{
 					FeedbackBarrier(draw_ds);
+				}
 
 				if (BindDrawPipeline(pipe))
+				{
 					Draw(config, p, count);
+				}
 				p += count;
 			}
 
@@ -4862,17 +5276,25 @@ void GSDevice12::SendHWDraw(const PipelineSelector& pipe, const GSHWDrawConfig& 
 			g_perfmon.Put(GSPerfMon::Barriers, n_barriers);
 
 			if (feedback_rt)
+			{
 				FeedbackBarrier(draw_rt);
+			}
 			if (feedback_depth)
+			{
 				FeedbackBarrier(draw_ds);
+			}
 		}
 	}
 
 	if (BindDrawPipeline(pipe))
+	{
 		Draw(config);
+	}
 
 	if (config.ps.HasColorROV() || config.ps.HasDepthROV())
+	{
 		g_perfmon.Put(GSPerfMon::DrawCallsROV, 1);
+	}
 }
 
 void GSDevice12::UpdateHWPipelineSelector(GSHWDrawConfig& config)

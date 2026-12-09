@@ -15,34 +15,39 @@
 ////////////////////////////////////////////////////////////////////////////////
 // Shared Register allocation flags (apply to X86, XMM, MMX, etc).
 
-#define MODE_READ 1
-#define MODE_WRITE 2
-#define MODE_CALLEESAVED 0x20 // can't flush reg to mem
-#define MODE_COP2 0x40 // don't allow using reserved VU registers
+constexpr u32 GprConstMask(u32 reg)
+{
+	return reg < 32u ? (1u << reg) : 0u;
+}
 
-#define PROCESS_EE_XMM 0x02
+#define MODE_READ 1u
+#define MODE_WRITE 2u
+#define MODE_CALLEESAVED 0x20u // can't flush reg to mem
+#define MODE_COP2 0x40u // don't allow using reserved VU registers
 
-#define PROCESS_EE_S 0x04 // S is valid, otherwise take from mem
-#define PROCESS_EE_T 0x08 // T is valid, otherwise take from mem
-#define PROCESS_EE_D 0x10 // D is valid, otherwise take from mem
+#define PROCESS_EE_XMM 0x02u
 
-#define PROCESS_EE_LO 0x40 // lo reg is valid
-#define PROCESS_EE_HI 0x80 // hi reg is valid
-#define PROCESS_EE_ACC 0x40 // acc reg is valid
+#define PROCESS_EE_S 0x04u // S is valid, otherwise take from mem
+#define PROCESS_EE_T 0x08u // T is valid, otherwise take from mem
+#define PROCESS_EE_D 0x10u // D is valid, otherwise take from mem
 
-#define EEREC_S (((info) >> 8) & 0xf)
-#define EEREC_T (((info) >> 12) & 0xf)
-#define EEREC_D (((info) >> 16) & 0xf)
-#define EEREC_LO (((info) >> 20) & 0xf)
-#define EEREC_HI (((info) >> 24) & 0xf)
-#define EEREC_ACC (((info) >> 20) & 0xf)
+#define PROCESS_EE_LO 0x40u // lo reg is valid
+#define PROCESS_EE_HI 0x80u // hi reg is valid
+#define PROCESS_EE_ACC 0x40u // acc reg is valid
 
-#define PROCESS_EE_SET_S(reg) (((reg) << 8) | PROCESS_EE_S)
-#define PROCESS_EE_SET_T(reg) (((reg) << 12) | PROCESS_EE_T)
-#define PROCESS_EE_SET_D(reg) (((reg) << 16) | PROCESS_EE_D)
-#define PROCESS_EE_SET_LO(reg) (((reg) << 20) | PROCESS_EE_LO)
-#define PROCESS_EE_SET_HI(reg) (((reg) << 24) | PROCESS_EE_HI)
-#define PROCESS_EE_SET_ACC(reg) (((reg) << 20) | PROCESS_EE_ACC)
+#define EEREC_S static_cast<int>((static_cast<u32>(info) >> 8u) & 0xfu)
+#define EEREC_T static_cast<int>((static_cast<u32>(info) >> 12u) & 0xfu)
+#define EEREC_D static_cast<int>((static_cast<u32>(info) >> 16u) & 0xfu)
+#define EEREC_LO static_cast<int>((static_cast<u32>(info) >> 20u) & 0xfu)
+#define EEREC_HI static_cast<int>((static_cast<u32>(info) >> 24u) & 0xfu)
+#define EEREC_ACC static_cast<int>((static_cast<u32>(info) >> 20u) & 0xfu)
+
+#define PROCESS_EE_SET_S(reg) ((static_cast<u32>(reg) << 8u) | PROCESS_EE_S)
+#define PROCESS_EE_SET_T(reg) ((static_cast<u32>(reg) << 12u) | PROCESS_EE_T)
+#define PROCESS_EE_SET_D(reg) ((static_cast<u32>(reg) << 16u) | PROCESS_EE_D)
+#define PROCESS_EE_SET_LO(reg) ((static_cast<u32>(reg) << 20u) | PROCESS_EE_LO)
+#define PROCESS_EE_SET_HI(reg) ((static_cast<u32>(reg) << 24u) | PROCESS_EE_HI)
+#define PROCESS_EE_SET_ACC(reg) ((static_cast<u32>(reg) << 20u) | PROCESS_EE_ACC)
 
 // special info not related to above flags
 #define PROCESS_CONSTS 1
@@ -51,6 +56,7 @@
 // XMM caching helpers
 enum xmminfo : u16
 {
+	XMMINFO_NONE = 0,
 	XMMINFO_READLO = 0x001,
 	XMMINFO_READHI = 0x002,
 	XMMINFO_WRITELO = 0x004,
@@ -68,6 +74,11 @@ enum xmminfo : u16
 	XMMINFO_FORCEREGT = 0x4000,
 	XMMINFO_NORENAME = 0x8000 // disables renaming of Rs to Rt in Rt = Rs op imm
 };
+
+constexpr xmminfo operator|(xmminfo lhs, xmminfo rhs)
+{
+	return static_cast<xmminfo>(static_cast<u32>(lhs) | static_cast<u32>(rhs));
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 //   X86 (32-bit) Register Allocation Tools
@@ -192,19 +203,19 @@ void _flushXMMregs();
 // 3/ EEINST_LIVE* is cleared when register is written. And set again when register is read.
 // My guess: the purpose is to detect the usage hole in the flow
 
-#define EEINST_LIVE 1 // if var is ever used (read or write)
-#define EEINST_LASTUSE 8 // if var isn't written/read anymore
-#define EEINST_XMM 0x20 // var will be used in xmm ops
-#define EEINST_USED 0x40
+#define EEINST_LIVE 1U // if var is ever used (read or write)
+#define EEINST_LASTUSE 8U // if var isn't written/read anymore
+#define EEINST_XMM 0x20U // var will be used in xmm ops
+#define EEINST_USED 0x40U
 
-#define EEINST_COP2_DENORMALIZE_STATUS_FLAG 0x100
-#define EEINST_COP2_NORMALIZE_STATUS_FLAG 0x200
-#define EEINST_COP2_STATUS_FLAG 0x400
-#define EEINST_COP2_MAC_FLAG 0x800
-#define EEINST_COP2_CLIP_FLAG 0x1000
-#define EEINST_COP2_SYNC_VU0 0x2000
-#define EEINST_COP2_FINISH_VU0 0x4000
-#define EEINST_COP2_FLUSH_VU0_REGISTERS 0x8000
+#define EEINST_COP2_DENORMALIZE_STATUS_FLAG 0x100U
+#define EEINST_COP2_NORMALIZE_STATUS_FLAG 0x200U
+#define EEINST_COP2_STATUS_FLAG 0x400U
+#define EEINST_COP2_MAC_FLAG 0x800U
+#define EEINST_COP2_CLIP_FLAG 0x1000U
+#define EEINST_COP2_SYNC_VU0 0x2000U
+#define EEINST_COP2_FINISH_VU0 0x4000U
+#define EEINST_COP2_FLUSH_VU0_REGISTERS 0x8000U
 
 struct EEINST
 {

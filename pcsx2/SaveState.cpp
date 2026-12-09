@@ -4,6 +4,7 @@
 #include "Achievements.h"
 #include "BuildVersion.h"
 #include "CDVD/CDVD.h"
+#include "CDVD/Ps1CD.h"
 #include "COP0.h"
 #include "Cache.h"
 #include "Config.h"
@@ -393,7 +394,7 @@ bool SaveStateBase::FreezeInternals(Error* error)
 		}
 	}
 
-	okay = okay && cdrFreeze();
+	okay = okay && cdrFreeze(error);
 	okay = okay && cdvdFreeze();
 
 	// technically this is HLE BIOS territory, but we don't have enough such stuff
@@ -448,9 +449,10 @@ void memSavingState::FreezeMem(void* data, int size)
 // --------------------------------------------------------------------------------------
 //  memLoadingState  (implementations)
 // --------------------------------------------------------------------------------------
-memLoadingState::memLoadingState(const VmStateBuffer& load_from)
+memLoadingState::memLoadingState(const VmStateBuffer& load_from, u32 version)
 	: SaveStateBase(const_cast<VmStateBuffer&>(load_from))
 {
+	m_version = version;
 }
 
 // Loading of state data from a memory buffer...
@@ -998,7 +1000,8 @@ static constexpr char GUEST_HARDWARE_ENTRY[] = "Guest Hardware.bin";
 std::unique_ptr<ArchiveEntryList> SaveState_DownloadState(Error* error)
 {
 	std::unique_ptr<ArchiveEntryList> destlist = std::make_unique<ArchiveEntryList>(
-		g_SaveVersion | (EmuConfig.Cpu.EnhancedHardware ? STATE_HAS_GUEST_HARDWARE : 0u));
+		g_SaveVersion | (EmuConfig.Cpu.EnhancedHardware ? STATE_HAS_GUEST_HARDWARE : 0u) |
+		(cdr.Readed == 1 ? STATE_HAS_PS1_CD_CURSOR : 0u));
 	// Reserve guest RAM and room for device state before copying either memory bank.
 	// PrepBlock grows the buffer if a device needs more space.
 	auto& buffer = destlist->GetBuffer();
@@ -1520,7 +1523,7 @@ static bool CheckVersion(const std::string& filename, zip_t* zf, u32& savever, E
 	// check for a "minor" version incompatibility; which happens if the savestate being loaded is a newer version
 	// than the emulator recognizes.  99% chance that trying to load it will just corrupt emulation or crash.
 	constexpr u32 major_version_shift = 16;
-	const u32 payload_version = savever & ~STATE_HAS_GUEST_HARDWARE;
+	const u32 payload_version = savever & ~STATE_FORMAT_FLAGS;
 	if (payload_version > g_SaveVersion || (payload_version >> major_version_shift) != (g_SaveVersion >> major_version_shift))
 	{
 		std::string current_emulator_version = BuildVersion::GitTag;
@@ -1556,7 +1559,7 @@ static zip_int64_t CheckFileExistsInState(zip_t* zf, const char* name, bool requ
 	return index;
 }
 
-static bool LoadInternalStructuresState(zip_t* zf, s64 index, Error* error)
+static bool LoadInternalStructuresState(zip_t* zf, s64 index, u32 version, Error* error)
 {
 	zip_stat_t zst;
 	if (zip_stat_index(zf, index, 0, &zst) != 0 || zst.size > std::numeric_limits<int>::max())
@@ -1571,7 +1574,7 @@ static bool LoadInternalStructuresState(zip_t* zf, s64 index, Error* error)
 	if (zip_fread(zff.get(), buffer.data(), buffer.size()) != static_cast<zip_int64_t>(buffer.size()))
 		return false;
 
-	memLoadingState state(buffer);
+	memLoadingState state(buffer, version);
 	if (!state.FreezeBios())
 		return false;
 
@@ -1683,7 +1686,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
 		VMManager::Reset();
 	};
 
-	if (!LoadInternalStructuresState(zf.get(), internal_index, error))
+	if (!LoadInternalStructuresState(zf.get(), internal_index, version, error))
 	{
 		if (!error->IsValid())
 			Error::SetString(error, "Save state corruption in internal structures.");

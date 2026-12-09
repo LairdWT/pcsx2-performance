@@ -15,7 +15,7 @@
 
 class Error;
 
-enum class FreezeAction
+enum class FreezeAction : u8
 {
 	Load,
 	Save,
@@ -31,7 +31,9 @@ enum class FreezeAction
 static const u32 g_SaveVersion = (0x9A59u << 16u) | 0x0000u;
 // Older readers reject states that require a guest hardware configuration.
 static constexpr u32 STATE_HAS_GUEST_HARDWARE = 0x8000u;
-static_assert((g_SaveVersion & STATE_HAS_GUEST_HARDWARE) == 0);
+static constexpr u32 STATE_HAS_PS1_CD_CURSOR = 0x4000u;
+static constexpr u32 STATE_FORMAT_FLAGS = STATE_HAS_GUEST_HARDWARE | STATE_HAS_PS1_CD_CURSOR;
+static_assert((g_SaveVersion & STATE_FORMAT_FLAGS) == 0);
 
 
 // the freezing data between submodules and core
@@ -96,7 +98,7 @@ public:
 	// The version refers to the low 16 bits only (high 16 bits classifies Pcsx2 build types)
 	u32 GetVersion() const
 	{
-		return (m_version & 0xffffu);
+		return m_version & 0xffffu & ~STATE_FORMAT_FLAGS;
 	}
 
 	bool FreezeBios();
@@ -137,7 +139,9 @@ public:
 	void FreezeDeque(std::deque<T>& q)
 	{
 		if (m_error)
+		{
 			return;
+		}
 		constexpr size_t maximum_count = static_cast<size_t>(std::numeric_limits<int>::max()) / sizeof(T);
 		const size_t source_count = IsSaving() ? q.size() : 0;
 		if (source_count > maximum_count)
@@ -149,7 +153,9 @@ public:
 		u32 count = static_cast<u32>(source_count);
 		Freeze(count);
 		if (m_error)
+		{
 			return;
+		}
 		if (static_cast<size_t>(count) > maximum_count)
 		{
 			SetError("Serialized deque element count exceeds the buffer byte-count limit.");
@@ -162,7 +168,9 @@ public:
 		}
 		const size_t byte_count = sizeof(T) * static_cast<size_t>(count);
 		if (!PrepBlock(byte_count))
+		{
 			return;
+		}
 
 		// have to use a temp array, because deque doesn't have a contiguous block of memory
 		std::unique_ptr<T[]> temp;
@@ -173,19 +181,25 @@ public:
 			{
 				u32 pos = 0;
 				for (const T& it : q)
+				{
 					temp[pos++] = it;
+				}
 			}
 
 			FreezeMem(temp.get(), static_cast<int>(byte_count));
 		}
 		if (m_error)
+		{
 			return;
+		}
 
 		if (IsLoading())
 		{
 			q.clear();
 			for (u32 i = 0; i < count; i++)
+			{
 				q.push_back(temp[i]);
+			}
 		}
 	}
 
@@ -240,7 +254,7 @@ protected:
 	bool sprFreeze();
 
 	bool sioFreeze();
-	bool cdrFreeze();
+	bool cdrFreeze(Error* error);
 	bool cdvdFreeze();
 	bool psxRcntFreeze();
 	bool deci2Freeze();
@@ -320,7 +334,10 @@ protected:
 
 public:
 	const u32 save_version;
-	explicit ArchiveEntryList(u32 version) : save_version(version) {}
+	explicit ArchiveEntryList(u32 version)
+		: save_version(version)
+	{
+	}
 	~ArchiveEntryList() = default;
 
 	const VmStateBuffer& GetBuffer() const
@@ -384,7 +401,7 @@ public:
 class memLoadingState final : public SaveStateBase
 {
 public:
-	memLoadingState(const VmStateBuffer& load_from);
+	memLoadingState(const VmStateBuffer& load_from, u32 version = g_SaveVersion);
 	~memLoadingState() override = default;
 
 	void FreezeMem(void* data, int size) override;
