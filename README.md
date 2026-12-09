@@ -1,3 +1,7 @@
+# PCSX2 Performance Fork
+
+See [fork changes, measurements and build notes](FORK.md).
+
 # PCSX2
 
 ![Windows Build Status](https://img.shields.io/github/actions/workflow/status/PCSX2/pcsx2/windows_build_matrix.yml?label=%F0%9F%96%A5%EF%B8%8F%20Windows%20Builds)
