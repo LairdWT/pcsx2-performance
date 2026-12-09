@@ -10,7 +10,9 @@ struct CsoHeader;
 
 class CsoFileReader final : public ThreadedFileReader
 {
-	DeclareNoncopyableObject(CsoFileReader);
+public:
+	CsoFileReader(const CsoFileReader&) = delete;
+	CsoFileReader& operator=(const CsoFileReader&) = delete;
 
 public:
 	CsoFileReader();

@@ -7,7 +7,9 @@
 
 class BlockdumpFileReader final : public ThreadedFileReader
 {
-	DeclareNoncopyableObject(BlockdumpFileReader);
+public:
+	BlockdumpFileReader(const BlockdumpFileReader&) = delete;
+	BlockdumpFileReader& operator=(const BlockdumpFileReader&) = delete;
 
 	std::FILE* m_file = nullptr;
 

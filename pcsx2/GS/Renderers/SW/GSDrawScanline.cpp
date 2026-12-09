@@ -21,7 +21,7 @@ constexpr GSScanlineConstantData128B g_const_128b;
 
 MULTI_ISA_UNSHARED_IMPL;
 
-static __forceinline const GSScanlineGlobalData& GlobalFromLocal(const GSScanlineLocalData& local)
+static PCSX2_FORCE_INLINE const GSScanlineGlobalData& GlobalFromLocal(const GSScanlineLocalData& local)
 {
 	return *local.gd;
 }
@@ -186,11 +186,11 @@ void GSDrawScanline::PrintStats()
 
 #if _M_SSE >= 0x501
 typedef GSVector8i VectorI;
-typedef GSVector8  VectorF;
+typedef GSVector8 VectorF;
 #define LOCAL_STEP local.d8
 #else
 typedef GSVector4i VectorI;
-typedef GSVector4  VectorF;
+typedef GSVector4 VectorF;
 #define LOCAL_STEP local.d4
 #endif
 
@@ -292,9 +292,15 @@ void GSDrawScanline::CSetupPrim(const GSVertexSW* vertex, const u16* index, cons
 
 			switch (j)
 			{
-				case 0: dstq = dt.xxxx(); break;
-				case 1: dstq = dt.yyyy(); break;
-				case 2: dstq = dt.zzzz(); break;
+				case 0:
+					dstq = dt.xxxx();
+					break;
+				case 1:
+					dstq = dt.yyyy();
+					break;
+				case 2:
+					dstq = dt.zzzz();
+					break;
 			}
 
 			for (int i = 0; i < vlen; i++)
@@ -305,17 +311,27 @@ void GSDrawScanline::CSetupPrim(const GSVertexSW* vertex, const u16* index, cons
 				{
 					switch (j)
 					{
-						case 0: local.d[i].s = VectorF::cast(VectorI(v)); break;
-						case 1: local.d[i].t = VectorF::cast(VectorI(v)); break;
+						case 0:
+							local.d[i].s = VectorF::cast(VectorI(v));
+							break;
+						case 1:
+							local.d[i].t = VectorF::cast(VectorI(v));
+							break;
 					}
 				}
 				else
 				{
 					switch (j)
 					{
-						case 0: local.d[i].s = v; break;
-						case 1: local.d[i].t = v; break;
-						case 2: local.d[i].q = v; break;
+						case 0:
+							local.d[i].s = v;
+							break;
+						case 1:
+							local.d[i].t = v;
+							break;
+						case 2:
+							local.d[i].q = v;
+							break;
 					}
 				}
 			}
@@ -362,10 +378,18 @@ void GSDrawScanline::CSetupPrim(const GSVertexSW* vertex, const u16* index, cons
 
 			switch (sel.prim)
 			{
-				case GS_POINT_CLASS:    last = 0; break;
-				case GS_LINE_CLASS:     last = 1; break;
-				case GS_TRIANGLE_CLASS: last = 2; break;
-				case GS_SPRITE_CLASS:   last = 1; break;
+				case GS_POINT_CLASS:
+					last = 0;
+					break;
+				case GS_LINE_CLASS:
+					last = 1;
+					break;
+				case GS_TRIANGLE_CLASS:
+					last = 2;
+					break;
+				case GS_SPRITE_CLASS:
+					last = 1;
+					break;
 			}
 
 			VectorI c = VectorI(VectorF(vertex[index[last]].c));
@@ -382,7 +406,7 @@ void GSDrawScanline::CSetupPrim(const GSVertexSW* vertex, const u16* index, cons
 }
 
 template <class T>
-__ri static bool TestAlpha(T& test, T& fm, T& zm, const T& ga, const GSScanlineGlobalData& global)
+PCSX2_RELEASE_INLINE static bool TestAlpha(T& test, T& fm, T& zm, const T& ga, const GSScanlineGlobalData& global)
 {
 	GSScanlineSelector sel = global.sel;
 
@@ -468,7 +492,7 @@ __ri static bool TestAlpha(T& test, T& fm, T& zm, const T& ga, const GSScanlineG
 static const int s_offsets[] = {0, 2, 8, 10, 16, 18, 24, 26}; // columnTable16[0]
 
 template <class T>
-__ri static void WritePixel(const T& src, int addr, int i, u32 psm, const GSScanlineGlobalData& global)
+PCSX2_RELEASE_INLINE static void WritePixel(const T& src, int addr, int i, u32 psm, const GSScanlineGlobalData& global)
 {
 	u8* dst = (u8*)global.vm + addr * 2 + s_offsets[i] * 2;
 
@@ -491,7 +515,7 @@ void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSVertex
 	CDrawScanline(pixels, left, top, scan, local, GlobalFromLocal(local).sel);
 }
 
-__ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSVertexSW& scan, GSScanlineLocalData& local, GSScanlineSelector sel)
+PCSX2_RELEASE_INLINE void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSVertexSW& scan, GSScanlineLocalData& local, GSScanlineSelector sel)
 {
 	const GSScanlineGlobalData& global = GlobalFromLocal(local);
 
@@ -556,7 +580,7 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 			{
 				VectorF zbase = VectorF::broadcast64(&scan.p.z);
 				z0 = zbase.add64(VectorF::f32to64(&local.d[skip].z.F32[0]));
-				z1 = zbase.add64(VectorF::f32to64(&local.d[skip].z.F32[vlen/2]));
+				z1 = zbase.add64(VectorF::f32to64(&local.d[skip].z.F32[vlen / 2]));
 			}
 		}
 	}
@@ -688,7 +712,7 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 				{
 #if _M_SSE >= 0x501
 					zd = GSVector8i::load(
-						(u8*)global.vm + za * 2     , (u8*)global.vm + za * 2 + 16,
+						(u8*)global.vm + za * 2, (u8*)global.vm + za * 2 + 16,
 						(u8*)global.vm + za * 2 + 32, (u8*)global.vm + za * 2 + 48);
 #else
 					zd = GSVector4i::load((u8*)global.vm + za * 2, (u8*)global.vm + za * 2 + 16);
@@ -699,9 +723,14 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 
 					switch (sel.zpsm)
 					{
-						case 1: zdo = zdo.sll32< 8>().srl32<8>(); break;
-						case 2: zdo = zdo.sll32<16>().srl32<16>(); break;
-						default: break;
+						case 1:
+							zdo = zdo.sll32<8>().srl32<8>();
+							break;
+						case 2:
+							zdo = zdo.sll32<16>().srl32<16>();
+							break;
+						default:
+							break;
 					}
 
 					if (sel.zpsm == 0)
@@ -712,8 +741,12 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 
 					switch (sel.ztst)
 					{
-						case ZTST_GEQUAL:  test |= zso <  zdo; break;
-						case ZTST_GREATER: test |= zso <= zdo; break;
+						case ZTST_GEQUAL:
+							test |= zso < zdo;
+							break;
+						case ZTST_GREATER:
+							test |= zso <= zdo;
+							break;
 					}
 
 					if (test.alltrue())
@@ -1309,7 +1342,7 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 				{
 #if _M_SSE >= 0x501
 					fd = GSVector8i::load(
-						(u8*)global.vm + fa * 2     , (u8*)global.vm + fa * 2 + 16,
+						(u8*)global.vm + fa * 2, (u8*)global.vm + fa * 2 + 16,
 						(u8*)global.vm + fa * 2 + 32, (u8*)global.vm + fa * 2 + 48);
 #else
 					fd = GSVector4i::load((u8*)global.vm + fa * 2, (u8*)global.vm + fa * 2 + 16);
@@ -1395,12 +1428,12 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 					if (fast)
 					{
 #if _M_SSE >= 0x501
-						GSVector4i::storel((u8*)global.vm + za * 2     , zs.extract<0>());
+						GSVector4i::storel((u8*)global.vm + za * 2, zs.extract<0>());
 						GSVector4i::storeh((u8*)global.vm + za * 2 + 16, zs.extract<0>());
 						GSVector4i::storel((u8*)global.vm + za * 2 + 32, zs.extract<1>());
 						GSVector4i::storeh((u8*)global.vm + za * 2 + 48, zs.extract<1>());
 #else
-						GSVector4i::storel((u8*)global.vm + za * 2     , zs);
+						GSVector4i::storel((u8*)global.vm + za * 2, zs);
 						GSVector4i::storeh((u8*)global.vm + za * 2 + 16, zs);
 #endif
 					}
@@ -1423,26 +1456,40 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 					if (fast)
 					{
 #if _M_SSE >= 0x501
-						if (fzm & 0x00000f00) GSVector4i::storel((u8*)global.vm + za * 2     , zs.extract<0>());
-						if (fzm & 0x0000f000) GSVector4i::storeh((u8*)global.vm + za * 2 + 16, zs.extract<0>());
-						if (fzm & 0x0f000000) GSVector4i::storel((u8*)global.vm + za * 2 + 32, zs.extract<1>());
-						if (fzm & 0xf0000000) GSVector4i::storeh((u8*)global.vm + za * 2 + 48, zs.extract<1>());
+						if (fzm & 0x00000f00)
+							GSVector4i::storel((u8*)global.vm + za * 2, zs.extract<0>());
+						if (fzm & 0x0000f000)
+							GSVector4i::storeh((u8*)global.vm + za * 2 + 16, zs.extract<0>());
+						if (fzm & 0x0f000000)
+							GSVector4i::storel((u8*)global.vm + za * 2 + 32, zs.extract<1>());
+						if (fzm & 0xf0000000)
+							GSVector4i::storeh((u8*)global.vm + za * 2 + 48, zs.extract<1>());
 #else
-						if (fzm & 0x0f00) GSVector4i::storel((u8*)global.vm + za * 2     , zs);
-						if (fzm & 0xf000) GSVector4i::storeh((u8*)global.vm + za * 2 + 16, zs);
+						if (fzm & 0x0f00)
+							GSVector4i::storel((u8*)global.vm + za * 2, zs);
+						if (fzm & 0xf000)
+							GSVector4i::storeh((u8*)global.vm + za * 2 + 16, zs);
 #endif
 					}
 					else
 					{
-						if (fzm & 0x00000300) WritePixel(zs, za, 0, sel.zpsm, global);
-						if (fzm & 0x00000c00) WritePixel(zs, za, 1, sel.zpsm, global);
-						if (fzm & 0x00003000) WritePixel(zs, za, 2, sel.zpsm, global);
-						if (fzm & 0x0000c000) WritePixel(zs, za, 3, sel.zpsm, global);
+						if (fzm & 0x00000300)
+							WritePixel(zs, za, 0, sel.zpsm, global);
+						if (fzm & 0x00000c00)
+							WritePixel(zs, za, 1, sel.zpsm, global);
+						if (fzm & 0x00003000)
+							WritePixel(zs, za, 2, sel.zpsm, global);
+						if (fzm & 0x0000c000)
+							WritePixel(zs, za, 3, sel.zpsm, global);
 #if _M_SSE >= 0x501
-						if (fzm & 0x03000000) WritePixel(zs, za, 4, sel.zpsm, global);
-						if (fzm & 0x0c000000) WritePixel(zs, za, 5, sel.zpsm, global);
-						if (fzm & 0x30000000) WritePixel(zs, za, 6, sel.zpsm, global);
-						if (fzm & 0xc0000000) WritePixel(zs, za, 7, sel.zpsm, global);
+						if (fzm & 0x03000000)
+							WritePixel(zs, za, 4, sel.zpsm, global);
+						if (fzm & 0x0c000000)
+							WritePixel(zs, za, 5, sel.zpsm, global);
+						if (fzm & 0x30000000)
+							WritePixel(zs, za, 6, sel.zpsm, global);
+						if (fzm & 0xc0000000)
+							WritePixel(zs, za, 7, sel.zpsm, global);
 #endif
 					}
 				}
@@ -1472,27 +1519,43 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 
 				if (sel.aba != sel.abb)
 				{
-					switch(sel.aba)
+					switch (sel.aba)
 					{
-						case 0: break;
-						case 1: rb = rbd; break;
-						case 2: rb = VectorI::zero(); break;
+						case 0:
+							break;
+						case 1:
+							rb = rbd;
+							break;
+						case 2:
+							rb = VectorI::zero();
+							break;
 					}
 
-					switch(sel.abb)
+					switch (sel.abb)
 					{
-						case 0: rb = rb.sub16(rbs); break;
-						case 1: rb = rb.sub16(rbd); break;
-						case 2: break;
+						case 0:
+							rb = rb.sub16(rbs);
+							break;
+						case 1:
+							rb = rb.sub16(rbd);
+							break;
+						case 2:
+							break;
 					}
 
 					if (!(sel.fpsm == 1 && sel.abc == 1))
 					{
-						switch(sel.abc)
+						switch (sel.abc)
 						{
-							case 0: a = gas.yywwlh().sll16<7>(); break;
-							case 1: a = gad.yywwlh().sll16<7>(); break;
-							case 2: a = global.afix; break;
+							case 0:
+								a = gas.yywwlh().sll16<7>();
+								break;
+							case 1:
+								a = gad.yywwlh().sll16<7>();
+								break;
+							case 2:
+								a = global.afix;
+								break;
 						}
 
 						rb = rb.modulate16<1>(a);
@@ -1500,18 +1563,28 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 
 					switch (sel.abd)
 					{
-						case 0: rb = rb.add16(rbs); break;
-						case 1: rb = rb.add16(rbd); break;
-						case 2: break;
+						case 0:
+							rb = rb.add16(rbs);
+							break;
+						case 1:
+							rb = rb.add16(rbd);
+							break;
+						case 2:
+							break;
 					}
 				}
 				else
 				{
 					switch (sel.abd)
 					{
-						case 0: break;
-						case 1: rb = rbd; break;
-						case 2: rb = VectorI::zero(); break;
+						case 0:
+							break;
+						case 1:
+							rb = rbd;
+							break;
+						case 2:
+							rb = VectorI::zero();
+							break;
 					}
 				}
 
@@ -1524,18 +1597,28 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 
 				if (sel.aba != sel.abb)
 				{
-					switch(sel.aba)
+					switch (sel.aba)
 					{
-						case 0: break;
-						case 1: ga = gad; break;
-						case 2: ga = VectorI::zero(); break;
+						case 0:
+							break;
+						case 1:
+							ga = gad;
+							break;
+						case 2:
+							ga = VectorI::zero();
+							break;
 					}
 
-					switch(sel.abb)
+					switch (sel.abb)
 					{
-						case 0: ga = ga.sub16(gas); break;
-						case 1: ga = ga.sub16(gad); break;
-						case 2: break;
+						case 0:
+							ga = ga.sub16(gas);
+							break;
+						case 1:
+							ga = ga.sub16(gad);
+							break;
+						case 2:
+							break;
 					}
 
 					if (!(sel.fpsm == 1 && sel.abc == 1))
@@ -1545,18 +1628,28 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 
 					switch (sel.abd)
 					{
-						case 0: ga = ga.add16(gas); break;
-						case 1: ga = ga.add16(gad); break;
-						case 2: break;
+						case 0:
+							ga = ga.add16(gas);
+							break;
+						case 1:
+							ga = ga.add16(gad);
+							break;
+						case 2:
+							break;
 					}
 				}
 				else
 				{
 					switch (sel.abd)
 					{
-						case 0: break;
-						case 1: ga = gad; break;
-						case 2: ga = VectorI::zero(); break;
+						case 0:
+							break;
+						case 1:
+							ga = gad;
+							break;
+						case 2:
+							ga = VectorI::zero();
+							break;
 					}
 				}
 
@@ -1618,12 +1711,12 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 					if (fast)
 					{
 #if _M_SSE >= 0x501
-						GSVector4i::storel((u8*)global.vm + fa * 2     , fs.extract<0>());
+						GSVector4i::storel((u8*)global.vm + fa * 2, fs.extract<0>());
 						GSVector4i::storeh((u8*)global.vm + fa * 2 + 16, fs.extract<0>());
 						GSVector4i::storel((u8*)global.vm + fa * 2 + 32, fs.extract<1>());
 						GSVector4i::storeh((u8*)global.vm + fa * 2 + 48, fs.extract<1>());
 #else
-						GSVector4i::storel((u8*)global.vm + fa * 2     , fs);
+						GSVector4i::storel((u8*)global.vm + fa * 2, fs);
 						GSVector4i::storeh((u8*)global.vm + fa * 2 + 16, fs);
 #endif
 					}
@@ -1646,26 +1739,40 @@ __ri void GSDrawScanline::CDrawScanline(int pixels, int left, int top, const GSV
 					if (fast)
 					{
 #if _M_SSE >= 0x501
-						if (fzm & 0x0000000f) GSVector4i::storel((u8*)global.vm + fa * 2     , fs.extract<0>());
-						if (fzm & 0x000000f0) GSVector4i::storeh((u8*)global.vm + fa * 2 + 16, fs.extract<0>());
-						if (fzm & 0x000f0000) GSVector4i::storel((u8*)global.vm + fa * 2 + 32, fs.extract<1>());
-						if (fzm & 0x00f00000) GSVector4i::storeh((u8*)global.vm + fa * 2 + 48, fs.extract<1>());
+						if (fzm & 0x0000000f)
+							GSVector4i::storel((u8*)global.vm + fa * 2, fs.extract<0>());
+						if (fzm & 0x000000f0)
+							GSVector4i::storeh((u8*)global.vm + fa * 2 + 16, fs.extract<0>());
+						if (fzm & 0x000f0000)
+							GSVector4i::storel((u8*)global.vm + fa * 2 + 32, fs.extract<1>());
+						if (fzm & 0x00f00000)
+							GSVector4i::storeh((u8*)global.vm + fa * 2 + 48, fs.extract<1>());
 #else
-						if (fzm & 0x000f) GSVector4i::storel((u8*)global.vm + fa * 2     , fs);
-						if (fzm & 0x00f0) GSVector4i::storeh((u8*)global.vm + fa * 2 + 16, fs);
+						if (fzm & 0x000f)
+							GSVector4i::storel((u8*)global.vm + fa * 2, fs);
+						if (fzm & 0x00f0)
+							GSVector4i::storeh((u8*)global.vm + fa * 2 + 16, fs);
 #endif
 					}
 					else
 					{
-						if (fzm & 0x00000003) WritePixel(fs, fa, 0, sel.fpsm, global);
-						if (fzm & 0x0000000c) WritePixel(fs, fa, 1, sel.fpsm, global);
-						if (fzm & 0x00000030) WritePixel(fs, fa, 2, sel.fpsm, global);
-						if (fzm & 0x000000c0) WritePixel(fs, fa, 3, sel.fpsm, global);
+						if (fzm & 0x00000003)
+							WritePixel(fs, fa, 0, sel.fpsm, global);
+						if (fzm & 0x0000000c)
+							WritePixel(fs, fa, 1, sel.fpsm, global);
+						if (fzm & 0x00000030)
+							WritePixel(fs, fa, 2, sel.fpsm, global);
+						if (fzm & 0x000000c0)
+							WritePixel(fs, fa, 3, sel.fpsm, global);
 #if _M_SSE >= 0x501
-						if (fzm & 0x00030000) WritePixel(fs, fa, 4, sel.fpsm, global);
-						if (fzm & 0x000c0000) WritePixel(fs, fa, 5, sel.fpsm, global);
-						if (fzm & 0x00300000) WritePixel(fs, fa, 6, sel.fpsm, global);
-						if (fzm & 0x00c00000) WritePixel(fs, fa, 7, sel.fpsm, global);
+						if (fzm & 0x00030000)
+							WritePixel(fs, fa, 4, sel.fpsm, global);
+						if (fzm & 0x000c0000)
+							WritePixel(fs, fa, 5, sel.fpsm, global);
+						if (fzm & 0x00300000)
+							WritePixel(fs, fa, 6, sel.fpsm, global);
+						if (fzm & 0x00c00000)
+							WritePixel(fs, fa, 7, sel.fpsm, global);
 #endif
 					}
 				}
@@ -1767,7 +1874,7 @@ void GSDrawScanline::CDrawEdge(int pixels, int left, int top, const GSVertexSW& 
 }
 
 template <class T, bool masked>
-__ri static void FillRect(const GSOffset& off, const GSVector4i& r, u32 c, u32 m, GSScanlineLocalData& local)
+PCSX2_RELEASE_INLINE static void FillRect(const GSOffset& off, const GSVector4i& r, u32 c, u32 m, GSScanlineLocalData& local)
 {
 	if (r.x >= r.z)
 		return;
@@ -1789,7 +1896,7 @@ __ri static void FillRect(const GSOffset& off, const GSVector4i& r, u32 c, u32 m
 #if _M_SSE >= 0x501
 
 template <class T, bool masked>
-__ri static void FillBlock(const GSOffset& off, const GSVector4i& r, const GSVector8i& c, const GSVector8i& m, GSScanlineLocalData& local)
+PCSX2_RELEASE_INLINE static void FillBlock(const GSOffset& off, const GSVector4i& r, const GSVector8i& c, const GSVector8i& m, GSScanlineLocalData& local)
 {
 	if (r.x >= r.z)
 		return;
@@ -1817,7 +1924,7 @@ __ri static void FillBlock(const GSOffset& off, const GSVector4i& r, const GSVec
 #else
 
 template <class T, bool masked>
-__ri static void FillBlock(const GSOffset& off, const GSVector4i& r, const GSVector4i& c, const GSVector4i& m, GSScanlineLocalData& local)
+PCSX2_RELEASE_INLINE static void FillBlock(const GSOffset& off, const GSVector4i& r, const GSVector4i& c, const GSVector4i& m, GSScanlineLocalData& local)
 {
 	if (r.x >= r.z)
 		return;
@@ -1846,7 +1953,7 @@ __ri static void FillBlock(const GSOffset& off, const GSVector4i& r, const GSVec
 #endif
 
 template <class T, bool masked>
-__ri static void DrawRectT(const GSOffset& off, const GSVector4i& r, u32 c, u32 m, GSScanlineLocalData& local)
+PCSX2_RELEASE_INLINE static void DrawRectT(const GSOffset& off, const GSVector4i& r, u32 c, u32 m, GSScanlineLocalData& local)
 {
 	if (m == 0xffffffff)
 		return;

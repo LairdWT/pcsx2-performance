@@ -39,7 +39,7 @@ static const s32 tbl_XA_Factor[16][2] =
 		{98, -55},
 		{122, -60}};
 
-static void __forceinline XA_decode_block(s16* buffer, const s16* block, s32& prev1, s32& prev2)
+static void PCSX2_FORCE_INLINE XA_decode_block(s16* buffer, const s16* block, s32& prev1, s32& prev2)
 {
 	const s32 header = *block;
 	const s32 shift = (header & 0xF) + 16;
@@ -71,7 +71,7 @@ static void __forceinline XA_decode_block(s16* buffer, const s16* block, s32& pr
 	}
 }
 
-static void __forceinline IncrementNextA(V_Core& thiscore, uint voiceidx)
+static void PCSX2_FORCE_INLINE IncrementNextA(V_Core& thiscore, uint voiceidx)
 {
 	V_Voice& vc(thiscore.Voices[voiceidx]);
 
@@ -93,7 +93,7 @@ static void __forceinline IncrementNextA(V_Core& thiscore, uint voiceidx)
 	vc.NextA &= 0xFFFFF;
 }
 
-static __forceinline void GetNextDataBuffered(V_Core& thiscore, uint voiceidx)
+static PCSX2_FORCE_INLINE void GetNextDataBuffered(V_Core& thiscore, uint voiceidx)
 {
 	V_Voice& vc(thiscore.Voices[voiceidx]);
 
@@ -152,26 +152,26 @@ static __forceinline void GetNextDataBuffered(V_Core& thiscore, uint voiceidx)
 /////////////////////////////////////////////////////////////////////////////////////////
 //                                                                                     //
 
-static __forceinline s32 ApplyVolume(s32 data, s32 volume)
+static PCSX2_FORCE_INLINE s32 ApplyVolume(s32 data, s32 volume)
 {
 	return (volume * data) >> 15;
 }
 
-static __forceinline StereoOut32 ApplyVolume(const StereoOut32& data, const V_VolumeLR& volume)
+static PCSX2_FORCE_INLINE StereoOut32 ApplyVolume(const StereoOut32& data, const V_VolumeLR& volume)
 {
 	return StereoOut32(
 		ApplyVolume(data.Left, volume.Left),
 		ApplyVolume(data.Right, volume.Right));
 }
 
-static __forceinline StereoOut32 ApplyVolume(const StereoOut32& data, const V_VolumeSlideLR& volume)
+static PCSX2_FORCE_INLINE StereoOut32 ApplyVolume(const StereoOut32& data, const V_VolumeSlideLR& volume)
 {
 	return StereoOut32(
 		ApplyVolume(data.Left, volume.Left.Value),
 		ApplyVolume(data.Right, volume.Right.Value));
 }
 
-static __forceinline void UpdateBlockHeader(V_Core& thiscore, uint voiceidx)
+static PCSX2_FORCE_INLINE void UpdateBlockHeader(V_Core& thiscore, uint voiceidx)
 {
 	V_Voice& vc(thiscore.Voices[voiceidx]);
 
@@ -188,7 +188,7 @@ static __forceinline void UpdateBlockHeader(V_Core& thiscore, uint voiceidx)
 	}
 }
 
-static __forceinline void DecodeSamples(uint coreidx, uint voiceidx)
+static PCSX2_FORCE_INLINE void DecodeSamples(uint coreidx, uint voiceidx)
 {
 	V_Core& thiscore(Cores[coreidx]);
 	V_Voice& vc(thiscore.Voices[voiceidx]);
@@ -198,7 +198,8 @@ static __forceinline void DecodeSamples(uint coreidx, uint voiceidx)
 
 	// When a voice is started at 0 pitch, NAX quickly advances to SSA + 5
 	// So that would mean the decode buffer holds around 12 samples
-	if (((int)(vc.DecPosWrite - vc.DecPosRead)) > 12) {
+	if (((int)(vc.DecPosWrite - vc.DecPosRead)) > 12)
+	{
 		// Sufficient data buffered
 		return;
 	}
@@ -234,7 +235,7 @@ static __forceinline void DecodeSamples(uint coreidx, uint voiceidx)
 	}
 }
 
-static void __forceinline UpdatePitch(uint coreidx, uint voiceidx)
+static void PCSX2_FORCE_INLINE UpdatePitch(uint coreidx, uint voiceidx)
 {
 	V_Voice& vc(Cores[coreidx].Voices[voiceidx]);
 	s32 pitch;
@@ -252,7 +253,7 @@ static void __forceinline UpdatePitch(uint coreidx, uint voiceidx)
 	vc.SP += pitch;
 }
 
-static __forceinline void CalculateADSR(V_Core& thiscore, uint voiceidx)
+static PCSX2_FORCE_INLINE void CalculateADSR(V_Core& thiscore, uint voiceidx)
 {
 	V_Voice& vc(thiscore.Voices[voiceidx]);
 
@@ -275,7 +276,7 @@ static __forceinline void CalculateADSR(V_Core& thiscore, uint voiceidx)
 	pxAssume(vc.ADSR.Value >= 0); // ADSR should never be negative...
 }
 
-static __forceinline void ConsumeSamples(V_Core& thiscore, uint voiceidx)
+static PCSX2_FORCE_INLINE void ConsumeSamples(V_Core& thiscore, uint voiceidx)
 {
 	V_Voice& vc(thiscore.Voices[voiceidx]);
 
@@ -284,7 +285,7 @@ static __forceinline void ConsumeSamples(V_Core& thiscore, uint voiceidx)
 	vc.DecPosRead += consumed;
 }
 
-static __forceinline s32 GetVoiceValues(V_Core& thiscore, uint voiceidx)
+static PCSX2_FORCE_INLINE s32 GetVoiceValues(V_Core& thiscore, uint voiceidx)
 {
 	V_Voice& vc(thiscore.Voices[voiceidx]);
 
@@ -300,7 +301,7 @@ static __forceinline s32 GetVoiceValues(V_Core& thiscore, uint voiceidx)
 
 // This is Dr. Hell's noise algorithm as implemented in pcsxr
 // Supposedly this is 100% accurate
-static __forceinline void UpdateNoise(V_Core& thiscore)
+static PCSX2_FORCE_INLINE void UpdateNoise(V_Core& thiscore)
 {
 	static const uint8_t noise_add[64] = {
 		1, 0, 0, 1, 0, 1, 1, 0,
@@ -337,7 +338,7 @@ static __forceinline void UpdateNoise(V_Core& thiscore)
 	}
 }
 
-static __forceinline s32 GetNoiseValues(V_Core& thiscore)
+static PCSX2_FORCE_INLINE s32 GetNoiseValues(V_Core& thiscore)
 {
 	return (s16)thiscore.NoiseOut;
 }
@@ -349,7 +350,7 @@ static __forceinline s32 GetNoiseValues(V_Core& thiscore)
 // writes a signed value to the SPU2 ram
 // Performs no cache invalidation -- use only for dynamic memory ranges
 // of the SPU2 (between 0x0000 and SPU2_DYN_MEMLINE)
-static __forceinline void spu2M_WriteFast(u32 addr, s16 value)
+static PCSX2_FORCE_INLINE void spu2M_WriteFast(u32 addr, s16 value)
 {
 	// Fixes some of the oldest hangs in pcsx2's history! :p
 	for (int i = 0; i < 2; i++)
@@ -368,7 +369,7 @@ static __forceinline void spu2M_WriteFast(u32 addr, s16 value)
 }
 
 
-static __forceinline StereoOut32 MixVoice(uint coreidx, uint voiceidx)
+static PCSX2_FORCE_INLINE StereoOut32 MixVoice(uint coreidx, uint voiceidx)
 {
 	V_Core& thiscore(Cores[coreidx]);
 	V_Voice& vc(thiscore.Voices[voiceidx]);
@@ -420,7 +421,7 @@ static __forceinline StereoOut32 MixVoice(uint coreidx, uint voiceidx)
 	return voiceOut;
 }
 
-static __forceinline void MixCoreVoices(VoiceMixSet& dest, const uint coreidx)
+static PCSX2_FORCE_INLINE void MixCoreVoices(VoiceMixSet& dest, const uint coreidx)
 {
 	V_Core& thiscore(Cores[coreidx]);
 
@@ -437,7 +438,7 @@ static __forceinline void MixCoreVoices(VoiceMixSet& dest, const uint coreidx)
 	}
 }
 
-static __forceinline StereoOut32 MixCore(const uint coreidx, const VoiceMixSet& inVoices, const StereoOut32& Input, const StereoOut32& Ext)
+static PCSX2_FORCE_INLINE StereoOut32 MixCore(const uint coreidx, const VoiceMixSet& inVoices, const StereoOut32& Input, const StereoOut32& Ext)
 {
 	V_Core& thiscore(Cores[coreidx]);
 

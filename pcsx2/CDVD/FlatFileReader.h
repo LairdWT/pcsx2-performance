@@ -9,7 +9,9 @@
 
 class FlatFileReader final : public ThreadedFileReader
 {
-	DeclareNoncopyableObject(FlatFileReader);
+public:
+	FlatFileReader(const FlatFileReader&) = delete;
+	FlatFileReader& operator=(const FlatFileReader&) = delete;
 
 	std::FILE* m_file = nullptr;
 	std::unique_ptr<u8[]> m_file_cache;

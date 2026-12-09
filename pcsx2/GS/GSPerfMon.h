@@ -58,8 +58,8 @@ public:
 	double Get(counter_t c) { return m_stats[c]; }
 	void Update();
 
-	__fi void AddDisplayFramebufferSpriteBlit() { m_disp_fb_sprite_blits++; }
-	__fi int GetDisplayFramebufferSpriteBlits()
+	PCSX2_FORCE_INLINE void AddDisplayFramebufferSpriteBlit() { m_disp_fb_sprite_blits++; }
+	PCSX2_FORCE_INLINE int GetDisplayFramebufferSpriteBlits()
 	{
 		const int blits = m_disp_fb_sprite_blits;
 		m_disp_fb_sprite_blits = 0;

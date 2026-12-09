@@ -50,7 +50,7 @@ u32 g_psxMaxRecMem = 0;
 uptr psxRecLUT[0x10000];
 u32 psxhwLUT[0x10000];
 
-static __fi u32 HWADDR(u32 mem) { return psxhwLUT[mem >> 16] + mem; }
+static PCSX2_FORCE_INLINE u32 HWADDR(u32 mem) { return psxhwLUT[mem >> 16] + mem; }
 
 static BASEBLOCK* recRAM = nullptr; // and the ptr to the blocks here
 static BASEBLOCK* recROM = nullptr; // and here
@@ -101,7 +101,7 @@ static void iopRecError(int err);
 static ZydisFormatterFunc s_old_print_address;
 static ZydisFormatterFunc s_old_print_disp;
 
-static bool Address2Symbol(u64 address, SmallString &buf)
+static bool Address2Symbol(u64 address, SmallString& buf)
 {
 
 #define A(x) ((u64)(x))
@@ -144,7 +144,8 @@ static ZyanStatus ZydisFormatterPrintDisplacement(const ZydisFormatter* formatte
 	SmallString buf;
 
 	// hardcoded RTEXTPTR
-	if (context->operand->mem.base == ZYDIS_REGISTER_RBX) {
+	if (context->operand->mem.base == ZYDIS_REGISTER_RBX)
+	{
 		did_print = Address2Symbol(address, buf);
 	}
 
@@ -288,11 +289,11 @@ static void _DynGen_Dispatchers()
 
 	iopJITCompile = _DynGen_JITCompile();
 	iopEnterRecompiledCode = _DynGen_EnterRecompiledCode();
-	iopUnmappedRecLUTPage =  _DynGen_UnmappedRecLUTPage();
+	iopUnmappedRecLUTPage = _DynGen_UnmappedRecLUTPage();
 
 	recBlocks.SetJITCompile(iopJITCompile);
 
-	Perf::any.Register(start, xGetPtr() - start, "IOP Dispatcher");
+	Perf::any.Register(Perf::CodeRegion{.data = start, .size = static_cast<size_t>(xGetPtr() - start)}, "IOP Dispatcher");
 }
 
 static void iopRecError(int err)
@@ -927,7 +928,7 @@ static void recReserveRAM()
 	if (recLutReserve.size() != recLutEntries)
 		recLutReserve.resize(recLutEntries);
 
-	recLutUnmapped.resize(_64kb / 4);
+	recLutUnmapped.resize(Size64KiB / 4);
 
 	BASEBLOCK* curpos = recLutReserve.data();
 	recRAM = curpos;
@@ -943,7 +944,7 @@ static void recReserveRAM()
 static void recReserve()
 {
 	recPtr = SysMemory::GetIOPRec();
-	recPtrEnd = SysMemory::GetIOPRecEnd() - _64kb;
+	recPtrEnd = SysMemory::GetIOPRecEnd() - Size64KiB;
 
 	recReserveRAM();
 
@@ -979,7 +980,7 @@ void recResetIOP()
 		recLUT_SetPage(psxRecLUT, psxhwLUT, unmapped, i, 0, 0);
 	}
 
-	for (int i = 0; i < _64kb / 4; i++)
+	for (int i = 0; i < Size64KiB / 4; i++)
 	{
 		unmapped[i].SetFnptr((uptr)iopUnmappedRecLUTPage);
 	}
@@ -990,11 +991,11 @@ void recResetIOP()
 	// the pc indexer into it's lower common denominator.
 
 	// We're only mapping 20 pages here in 4 places.
-	// 0x80 comes from : (Ps2MemSize::IopRam / _64kb) * 4
+	// 0x80 comes from : (Ps2MemSize::IopRam / Size64KiB) * 4
 
 	for (int i = 0; i < 0x80; i++)
 	{
-		u32 mask = (Ps2MemSize::ExposedIopRam / _64kb) - 1;
+		u32 mask = (Ps2MemSize::ExposedIopRam / Size64KiB) - 1;
 
 		recLUT_SetPage(psxRecLUT, psxhwLUT, recRAM, 0x0000, i, i & mask);
 		recLUT_SetPage(psxRecLUT, psxhwLUT, recRAM, 0x8000, i, i & mask);
@@ -1048,7 +1049,7 @@ static void iopClearRecLUT(BASEBLOCK* base, int count)
 		base[i].SetFnptr((uptr)iopJITCompile);
 }
 
-static __noinline s32 recExecuteBlock(s32 eeCycles)
+static PCSX2_NOINLINE s32 recExecuteBlock(s32 eeCycles)
 {
 	psxRegs.iopBreak = 0;
 	psxRegs.iopCycleEE = eeCycles;
@@ -1080,7 +1081,7 @@ static __noinline s32 recExecuteBlock(s32 eeCycles)
 }
 
 // Returns the offset to the next instruction after any cleared memory
-static __fi u32 psxRecClearMem(u32 pc)
+static PCSX2_FORCE_INLINE u32 psxRecClearMem(u32 pc)
 {
 	BASEBLOCK* pblock;
 
@@ -1137,7 +1138,7 @@ static __fi u32 psxRecClearMem(u32 pc)
 	return upperextent - pc;
 }
 
-static __fi void recClearIOP(u32 Addr, u32 Size)
+static PCSX2_FORCE_INLINE void recClearIOP(u32 Addr, u32 Size)
 {
 	u32 pc = Addr;
 	while (pc < Addr + Size * 4)
@@ -1179,7 +1180,7 @@ void psxSetBranchImm(u32 imm)
 	recBlocks.Link(HWADDR(imm), xJcc32());
 }
 
-static __fi u32 psxScaleBlockCycles()
+static PCSX2_FORCE_INLINE u32 psxScaleBlockCycles()
 {
 	return s_psxBlockCycles;
 }
@@ -1341,7 +1342,7 @@ static bool psxDynarecCheckBreakpoint()
 		auto cond = CBreakPoints::GetBreakPointCondition(BREAKPOINT_IOP, pc);
 		if (cond == NULL || cond->Evaluate())
 		{
-			if(CBreakPoints::HandleBreakpointHit(BREAKPOINT_IOP, pc))
+			if (CBreakPoints::HandleBreakpointHit(BREAKPOINT_IOP, pc))
 				hit = true;
 		}
 	}
@@ -1350,7 +1351,7 @@ static bool psxDynarecCheckBreakpoint()
 	{
 		auto cond = CBreakPoints::GetBreakPointCondition(BREAKPOINT_IOP, pc + 4);
 		if (cond == NULL || cond->Evaluate())
-			if(CBreakPoints::HandleBreakpointHit(BREAKPOINT_IOP, pc + 4))
+			if (CBreakPoints::HandleBreakpointHit(BREAKPOINT_IOP, pc + 4))
 				hit = true;
 	}
 
@@ -1514,7 +1515,7 @@ void psxRecompileNextInstruction(bool delayslot, bool swapped_delayslot)
 
 	if (!delayslot)
 	{
-		if(psxEncodeBreakpoint() || psxEncodeMemcheck())
+		if (psxEncodeBreakpoint() || psxEncodeMemcheck())
 			xFastCall((void*)CBreakPoints::CommitClearSkipFirst, BREAKPOINT_IOP);
 	}
 	else
@@ -1633,7 +1634,8 @@ static void iopRecRecompile(const u32 startpc)
 	}
 
 	// Override the memory size argument to IOPBOOT
-	if (startpc == 0xbfc4a000) {
+	if (startpc == 0xbfc4a000)
+	{
 		// Don't bother emitting assembly for this, it'll only run once
 		// per boot so this is fine
 		psxRegs.GPR.n.a0 = Ps2MemSize::ExposedIopRam >> 20;
@@ -1832,10 +1834,10 @@ StartRecomp:
 
 	pxAssert(xGetPtr() < SysMemory::GetIOPRecEnd());
 
-	pxAssert(xGetPtr() - recPtr < _64kb);
+	pxAssert(xGetPtr() - recPtr < Size64KiB);
 	s_pCurBlockEx->x86size = xGetPtr() - recPtr;
 
-	Perf::iop.RegisterPC((void*)s_pCurBlockEx->fnptr, s_pCurBlockEx->x86size, s_pCurBlockEx->startpc);
+	Perf::iop.RegisterPC(Perf::CodeRegion{.data = reinterpret_cast<const void*>(s_pCurBlockEx->fnptr), .size = s_pCurBlockEx->x86size}, s_pCurBlockEx->startpc);
 
 	recPtr = xGetPtr();
 

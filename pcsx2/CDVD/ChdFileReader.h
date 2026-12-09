@@ -3,20 +3,21 @@
 
 #pragma once
 #include "ThreadedFileReader.h"
-#include <vector>
-
-typedef struct _chd_file chd_file;
+#include "libchdr/chd.h"
+#include <string>
 
 class ChdFileReader final : public ThreadedFileReader
 {
-	DeclareNoncopyableObject(ChdFileReader);
+public:
+	ChdFileReader(const ChdFileReader&) = delete;
+	ChdFileReader& operator=(const ChdFileReader&) = delete;
 
 public:
 	ChdFileReader();
 	~ChdFileReader() override;
 
 	bool Open2(std::string filename, Error* error) override;
-	
+
 	bool Precache2(ProgressCallback* progress, Error* error) override;
 
 	Chunk ChunkForOffset(u64 offset) override;

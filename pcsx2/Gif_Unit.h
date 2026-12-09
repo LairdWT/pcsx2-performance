@@ -39,25 +39,25 @@ struct Gif_Tag
 		u32 REGS[2];
 	} tag;
 
-	u32 nLoop;    // NLOOP left to process
-	u32 nRegs;    // NREG (1~16)
-	u32 nRegIdx;  // Current nReg Index (packed mode processing)
-	u32 len;      // Packet Length in Bytes (not including tag)
-	u32 cycles;   // Time needed to process packet data in ee-cycles
-	u8 regs[16];  // Regs
-	bool hasAD;   // Has an A+D Write
+	u32 nLoop; // NLOOP left to process
+	u32 nRegs; // NREG (1~16)
+	u32 nRegIdx; // Current nReg Index (packed mode processing)
+	u32 len; // Packet Length in Bytes (not including tag)
+	u32 cycles; // Time needed to process packet data in ee-cycles
+	u8 regs[16]; // Regs
+	bool hasAD; // Has an A+D Write
 	bool isValid; // Tag is valid
 
-	__ri Gif_Tag() { Reset(); }
-	__ri Gif_Tag(u8* pMem, bool analyze = false)
+	PCSX2_RELEASE_INLINE Gif_Tag() { Reset(); }
+	PCSX2_RELEASE_INLINE Gif_Tag(u8* pMem, bool analyze = false)
 	{
 		setTag(pMem, analyze);
 	}
 
-	__ri void Reset() { std::memset(this, 0, sizeof(*this)); }
-	__ri u8 curReg() { return regs[nRegIdx & 0xf]; }
+	PCSX2_RELEASE_INLINE void Reset() { std::memset(this, 0, sizeof(*this)); }
+	PCSX2_RELEASE_INLINE u8 curReg() { return regs[nRegIdx & 0xf]; }
 
-	__ri void packedStep()
+	PCSX2_RELEASE_INLINE void packedStep()
 	{
 		if (nLoop > 0)
 		{
@@ -70,7 +70,7 @@ struct Gif_Tag
 		}
 	}
 
-	__ri void setTag(u8* pMem, bool analyze = false)
+	PCSX2_RELEASE_INLINE void setTag(u8* pMem, bool analyze = false)
 	{
 		tag = *(HW_Gif_Tag*)pMem;
 		nLoop = tag.NLOOP;
@@ -103,7 +103,7 @@ struct Gif_Tag
 		}
 	}
 
-	__ri void analyzeTag()
+	PCSX2_RELEASE_INLINE void analyzeTag()
 	{
 #ifdef ARCH_X86
 		// zero out bits for registers which shouldn't be tested
@@ -163,9 +163,9 @@ struct GS_Packet
 	// PERF note: this struct is copied various time in hot path. Don't add
 	// new field
 
-	u32 offset;     // Path buffer offset for start of packet
-	u32 size;       // Full size of GS-Packet
-	s32 cycles;     // EE Cycles taken to process this GS packet
+	u32 offset; // Path buffer offset for start of packet
+	u32 size; // Full size of GS-Packet
+	s32 cycles; // EE Cycles taken to process this GS packet
 	s32 readAmount; // Dummy read-amount data needed for proper buffer calculations
 	GS_Packet() { Reset(); }
 	void Reset() { std::memset(this, 0, sizeof(*this)); }
@@ -186,7 +186,7 @@ struct GS_FINISH
 	void Reset() { std::memset(this, 0, sizeof(*this)); }
 };
 
-static __fi void incTag(u32& offset, u32& size, u32 incAmount)
+static PCSX2_FORCE_INLINE void incTag(u32& offset, u32& size, u32 incAmount)
 {
 	size += incAmount;
 	offset += incAmount;
@@ -213,17 +213,17 @@ struct Gif_Path_MTVU
 struct Gif_Path
 {
 	std::atomic<int> readAmount; // Amount of data MTGS still needs to read
-	u8* buffer;                  // Path packet buffer
-	u32 buffSize;                // Full size of buffer
-	u32 buffLimit;               // Cut off limit to wrap around
-	u32 curSize;                 // Used buffer in bytes
-	u32 curOffset;               // Offset of current gifTag
-	u32 dmaRewind;               // Used by path3 when only part of a DMA chain is used
-	Gif_Tag gifTag;              // Current GS Primitive tag
-	GS_Packet gsPack;            // Current GS Packet info
-	GIF_PATH idx;                // Gif Path Index
-	GIF_PATH_STATE state;        // Path State
-	Gif_Path_MTVU mtvu;          // Must be last for saved states
+	u8* buffer; // Path packet buffer
+	u32 buffSize; // Full size of buffer
+	u32 buffLimit; // Cut off limit to wrap around
+	u32 curSize; // Used buffer in bytes
+	u32 curOffset; // Offset of current gifTag
+	u32 dmaRewind; // Used by path3 when only part of a DMA chain is used
+	Gif_Tag gifTag; // Current GS Primitive tag
+	GS_Packet gsPack; // Current GS Packet info
+	GIF_PATH idx; // Gif Path Index
+	GIF_PATH_STATE state; // Path State
+	Gif_Path_MTVU mtvu; // Must be last for saved states
 
 	Gif_Path() { Reset(); }
 	~Gif_Path() { _aligned_free(buffer); }
@@ -325,7 +325,7 @@ struct Gif_Path
 			if (readPos >= 0)
 				break; // MTGS is reading in back of curOffset
 			if ((s32)buffLimit + readPos > (s32)curSize + (s32)size)
-				break;      // Enough free front space
+				break; // Enough free front space
 			mtgsReadWait(); // Let MTGS run to free up buffer space
 		}
 		pxAssertMsg(curSize + size <= buffSize, "Gif Path Buffer Overflow!");
@@ -539,9 +539,9 @@ struct Gif_Unit
 		, stat(gifRegs.stat)
 		, lastTranType(GIF_TRANS_INVALID)
 	{
-		gifPath[0].Init(GIF_PATH_1, _1mb * 9, _1mb + _1kb);
-		gifPath[1].Init(GIF_PATH_2, _1mb * 9, _1mb + _1kb);
-		gifPath[2].Init(GIF_PATH_3, _1mb * 9, _1mb + _1kb);
+		gifPath[0].Init(GIF_PATH_1, Size1MiB * 9, Size1MiB + Size1KiB);
+		gifPath[1].Init(GIF_PATH_2, Size1MiB * 9, Size1MiB + Size1KiB);
+		gifPath[2].Init(GIF_PATH_3, Size1MiB * 9, Size1MiB + Size1KiB);
 	}
 
 	// Enable softReset when resetting during game emulation
@@ -577,7 +577,7 @@ struct Gif_Unit
 	}
 
 	// Adds a finished GS Packet to the MTGS ring buffer
-	__fi void AddCompletedGSPacket(GS_Packet& gsPack, GIF_PATH path)
+	PCSX2_FORCE_INLINE void AddCompletedGSPacket(GS_Packet& gsPack, GIF_PATH path)
 	{
 		if (gsPack.size == ~0u)
 			Gif_AddGSPacketMTVU(gsPack, path);
@@ -603,11 +603,11 @@ struct Gif_Unit
 			}
 			if (curSize >= size)
 				return size;
-			if(((flush && gifTag.tag.EOP) || !flush) && (CHECK_XGKICKHACK || !REC_VU1))
+			if (((flush && gifTag.tag.EOP) || !flush) && (CHECK_XGKICKHACK || !REC_VU1))
 			{
 				return curSize | ((u32)gifTag.tag.EOP << 31);
 			}
-			if (gifTag.tag.EOP )
+			if (gifTag.tag.EOP)
 			{
 				return curSize;
 			}
@@ -664,7 +664,7 @@ struct Gif_Unit
 					stat.P3Q = 1;
 				return 0;
 			} // DMA Stall
-			  //if (stat.P2Q) DevCon.WriteLn("P2Q while path 3");
+			//if (stat.P2Q) DevCon.WriteLn("P2Q while path 3");
 		}
 		if (tranType == GIF_TRANS_XGKICK)
 		{
@@ -698,7 +698,7 @@ struct Gif_Unit
 	// Checks path activity for the given paths
 	// Returns an int with a bit enabled if the corresponding
 	// path is not finished (needs more data/processing for an EOP)
-	__fi int checkPaths(bool p1, bool p2, bool p3, bool checkQ = false)
+	PCSX2_FORCE_INLINE int checkPaths(bool p1, bool p2, bool p3, bool checkQ = false)
 	{
 		int ret = 0;
 		ret |= (p1 && !gifPath[GIF_PATH_1].isDone()) << 0;
@@ -707,7 +707,7 @@ struct Gif_Unit
 		return ret | (checkQ ? checkQueued(p1, p2, p3) : 0);
 	}
 
-	__fi int checkQueued(bool p1, bool p2, bool p3)
+	PCSX2_FORCE_INLINE int checkQueued(bool p1, bool p2, bool p3)
 	{
 		int ret = 0;
 		ret |= (p1 && stat.P1Q) << 0;
@@ -765,14 +765,14 @@ struct Gif_Unit
 							stat.IP3 = 1;
 							GUNIT_LOG(Color_Magenta, "Gif Unit - Path 3 slicing arbitration");
 							if (gsPack.size > 16)
-							{                                                 // Packet had other tags which we already processed
+							{ // Packet had other tags which we already processed
 								u32 subOffset = path.gifTag.isValid ? 16 : 0; // if isValid, image-primitive not finished
-								gsPack.size -= subOffset;                     // Remove the image-tag (should be last thing read)
-								AddCompletedGSPacket(gsPack, GIF_PATH_3);     // Consider current packet complete
-								path.gsPack.Reset();                          // Reset gs packet info
-								path.curOffset -= subOffset;                  // Start the next GS packet at the image-tag
-								path.gsPack.offset = path.curOffset;          // Set to image-tag
-								path.gifTag.isValid = false;                  // Reload tag next ExecuteGSPacket()
+								gsPack.size -= subOffset; // Remove the image-tag (should be last thing read)
+								AddCompletedGSPacket(gsPack, GIF_PATH_3); // Consider current packet complete
+								path.gsPack.Reset(); // Reset gs packet info
+								path.curOffset -= subOffset; // Start the next GS packet at the image-tag
+								path.gsPack.offset = path.curOffset; // Set to image-tag
+								path.gifTag.isValid = false; // Reload tag next ExecuteGSPacket()
 								pxAssert((s32)path.curOffset >= 0);
 								pxAssert(path.state == GIF_PATH_IMAGE);
 								GUNIT_LOG(Color_Magenta, "Gif Unit - Sending path 3 sliced gs packet!");
@@ -844,7 +844,7 @@ struct Gif_Unit
 			FlushToMTGS();
 		}
 
-		if(!checkPaths(stat.APATH != 1, stat.APATH != 2, stat.APATH != 3, true))
+		if (!checkPaths(stat.APATH != 1, stat.APATH != 2, stat.APATH != 3, true))
 			Gif_FinishIRQ();
 
 		//Path3 can rewind the DMA, so we send back the amount we go back!
@@ -886,12 +886,12 @@ struct Gif_Unit
 		(void)a; // Don't warn about unused variable
 		(void)b;
 		GUNIT_LOG("Gif Unit - LastTransfer = %s, Paths = [%d,%d,%d], Queued = [%d,%d,%d]",
-				  Gif_TransferStr[(lastTranType >> 8) & 0xf],
-				  !!(a & 1), !!(a & 2), !!(a & 4), !!(b & 1), !!(b & 2), !!(b & 4));
+			Gif_TransferStr[(lastTranType >> 8) & 0xf],
+			!!(a & 1), !!(a & 2), !!(a & 4), !!(b & 1), !!(b & 2), !!(b & 4));
 		GUNIT_LOG("Gif Unit - [APATH = %d][Signal = %d][PSE = %d][DIR = %d]",
-				  stat.APATH, gsSIGNAL.queued, stat.PSE, stat.DIR);
+			stat.APATH, gsSIGNAL.queued, stat.PSE, stat.DIR);
 		GUNIT_LOG("Gif Unit - [CanDoGif = %d][CanDoPath3 = %d][CanDoP3Slice = %d]",
-				  CanDoGif(), CanDoPath3(), CanDoP3Slice());
+			CanDoGif(), CanDoPath3(), CanDoP3Slice());
 		if (printP1)
 			PrintPathInfo(GIF_PATH_1);
 		if (printP2)
@@ -903,7 +903,7 @@ struct Gif_Unit
 	void PrintPathInfo(GIF_PATH path)
 	{
 		GUNIT_LOG("Gif Path %d - [hasData = %d][state = %d]", path,
-				  gifPath[path].hasDataRemaining(), gifPath[path].state);
+			gifPath[path].hasDataRemaining(), gifPath[path].state);
 	}
 };
 

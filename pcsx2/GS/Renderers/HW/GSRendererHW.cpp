@@ -11,8 +11,10 @@
 #include "common/BitUtils.h"
 #include "common/StringUtil.h"
 #include <bit>
+#include <cstddef>
+#include <vector>
 
-using PS_ATST  = GSShader::PS_ATST;
+using PS_ATST = GSShader::PS_ATST;
 using PS_AFAIL = GSShader::PS_AFAIL;
 
 GSRendererHW::GSRendererHW()
@@ -81,7 +83,9 @@ void GSRendererHW::Reset(bool hardware_reset)
 {
 	// Read back on CSR Reset, conditional downloading on render swap etc handled elsewhere.
 	if (!hardware_reset)
+	{
 		g_texture_cache->ReadbackAll();
+	}
 
 	g_texture_cache->RemoveAll(true, true, true);
 
@@ -98,7 +102,9 @@ void GSRendererHW::UpdateSettings(const Pcsx2Config::GSOptions& old_config)
 void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
 {
 	if (GSConfig.LoadTextureReplacements)
+	{
 		GSTextureReplacements::ProcessAsyncLoadedTextures();
+	}
 
 	if (!idle_frame)
 	{
@@ -106,7 +112,7 @@ void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
 		// Rocky Legend does this with the main menu FMV's.
 		if ((s_n - s_last_transfer_draw_n) < 5)
 		{
-			for (auto iter = m_draw_transfers.rbegin(); iter != m_draw_transfers.rend(); iter++)
+			for (std::vector<GSUploadQueue>::reverse_iterator iter = m_draw_transfers.rbegin(); iter != m_draw_transfers.rend(); iter++)
 			{
 				if ((s_n - iter->draw) > 50)
 				{
@@ -129,7 +135,7 @@ void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
 		GL_INS("HW: No draws or transfers, not aging TC");
 	}
 
-	if (g_texture_cache->GetHashCacheMemoryUsage() > 1024 * 1024 * 1024)
+	if (g_texture_cache->GetHashCacheMemoryUsage() > 1024ull * 1024ull * 1024ull)
 	{
 		Host::AddKeyedOSDMessage("HashCacheOverflow",
 			fmt::format(TRANSLATE_FS("GS", "Hash cache has used {:.2f} MB of VRAM, disabling."),
@@ -148,14 +154,16 @@ void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
 
 GSTexture* GSRendererHW::GetOutput(int i, float& scale, int& y_offset)
 {
-	int index = i >= 0 ? i : 1;
+	const int index = i >= 0 ? i : 1;
 
-	GSPCRTCRegs::PCRTCDisplay& curFramebuffer = PCRTCDisplays.PCRTCDisplays[index];
+	const GSPCRTCRegs::PCRTCDisplay& curFramebuffer = PCRTCDisplays.PCRTCDisplays[index];
 	const GSVector2i framebufferSize(PCRTCDisplays.GetFramebufferSize(i));
 
 	// Try to avoid broken/incomplete setups which are probably ignored on console, but can cause us problems.
 	if (curFramebuffer.framebufferRect.rempty() || curFramebuffer.FBW == 0 || framebufferSize.x < 0 || framebufferSize.y < 0)
+	{
 		return nullptr;
+	}
 
 	PCRTCDisplays.RemoveFramebufferOffset(i);
 	// TRACE(_T("[%d] GetOutput %d %05x (%d)\n"), (int)m_perfmon.GetFrame(), i, (int)TEX0.TBP0, (int)TEX0.PSM);
@@ -178,7 +186,7 @@ GSTexture* GSRendererHW::GetOutput(int i, float& scale, int& y_offset)
 		if (delta > 0 && curFramebuffer.FBW != 0)
 		{
 			const int pages = delta >> 5u;
-			int y_pages = pages / curFramebuffer.FBW;
+			const int y_pages = pages / curFramebuffer.FBW;
 			y_offset = y_pages * GSLocalMemory::m_psm[curFramebuffer.PSM].pgs.y;
 			GL_CACHE("HW: Frame y offset %d pixels, unit %d", y_offset, i);
 		}
@@ -194,7 +202,7 @@ GSTexture* GSRendererHW::GetOutput(int i, float& scale, int& y_offset)
 
 GSTexture* GSRendererHW::GetFeedbackOutput(float& scale)
 {
-	const int index = m_regs->EXTBUF.FBIN & 1;
+	const int index = static_cast<int>(m_regs->EXTBUF.FBIN & 1u);
 	const GSVector2i fb_size(PCRTCDisplays.GetFramebufferSize(index));
 
 	GIFRegTEX0 TEX0 = {};
@@ -204,14 +212,18 @@ GSTexture* GSRendererHW::GetFeedbackOutput(float& scale)
 
 	GSTextureCache::Target* rt = g_texture_cache->LookupDisplayTarget(TEX0, fb_size, GetTextureScaleFactor(), true);
 	if (!rt)
+	{
 		return nullptr;
+	}
 
 	rt->Update();
 	GSTexture* t = rt->m_texture;
 	scale = rt->m_scale;
 
 	if (GSConfig.SaveFrame && GSConfig.ShouldDump(s_n, g_perfmon.GetFrame()))
+	{
 		t->Save(GetDrawDumpPath("%05lld_f%05lld_fr%d_%05x_%s.bmp", s_n, g_perfmon.GetFrame(), 3, static_cast<int>(TEX0.TBP0), GSUtil::GetPSMName(TEX0.PSM)));
+	}
 
 	return t;
 }
@@ -235,7 +247,7 @@ void GSRendererHW::Lines2Sprites()
 		const u32 count = m_vertex->next;
 
 		int i = static_cast<int>(count) * 2 - 4;
-		GSVertex* s = &m_vertex->buff[count - 2];
+		const GSVertex* s = &m_vertex->buff[count - 2];
 		GSVertex* q = &m_vertex->buff[count * 2 - 4];
 		u16* RESTRICT index = &m_index->buff[count * 3 - 6];
 
@@ -302,8 +314,8 @@ void GSRendererHW::ExpandLineIndices()
 	const u32 process_count = (idx_buff.tail + 7) / 8 * 8;
 	constexpr u32 expansion_factor = 3;
 	idx_buff.tail *= expansion_factor;
-	GSVector4i* end = reinterpret_cast<GSVector4i*>(idx_buff.buff);
-	GSVector4i* read = reinterpret_cast<GSVector4i*>(idx_buff.buff + process_count);
+	const GSVector4i* const end = reinterpret_cast<const GSVector4i*>(idx_buff.buff);
+	const GSVector4i* read = reinterpret_cast<const GSVector4i*>(idx_buff.buff + process_count);
 	GSVector4i* write = reinterpret_cast<GSVector4i*>(idx_buff.buff + process_count * expansion_factor);
 
 	constexpr GSVector4i mask0 = GSVector4i::cxpr8(0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 2, 3, 4, 5, 4, 5);
@@ -326,7 +338,7 @@ void GSRendererHW::ExpandLineIndices()
 	}
 }
 
-template<u32 primclass, bool fst>
+template <u32 primclass, bool fst>
 GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 {
 	static_assert(primclass == GS_SPRITE_CLASS || primclass == GS_TRIANGLE_CLASS);
@@ -349,13 +361,20 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 		(m_index->tail % verts_per_quad != 0) ||
 		(frame_psm.bpp != 16))
 	{
-		return { TextureShuffleType::None, TextureShuffleChannels_None };
+		return {TextureShuffleType::None, TextureShuffleChannelMask{}};
 	}
 
-	const auto GetQuadXYUV = [&](u32 i, GSVector4i& xyout, GSVector4i& uvout) {
-		GSVertex v0, v1;
-		if (!GetQuadCorners(verts, index + verts_per_quad * i, v0, v1))
+	const auto GetQuadXYUV = [&](const u32 i, GSVector4i& xyout, GSVector4i& uvout) {
+		if (i >= num_quads)
+		{
 			return false;
+		}
+
+		GSVertex v0, v1;
+		if (!GetQuadCorners(verts, index + std::size_t{verts_per_quad} * i, v0, v1))
+		{
+			return false;
+		}
 
 		GSVector4 xy, uv;
 		GetQuadBBoxWindow(v0, v1, xy, uv);
@@ -367,14 +386,18 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 
 		// Swap order UV coords so that they are top-left and bottom-right before applying
 		// exclusive bias, and then swap back.
-		const int uvswap = (uv.xyxy() > uv.zwzw()).mask();
+		const u32 uvswap = static_cast<u32>((uv.xyxy() > uv.zwzw()).mask());
 		uvout = GSVector4i(uv.floor());
 		uvout = uvout.xyxy().runion(uvout.zwzw()) + exclusive;
-		if (uvswap & 1)
+		if (uvswap & 1u)
+		{
 			uvout = uvout.zyxw();
-		if (uvswap & 2)
+		}
+		if (uvswap & 2u)
+		{
 			uvout = uvout.xwzy();
-		
+		}
+
 		return true;
 	};
 
@@ -390,14 +413,18 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 	GSVector4i xy;
 	GSVector4i uv;
 	if (!GetQuadXYUV(first_quad, xy, uv))
-		return { TextureShuffleType::None, TextureShuffleChannels_None };
+	{
+		return {TextureShuffleType::None, TextureShuffleChannelMask{}};
+	}
 
 	// In some cases the first quad doesn't do any other than reversing the
 	// pixels in a single columns, so ignore such a quad.
 	if (Is8PixelReversal(xy, uv))
 	{
 		if (!GetQuadXYUV(++first_quad, xy, uv))
-			return { TextureShuffleType::None, TextureShuffleChannels_None };
+		{
+			return {TextureShuffleType::None, TextureShuffleChannelMask{}};
+		}
 	}
 
 	GL_INS("Detecting based on quad: pos={%d, %d, %d, %d}, tex={%d, %d, %d, %d}",
@@ -418,24 +445,28 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 	if (x_pixels != u_pixels && !two_pixel)
 	{
 		GL_INS("Not a shuffle (X pixels != U pixels)");
-		return { TextureShuffleType::None, TextureShuffleChannels_None };
+		return {TextureShuffleType::None, TextureShuffleChannelMask{}};
 	}
 
 	if ((x_pixels % 8) != 0 && !two_pixel)
 	{
 		GL_INS("Not a shuffle (X width not multiple of 8)");
-		return { TextureShuffleType::None, TextureShuffleChannels_None };
+		return {TextureShuffleType::None, TextureShuffleChannelMask{}};
 	}
 
 	const auto CheckSwizzleShuffle = [&]() {
 		// All the quads must be 8 x 8 pixels.
 		if (!(x_pixels == 8 && y_pixels == 8 && u_pixels == 8 && v_pixels == 8))
+		{
 			return false;
+		}
 
 		// Position and texture coords must be moving in opposite axes to swizzle.
 		GSVector4i xy_1(GSVector4i::zero()), uv_1(GSVector4i::zero());
 		if (!GetQuadXYUV(first_quad + 1, xy_1, uv_1))
+		{
 			return false;
+		}
 
 		const GSVector4i dxy = (xy_1.xyxy() - xy.xyxy()).abs32();
 		const GSVector4i duv = (uv_1.xyxy() - uv.xyxy()).abs32();
@@ -444,19 +475,20 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 	};
 
 	const auto CheckQuadOffsetXU = [&](
-		int offset, const GSVector4i& xy0, const GSVector4i& uv0,
-		const GSVector4i& xy1, const GSVector4i& uv1) {
-			// Check whether the two quads are offset by the given number of pixels. 
-			return
-				((std::abs(xy1.x - xy0.z) == offset) && (std::abs(uv1.x - uv0.z) == offset)) ||
-				((std::abs(xy0.x - xy1.z) == offset) && (std::abs(uv0.x - uv1.z) == offset));
+									   int offset, const GSVector4i& xy0, const GSVector4i& uv0,
+									   const GSVector4i& xy1, const GSVector4i& uv1) {
+		// Check whether the two quads are offset by the given number of pixels.
+		return ((std::abs(xy1.x - xy0.z) == offset) && (std::abs(uv1.x - uv0.z) == offset)) ||
+		       ((std::abs(xy0.x - xy1.z) == offset) && (std::abs(uv0.x - uv1.z) == offset));
 	};
 
 	// Checks that the next quad is offset by the specified pixels.
 	const auto CheckNextQuadOffsetXU = [&](int offset) {
 		GSVector4i xy_1(GSVector4i::zero()), uv_1(GSVector4i::zero());
 		if (!GetQuadXYUV(first_quad + 1, xy_1, uv_1))
+		{
 			return false;
+		}
 
 		// Check both left-to-right and right-to-left ordering.
 		return CheckQuadOffsetXU(offset, xy, uv, xy_1, uv_1);
@@ -465,23 +497,29 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 	// Checks that the next quad is offset by the specified pixels.
 	const auto CheckGappedSwizzleShuffle = [&]() {
 		if (!CheckSwizzleShuffle())
+		{
 			return false;
+		}
 
 		GSVector4i xy_1(GSVector4i::zero()), uv_1(GSVector4i::zero()), xy_2(GSVector4i::zero()), uv_2(GSVector4i::zero());
 		if (!GetQuadXYUV(first_quad + 1, xy_1, uv_1))
+		{
 			return false;
+		}
 		if (!GetQuadXYUV(first_quad + 2, xy_2, uv_2))
+		{
 			return false;
+		}
 
 		// The third quad should be offset 16 pixels vertically from the second.
 		return xy_2.y - xy_1.w == 16;
 	};
 
 	// Bitmask with lower bits all ones.
-	const auto HasLowerOnes = [](int x) { return x != 0 && (x & (x + 1)) == 0; };
+	const auto HasLowerOnes = [](const u32 x) -> bool { return x != 0u && (x & (x + 1u)) == 0u; };
 
 	const auto RegionRepeatClears8 = [&]() {
-		return !(clamp.MINU & 8) && HasLowerOnes(clamp.MINU | 8);
+		return !(clamp.MINU & 8u) && HasLowerOnes(clamp.MINU | 8u);
 	};
 
 	const auto RegionRepeatSets8 = [&]() {
@@ -495,7 +533,7 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 
 	const auto CheckRegionRepeat16 = [&]() {
 		// Region repeat mode for selecting specific columns by manipulating bit 4.
-		return (clamp.WMS == CLAMP_REGION_REPEAT) && clamp.MINU == 0xF && ((clamp.MAXU & 0xF) == 0);
+		return (clamp.WMS == CLAMP_REGION_REPEAT) && clamp.MINU == 0xF && ((clamp.MAXU & 0xFu) == 0);
 	};
 
 	// Heuristics to determine the type of texture shuffle.
@@ -522,7 +560,7 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 			GL_INS("TwoPixel shuffle detected.");
 		}
 		else if ((x_u_offset == 0) && (num_quads == 1 || CheckNextQuadOffsetXU(0) || CheckNextQuadOffsetXU(8)) &&
-			HasLowerOnes(frame.FBMSK) && tex0.TBP0 != frame.Block() && IsOpaque() && !m_vt.IsRealLinear())
+				 HasLowerOnes(frame.FBMSK) && tex0.TBP0 != frame.Block() && IsOpaque() && !m_vt.IsRealLinear())
 		{
 			// Copy shuffle: simply copying the same channel instead of swapping.
 			// Usually copying A so should have lower bits masked.
@@ -530,7 +568,7 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 			GL_INS("Copy shuffle detected.");
 		}
 		else if (x_u_offset == 8 && (num_quads == 1 || CheckNextQuadOffsetXU(0) || CheckNextQuadOffsetXU(8)) &&
-			clamp.WMS != CLAMP_REGION_REPEAT)
+				 clamp.WMS != CLAMP_REGION_REPEAT)
 		{
 			// Offset shuffle: X and U offset, usually to copy G <-> A and/or R <-> B.
 			shuffle_type = TextureShuffleType::Offset;
@@ -549,7 +587,7 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 			GL_INS("RegionRepeat16 shuffle detected: UMSK=%x UFIX=%x", clamp.MINU, clamp.MAXU);
 		}
 		else if ((x_u_offset == 0) && (x_pixels == 16) && (u_pixels == 16) &&
-			(xy.x < xy.z) != (uv.x < uv.z))
+				 (xy.x < xy.z) != (uv.x < uv.z))
 		{
 			// Reverse shuffle: order of X and U is reversed so it effectively swaps R <-> B
 			// and/or G <-> A depending on the mask.
@@ -574,12 +612,12 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 	if (shuffle_type == TextureShuffleType::None)
 	{
 		GL_INS("No shuffle (none passed detection).");
-		return { shuffle_type, TextureShuffleChannels_None };
+		return {shuffle_type, TextureShuffleChannelMask{}};
 	}
 
 	const u32 fbmsk16 = GetEffectiveTextureShuffleFbmsk();
-	const u32 rb_mask = (((fbmsk16 >> 0) & 0xFF) == 0xFF) ? 0 : 0xFFFFFF;
-	const u32 ga_mask = (((fbmsk16 >> 8) & 0xFF) == 0xFF) ? 0 : 0xFFFFFF;
+	const u32 rb_mask = (((fbmsk16 >> 0u) & 0xFFu) == 0xFF) ? 0 : 0xFFFFFF;
+	const u32 ga_mask = (((fbmsk16 >> 8u) & 0xFFu) == 0xFF) ? 0 : 0xFFFFFF;
 
 	u32 r_mask = rb_mask;
 	u32 g_mask = ga_mask;
@@ -613,7 +651,7 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 
 	// Determine bitmask of the channels being shuffled.
 	u32 shuffle_channels = 0;
-	
+
 	switch (shuffle_type)
 	{
 		case TextureShuffleType::TwoPixel:
@@ -638,8 +676,8 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 				shuffle_channels |= TextureShuffleChannels_GreenCopy & g_mask;
 				shuffle_channels |= TextureShuffleChannels_AlphaCopy & a_mask;
 			}
+			break;
 		}
-		break;
 
 		case TextureShuffleType::RegionRepeat8:
 		{
@@ -659,18 +697,20 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 				shuffle_channels |= TextureShuffleChannels_AlphaCopy & g_mask;
 				shuffle_channels |= TextureShuffleChannels_AlphaToGreen & a_mask;
 			}
+			break;
 		}
-		break;
 
 		case TextureShuffleType::SwizzleTex32:
 		{
 			shuffle_channels = TextureShuffleChannels_BlueToAlpha;
+			break;
 		}
-		break;
 
 		default:
+		{
 			pxFail("Unhandled shuffle type.");
 			break;
+		}
 	}
 
 	// Remove redundant channel copies in recursive draws.
@@ -725,7 +765,7 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 			a_clobber = (shuffle_channels & TextureShuffleChannels_WriteAlpha) != 0;
 		}
 		else if ((x_page_offset == 8 && u_page_offset == 0) ||
-			(x_page_offset == 0 && u_page_offset == -8))
+				 (x_page_offset == 0 && u_page_offset == -8))
 		{
 			r_clobber = (shuffle_channels & TextureShuffleChannels_WriteRed) != 0;
 			g_clobber = (shuffle_channels & TextureShuffleChannels_WriteGreen) != 0;
@@ -735,36 +775,62 @@ GSRendererHW::TextureShuffleInfo GSRendererHW::DetectTextureShuffleImpl()
 			r_clobber, g_clobber, b_clobber, a_clobber);
 
 		if (r_clobber)
+		{
 			shuffle_channels &= ~TextureShuffleChannels_WriteRed;
+		}
 		if (g_clobber)
+		{
 			shuffle_channels &= ~TextureShuffleChannels_WriteGreen;
+		}
 		if (b_clobber)
+		{
 			shuffle_channels &= ~TextureShuffleChannels_WriteBlue;
+		}
 		if (a_clobber)
+		{
 			shuffle_channels &= ~TextureShuffleChannels_WriteAlpha;
+		}
 	}
 
 	// Log which channels are read/written.
 	if (shuffle_channels & TextureShuffleChannels_RedToBlue)
+	{
 		GL_INS("Color shuffle: R -> B.");
+	}
 	if (shuffle_channels & TextureShuffleChannels_BlueToRed)
+	{
 		GL_INS("Color shuffle: B -> R.");
+	}
 	if (shuffle_channels & TextureShuffleChannels_GreenToAlpha)
+	{
 		GL_INS("Color shuffle: G -> A.");
+	}
 	if (shuffle_channels & TextureShuffleChannels_AlphaToGreen)
+	{
 		GL_INS("Color shuffle: A -> G.");
+	}
 	if (shuffle_channels & TextureShuffleChannels_RedCopy)
+	{
 		GL_INS("Color shuffle: R -> R.");
+	}
 	if (shuffle_channels & TextureShuffleChannels_GreenCopy)
+	{
 		GL_INS("Color shuffle: G -> G.");
+	}
 	if (shuffle_channels & TextureShuffleChannels_BlueCopy)
+	{
 		GL_INS("Color shuffle: B -> B.");
+	}
 	if (shuffle_channels & TextureShuffleChannels_AlphaCopy)
+	{
 		GL_INS("Color shuffle: A -> A.");
+	}
 	if (shuffle_channels & TextureShuffleChannels_BlueToAlpha)
+	{
 		GL_INS("Color shuffle: B -> A.");
+	}
 
-	return { shuffle_type, static_cast<TextureShuffleChannels>(shuffle_channels) };
+	return {shuffle_type, TextureShuffleChannelMask{shuffle_channels}};
 }
 
 void GSRendererHW::DetectTextureShuffle()
@@ -772,16 +838,24 @@ void GSRendererHW::DetectTextureShuffle()
 	if (m_vt.m_primclass == GS_SPRITE_CLASS)
 	{
 		if (PRIM->FST)
+		{
 			m_texture_shuffle = DetectTextureShuffleImpl<GS_SPRITE_CLASS, true>();
+		}
 		else
+		{
 			m_texture_shuffle = DetectTextureShuffleImpl<GS_SPRITE_CLASS, false>();
+		}
 	}
 	else if (m_vt.m_primclass == GS_TRIANGLE_CLASS)
 	{
 		if (PRIM->FST)
+		{
 			m_texture_shuffle = DetectTextureShuffleImpl<GS_TRIANGLE_CLASS, true>();
+		}
 		else
+		{
 			m_texture_shuffle = DetectTextureShuffleImpl<GS_TRIANGLE_CLASS, false>();
+		}
 	}
 	else
 	{
@@ -816,7 +890,7 @@ void GSRendererHW::DetectTextureShuffleSecondPass(GSTextureCache::Target* rt, GS
 		{
 			// Detects when the source texture is really a 16 bit texture instead of 32 bit being reinterpreted as 16 bit.
 			// Make sure it's opaque and not bilinear to reduce false positives.
-			const auto HasLowerOnes = [&](u32 x) { return x != 0 && (x & (x + 1)) == 0; };
+			const auto HasLowerOnes = [](const u32 x) -> bool { return x != 0u && (x & (x + 1u)) == 0u; };
 			if (m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block() &&
 				rt && rt->m_32_bits_fmt == true && IsOpaque() && !m_vt.IsRealLinear() &&
 				HasLowerOnes(m_cached_ctx.FRAME.FBMSK))
@@ -852,14 +926,14 @@ void GSRendererHW::DetectTextureShuffleSecondPass(GSTextureCache::Target* rt, GS
 	}
 }
 
-template<u32 primclass, bool fst>
+template <u32 primclass, bool fst>
 void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
 {
 	const GSVector4i xyof = m_context->scissor.xyof.xyxy();
-	const float tw = static_cast<float>(1 << m_cached_ctx.TEX0.TW);
-	const float th = static_cast<float>(1 << m_cached_ctx.TEX0.TH);
+	const float tw = static_cast<float>(static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW}));
+	const float th = static_cast<float>(static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH}));
 	const bool bilinear = m_vt.IsRealLinear();
-	
+
 	// Copy the attributes from the provoking vertex.
 	GSVertex v_default = primclass == GS_SPRITE_CLASS ? m_vertex->buff[m_index->buff[1]] :
 	                                                    m_vertex->buff[m_index->buff[2]];
@@ -884,7 +958,7 @@ void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, G
 	};
 
 	const auto WriteQuad = [&](const GSVector4i& xyi, const GSVector4i& uvi, GSVertex*& vout, u16*& iout) {
-		GSVector4 xy(xyi);
+		const GSVector4 xy(xyi);
 		GSVector4 uv(uvi);
 
 		if (bilinear)
@@ -944,14 +1018,14 @@ void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, G
 	// Some games also add small offsets to compensate for GS rounding errors with nearest.
 	const auto ShiftAlignRect = [&](const GSVector4& rf) {
 		GSVector4i ri;
-		
+
 		const float rf_w = rf.z - rf.x;
 		if (m_texture_shuffle.type != TextureShuffleType::TwoPixel || rf_w >= 8.0f)
 		{
 			// Snap to nearest column.
 			const GSVector4 rf_snapped = (rf / 8.0f).round<Round_NearestInt>() * 8.0f;
 			ri = GSVector4i(rf_snapped);
-			
+
 			// Offset in case there is a vertical shift.
 			const GSVector4 rf_offset = (rf - rf_snapped).round<Round_Truncate>();
 			ri = ri.blend32<0xA>(ri + GSVector4i(rf_offset));
@@ -986,9 +1060,9 @@ void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, G
 	GSVector4i scissor_r = ShiftAlignRect(GSVector4(m_context->scissor.in));
 
 	GL_PUSH("HW: Converting to single quad for texture shuffle.");
-	
+
 	GL_INS("HW: Before adjustment: pos={%d, %d, %d, %d}, tex={%d, %d, %d, %d}, scissor={%d, %d, %d, %d}",
-		m_r.x ,m_r.y, m_r.z, m_r.w, tex_r.x, tex_r.y, tex_r.z, tex_r.w,
+		m_r.x, m_r.y, m_r.z, m_r.w, tex_r.x, tex_r.y, tex_r.z, tex_r.w,
 		scissor_r.x, scissor_r.y, scissor_r.z, scissor_r.w);
 
 	// Heuristics for determining the region to use for the shuffle.
@@ -1031,7 +1105,7 @@ void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, G
 		scissor_r = m_r;
 	}
 	else if (m_texture_shuffle.type == TextureShuffleType::Swizzle ||
-	    m_texture_shuffle.type == TextureShuffleType::SwizzleTex32)
+			 m_texture_shuffle.type == TextureShuffleType::SwizzleTex32)
 	{
 		GL_INS("HW: Swizzle/SwizzleTex32: no tex coord change.");
 
@@ -1067,7 +1141,7 @@ void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, G
 
 		if (tex_tbw_is_wrong || (rt->m_TEX0.TBW % draw_bw) == 0 || single_direction_doubled)
 		{
-			u32 max_tex_draw_width = std::min(m_r.z, 1 << m_cached_ctx.TEX0.TW);
+			u32 max_tex_draw_width = std::min(m_r.z, static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW}));
 
 			const u32 clamp_minu = m_context->CLAMP.MINU;
 			const u32 clamp_maxu = m_context->CLAMP.MAXU;
@@ -1075,19 +1149,25 @@ void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, G
 			switch (m_context->CLAMP.WMS)
 			{
 				case CLAMP_REGION_CLAMP:
+				{
 					max_tex_draw_width = std::min(max_tex_draw_width, clamp_maxu);
 					break;
+				}
 				case CLAMP_REGION_REPEAT:
+				{
 					max_tex_draw_width = std::min(max_tex_draw_width, (clamp_maxu | clamp_minu));
 					break;
+				}
 				default:
+				{
 					break;
+				}
 			}
 
 			const int width_diff =
 				static_cast<int>(m_env.CTXT[m_env.PRIM.CTXT].TEX0.TBW) -
-				static_cast<int>((m_cached_ctx.FRAME.FBW + 1) >> 1);
-			
+				static_cast<int>((m_cached_ctx.FRAME.FBW + 1u) >> 1u);
+
 			// We can check the future for a clue as this can be more accurate,
 			// be careful of different draws like channel shuffles or single page draws.
 			if (m_env.PRIM.TME && m_env.CTXT[m_env.PRIM.CTXT].TEX0.TBP0 == m_cached_ctx.FRAME.Block() &&
@@ -1113,8 +1193,8 @@ void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, G
 			{
 				const u32 tex_width =
 					tex_tbw_is_wrong ? tex->m_from_target->m_valid.z :
-					tex->m_target ? tex->m_from_target_TEX0.TBW * 64 :
-					max_tex_draw_width;
+					tex->m_target    ? tex->m_from_target_TEX0.TBW * 64 :
+									   max_tex_draw_width;
 
 				const u32 tex_tbw = tex->m_target ? tex->m_from_target_TEX0.TBW : tex->m_TEX0.TBW;
 
@@ -1337,8 +1417,8 @@ GSVector4 GSRendererHW::RealignTargetTextureCoordinate(const GSTextureCache::Sou
 	}
 	else if (m_vt.m_eq.q)
 	{
-		const float tw = static_cast<float>(1 << m_cached_ctx.TEX0.TW);
-		const float th = static_cast<float>(1 << m_cached_ctx.TEX0.TH);
+		const float tw = static_cast<float>(static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW}));
+		const float th = static_cast<float>(static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH}));
 		const float q = v[0].RGBAQ.Q;
 
 		// Tales of Abyss
@@ -1371,7 +1451,7 @@ void GSRendererHW::MergeSprite(GSTextureCache::Source* tex)
 	// Upscaling hack to avoid various line/grid issues
 	if (GSConfig.UserHacks_MergePPSprite && CanUpscale() && tex && tex->m_target && (m_vt.m_primclass == GS_SPRITE_CLASS))
 	{
-		if (PRIM->FST && GSLocalMemory::m_psm[tex->m_TEX0.PSM].fmt < 2 && ((m_vt.m_eq.value & 0xCFFFF) == 0xCFFFF))
+		if (PRIM->FST && GSLocalMemory::m_psm[tex->m_TEX0.PSM].fmt < 2 && ((m_vt.m_eq.value & 0xCFFFFu) == 0xCFFFF))
 		{
 			// Ideally the hack ought to be enabled in a true paving mode only. I don't know how to do it accurately
 			// neither in a fast way. So instead let's just take the hypothesis that all sprites must have the same
@@ -1404,7 +1484,9 @@ void GSRendererHW::MergeSprite(GSTextureCache::Source* tex)
 				}
 
 				if (!is_paving_h && !is_paving_v)
+				{
 					break;
+				}
 			}
 			is_paving = is_paving_h || is_paving_v;
 #if 0
@@ -1421,20 +1503,20 @@ void GSRendererHW::MergeSprite(GSTextureCache::Source* tex)
 				GSVertex* s = &m_vertex->buff[0];
 				if (is_paving_h)
 				{
-					s[0].XYZ.X = static_cast<u16>((16.0f * m_vt.m_min.p.x) + m_context->XYOFFSET.OFX);
-					s[1].XYZ.X = static_cast<u16>((16.0f * m_vt.m_max.p.x) + m_context->XYOFFSET.OFX);
+					s[0].XYZ.X = static_cast<u16>((16.0f * m_vt.m_min.p.x) + static_cast<float>(m_context->XYOFFSET.OFX));
+					s[1].XYZ.X = static_cast<u16>((16.0f * m_vt.m_max.p.x) + static_cast<float>(m_context->XYOFFSET.OFX));
 
 					s[0].U = static_cast<u16>(16.0f * m_vt.m_min.t.x);
 					s[1].U = static_cast<u16>(16.0f * m_vt.m_max.t.x);
 				}
 				else
 				{
-					const u32 tail = m_vertex->tail & ~1;
+					const u32 tail = m_vertex->tail & ~u32{1};
 					for (u32 i = 2; i < tail; i++)
 					{
 						bool unique_found = false;
 
-						for (u32 j = i & 1; j < unique_verts; i += 2)
+						for (u32 j = i & 1u; j < unique_verts; j += 2)
 						{
 							if (s[i].XYZ.X != s[j].XYZ.X)
 							{
@@ -1445,38 +1527,38 @@ void GSRendererHW::MergeSprite(GSTextureCache::Source* tex)
 						if (unique_found)
 						{
 							unique_verts += 2;
-							s[unique_verts - 2].XYZ.X = s[i & ~1].XYZ.X;
-							s[unique_verts - 1].XYZ.X = s[i | 1].XYZ.X;
-							s[unique_verts - 2].U = s[i & ~1].U;
-							s[unique_verts - 1].U = s[i | 1].U;
+							s[unique_verts - 2].XYZ.X = s[i & ~u32{1}].XYZ.X;
+							s[unique_verts - 1].XYZ.X = s[i | 1u].XYZ.X;
+							s[unique_verts - 2].U = s[i & ~u32{1}].U;
+							s[unique_verts - 1].U = s[i | 1u].U;
 
-							s[unique_verts - 2].XYZ.Y = static_cast<u16>((16.0f * m_vt.m_min.p.y) + m_context->XYOFFSET.OFY);
-							s[unique_verts - 1].XYZ.Y = static_cast<u16>((16.0f * m_vt.m_max.p.y) + m_context->XYOFFSET.OFY);
+							s[unique_verts - 2].XYZ.Y = static_cast<u16>((16.0f * m_vt.m_min.p.y) + static_cast<float>(m_context->XYOFFSET.OFY));
+							s[unique_verts - 1].XYZ.Y = static_cast<u16>((16.0f * m_vt.m_max.p.y) + static_cast<float>(m_context->XYOFFSET.OFY));
 
 							s[unique_verts - 2].V = static_cast<u16>(16.0f * m_vt.m_min.t.y);
 							s[unique_verts - 1].V = static_cast<u16>(16.0f * m_vt.m_max.t.y);
 
-							i |= 1;
+							i |= 1u;
 						}
 					}
 				}
 
 				if (is_paving_v)
 				{
-					s[0].XYZ.Y = static_cast<u16>((16.0f * m_vt.m_min.p.y) + m_context->XYOFFSET.OFY);
-					s[1].XYZ.Y = static_cast<u16>((16.0f * m_vt.m_max.p.y) + m_context->XYOFFSET.OFY);
+					s[0].XYZ.Y = static_cast<u16>((16.0f * m_vt.m_min.p.y) + static_cast<float>(m_context->XYOFFSET.OFY));
+					s[1].XYZ.Y = static_cast<u16>((16.0f * m_vt.m_max.p.y) + static_cast<float>(m_context->XYOFFSET.OFY));
 
 					s[0].V = static_cast<u16>(16.0f * m_vt.m_min.t.y);
 					s[1].V = static_cast<u16>(16.0f * m_vt.m_max.t.y);
 				}
 				else
 				{
-					const u32 tail = m_vertex->tail & ~1;
+					const u32 tail = m_vertex->tail & ~u32{1};
 					for (u32 i = 2; i < tail; i++)
 					{
 						bool unique_found = false;
 
-						for (u32 j = i & 1; j < unique_verts; i+=2)
+						for (u32 j = i & 1u; j < unique_verts; j += 2)
 						{
 							if (s[i].XYZ.Y != s[j].XYZ.Y)
 							{
@@ -1487,18 +1569,18 @@ void GSRendererHW::MergeSprite(GSTextureCache::Source* tex)
 						if (unique_found)
 						{
 							unique_verts += 2;
-							s[unique_verts - 2].XYZ.Y = s[i & ~1].XYZ.Y;
-							s[unique_verts - 1].XYZ.Y = s[i | 1].XYZ.Y;
-							s[unique_verts - 2].V = s[i & ~1].V;
-							s[unique_verts - 1].V = s[i | 1].V;
+							s[unique_verts - 2].XYZ.Y = s[i & ~u32{1}].XYZ.Y;
+							s[unique_verts - 1].XYZ.Y = s[i | 1u].XYZ.Y;
+							s[unique_verts - 2].V = s[i & ~u32{1}].V;
+							s[unique_verts - 1].V = s[i | 1u].V;
 
-							s[unique_verts - 2].XYZ.X = static_cast<u16>((16.0f * m_vt.m_min.p.x) + m_context->XYOFFSET.OFX);
-							s[unique_verts - 1].XYZ.X = static_cast<u16>((16.0f * m_vt.m_max.p.x) + m_context->XYOFFSET.OFX);
+							s[unique_verts - 2].XYZ.X = static_cast<u16>((16.0f * m_vt.m_min.p.x) + static_cast<float>(m_context->XYOFFSET.OFX));
+							s[unique_verts - 1].XYZ.X = static_cast<u16>((16.0f * m_vt.m_max.p.x) + static_cast<float>(m_context->XYOFFSET.OFX));
 
 							s[unique_verts - 2].U = static_cast<u16>(16.0f * m_vt.m_min.t.x);
 							s[unique_verts - 1].U = static_cast<u16>(16.0f * m_vt.m_max.t.x);
 
-							i |= 1;
+							i |= 1u;
 						}
 					}
 				}
@@ -1524,13 +1606,15 @@ GSVector2i GSRendererHW::GetValidSize(const GSTextureCache::Source* tex, const b
 	const GSLocalMemory::psm_t& frame_psm = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM];
 	// We can check if the next draw is doing the same from the next page, and assume it's a per line clear.
 	// Battlefield 2 does this.
-	const int pages = ((GSLocalMemory::GetEndBlockAddress(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r) + 1) - m_cached_ctx.FRAME.Block()) >> 5;
+	const int pages = ((GSLocalMemory::GetEndBlockAddress(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r) + 1) - m_cached_ctx.FRAME.Block()) >> 5u;
 	if (m_cached_ctx.FRAME.FBW > 1 && m_r.height() == frame_psm.pgs.y && (pages % m_cached_ctx.FRAME.FBW) == 0 && m_env.CTXT[m_backed_up_ctx].FRAME.FBP == (m_cached_ctx.FRAME.FBP + pages) &&
 		!IsPossibleChannelShuffle() && NextDrawMatchesShuffle())
+	{
 		height = std::max<int>(m_context->scissor.in.w, height);
+	}
 
 	// If the draw is less than a page high, FBW=0 is the same as FBW=1.
-	int width = std::min(std::max<int>(m_cached_ctx.FRAME.FBW, 1) * 64, m_context->scissor.in.z);
+	int width = std::min(std::max<int>(static_cast<int>(m_cached_ctx.FRAME.FBW), 1) * 64, m_context->scissor.in.z);
 	if (m_cached_ctx.FRAME.FBW == 0 && m_r.w > frame_psm.pgs.y)
 	{
 		GL_INS("HW: FBW=0 when drawing more than 1 page in height (PSM %s, PGS %dx%d).", GSUtil::GetPSMName(m_cached_ctx.FRAME.PSM),
@@ -1555,7 +1639,9 @@ GSVector2i GSRendererHW::GetValidSize(const GSTextureCache::Source* tex, const b
 			src_height >>= 1;
 		}
 		else if (m_cached_ctx.FRAME.FBW != 1 && src_width > static_cast<int>(m_cached_ctx.FRAME.FBW * 64))
+		{
 			src_width = (m_cached_ctx.FRAME.FBW * 64);
+		}
 
 		width = (std::max(src_width, width) + page_x) & ~page_x;
 		height = (std::max(src_height, height) + page_y) & ~page_y;
@@ -1569,10 +1655,10 @@ GSVector2i GSRendererHW::GetValidSize(const GSTextureCache::Source* tex, const b
 	// Why? Well, we don't want to be doubling the heights of targets, but also we don't want to align C32 targets to 64 instead of 32.
 	// Yumeria's text breaks, and GOW goes to 512x448 instead of 512x416 if we don't.
 	const bool possible_texture_shuffle = tex && m_vt.m_primclass == GS_SPRITE_CLASS && frame_psm.bpp == 16 &&
-			GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16 &&
-			(is_shuffle || (tex->m_32_bits_fmt ||
-				(m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block() && IsOpaque() && !(m_context->TEX1.MMIN & 1) &&
-					m_cached_ctx.FRAME.FBMSK && g_texture_cache->Has32BitTarget(m_cached_ctx.FRAME.Block()))));
+	                                      GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16 &&
+	                                      (is_shuffle || (tex->m_32_bits_fmt ||
+															 (m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block() && IsOpaque() && !(m_context->TEX1.MMIN & 1u) &&
+																 m_cached_ctx.FRAME.FBMSK && g_texture_cache->Has32BitTarget(m_cached_ctx.FRAME.Block()))));
 	if (possible_texture_shuffle)
 	{
 		const u32 tex_width_pgs = (tex->m_target ? tex->m_from_target_TEX0.TBW : tex->m_TEX0.TBW);
@@ -1646,17 +1732,23 @@ bool GSRendererHW::IsPossibleChannelShuffle() const
 		const int draw_width = std::abs(v[1].XYZ.X - v[0].XYZ.X) >> 4;
 		const int draw_height = std::abs(v[1].XYZ.Y - v[0].XYZ.Y) >> 4;
 
-		const bool mask_clamp = (m_cached_ctx.CLAMP.WMS | m_cached_ctx.CLAMP.WMT) & 0x2;
+		const bool mask_clamp = ((u32{m_cached_ctx.CLAMP.WMS} | u32{m_cached_ctx.CLAMP.WMT}) & 0x2u) != 0u;
 
 		const bool draw_match = (draw_height == 2) || (draw_width == 8);
 
 		if (draw_match || mask_clamp)
+		{
 			return true;
+		}
 		else
+		{
 			return false;
+		}
 	}
 	else if (mask != 0x1) // Not a single page in width.
+	{
 		return false;
+	}
 
 	// WRC 4 does channel shuffles in vertical strips. So check for page alignment.
 	// Texture TBW should also be twice the framebuffer FBW, because the page is twice as wide.
@@ -1668,13 +1760,17 @@ bool GSRendererHW::IsPossibleChannelShuffle() const
 		const int draw_width = std::abs(v[1].XYZ.X - v[0].XYZ.X) >> 4;
 		const int draw_height = std::abs(v[1].XYZ.Y - v[0].XYZ.Y) >> 4;
 
-		const bool mask_clamp = (m_cached_ctx.CLAMP.WMS | m_cached_ctx.CLAMP.WMT) & 0x2;
+		const bool mask_clamp = ((u32{m_cached_ctx.CLAMP.WMS} | u32{m_cached_ctx.CLAMP.WMT}) & 0x2u) != 0u;
 		const bool draw_match = (draw_height == 2) || (draw_width == 8);
 
 		if (draw_match || mask_clamp)
+		{
 			return true;
+		}
 		else
+		{
 			return false;
+		}
 	}
 
 	return false;
@@ -1683,19 +1779,27 @@ bool GSRendererHW::IsPossibleChannelShuffle() const
 bool GSRendererHW::IsPageCopy() const
 {
 	if (!PRIM->TME)
+	{
 		return false;
+	}
 
 	const int get_next_ctx = (m_state_flush_reason == CONTEXTCHANGE) ? m_env.PRIM.CTXT : m_backed_up_ctx;
 	const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
 
 	if (next_ctx.TEX0.TBP0 != (m_cached_ctx.TEX0.TBP0 + 0x20))
+	{
 		return false;
+	}
 
 	if (next_ctx.FRAME.FBP != (m_cached_ctx.FRAME.FBP + 0x1))
+	{
 		return false;
+	}
 
 	if (!NextDrawMatchesShuffle())
+	{
 		return false;
+	}
 
 	return true;
 }
@@ -1706,11 +1810,11 @@ bool GSRendererHW::NextDrawMatchesShuffle() const
 	// Twinsanity seems to screw with ZBUF here despite it being irrelevant.
 	const int get_next_ctx = (m_state_flush_reason == CONTEXTCHANGE) ? m_env.PRIM.CTXT : m_backed_up_ctx;
 	const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
-	if (((m_context->TEX0.U64 ^ next_ctx.TEX0.U64) & (~0x3FFF)) != 0 ||
+	if (((m_context->TEX0.U64 ^ next_ctx.TEX0.U64) & (~u64{0x3FFF})) != 0 ||
 		m_context->TEX1.U64 != next_ctx.TEX1.U64 ||
 		m_context->CLAMP.U64 != next_ctx.CLAMP.U64 ||
 		m_context->TEST.U64 != next_ctx.TEST.U64 ||
-		((m_context->FRAME.U64 ^ next_ctx.FRAME.U64) & (~0x1FF)) != 0 ||
+		((m_context->FRAME.U64 ^ next_ctx.FRAME.U64) & (~u64{0x1FF})) != 0 ||
 		m_context->ZBUF.ZMSK != next_ctx.ZBUF.ZMSK)
 	{
 		return false;
@@ -1723,14 +1827,20 @@ bool GSRendererHW::IsSplitTextureShuffle(GIFRegTEX0& rt_TEX0, GSVector4i& valid_
 {
 	// For this to work, we're peeking into the next draw, therefore we need dirty registers.
 	if (m_dirty_gs_regs == 0)
+	{
 		return false;
+	}
 
 	if (!NextDrawMatchesShuffle())
+	{
 		return false;
+	}
 
 	// Different channel being shuffled, so needs to be handled separately (misdetection in 50 Cent)
 	if (m_vertex->buff[m_index->buff[0]].U != m_v.U)
+	{
 		return false;
+	}
 
 	// Check that both the position and texture coordinates are page aligned, so we can work in pages instead of coordinates.
 	// For texture shuffles, the U will be offset by 8.
@@ -1740,7 +1850,9 @@ bool GSRendererHW::IsSplitTextureShuffle(GIFRegTEX0& rt_TEX0, GSVector4i& valid_
 
 	// Width/height should match.
 	if (std::abs(pos_rc.width() - tex_rc.width()) > 8 || pos_rc.height() != tex_rc.height())
+	{
 		return false;
+	}
 
 	// X might be offset by up to -8/+8, but either the position or UV should be aligned.
 	GSVector4i aligned_rc = pos_rc.min_i32(tex_rc).blend32<12>(pos_rc.max_i32(tex_rc));
@@ -1766,7 +1878,7 @@ bool GSRendererHW::IsSplitTextureShuffle(GIFRegTEX0& rt_TEX0, GSVector4i& valid_
 	const u32 pages_high = static_cast<u32>(aligned_rc.height()) / frame_psm.pgs.y;
 	const u32 num_pages = m_context->FRAME.FBW * pages_high;
 	// Jurassic - The Hunted will do a split shuffle with a height of 512 (256) when it's supposed to be 448, so it redoes one row of the shuffle.
-	const u32 rt_half = (((valid_area.height() / GSLocalMemory::m_psm[rt_TEX0.PSM].pgs.y) / 2) * rt_TEX0.TBW) + (rt_TEX0.TBP0 >> 5);
+	const u32 rt_half = (((valid_area.height() / GSLocalMemory::m_psm[rt_TEX0.PSM].pgs.y) / 2) * rt_TEX0.TBW) + (rt_TEX0.TBP0 >> 5u);
 	// If this is a split texture shuffle, the next draw's FRAME/TEX0 should line up.
 	// Re-add the offset we subtracted in Draw() to get the original FBP/TBP0.. this won't handle wrapping. Oh well.
 	// "Potential" ones are for Jak3 which does a split shuffle on a 128x128 texture with a width of 256, writing to the lower half then offsetting 2 pages.
@@ -1778,7 +1890,7 @@ bool GSRendererHW::IsSplitTextureShuffle(GIFRegTEX0& rt_TEX0, GSVector4i& valid_
 		static_cast<u32>(aligned_rc.width()) / frame_psm.pgs.x, pages_high, expected_next_FBP * GS_BLOCKS_PER_PAGE,
 		expected_next_TBP0);
 
-	if (next_ctx.TEX0.TBP0 != expected_next_TBP0 && next_ctx.TEX0.TBP0 != potential_expected_next_TBP0 && next_ctx.TEX0.TBP0 != (rt_half << 5))
+	if (next_ctx.TEX0.TBP0 != expected_next_TBP0 && next_ctx.TEX0.TBP0 != potential_expected_next_TBP0 && next_ctx.TEX0.TBP0 != (rt_half << 5u))
 	{
 		GL_CACHE("HW: IsSplitTextureShuffle: Mismatch on TBP0, expecting %x, got %x", expected_next_TBP0, next_ctx.TEX0.TBP0);
 		return false;
@@ -1802,23 +1914,29 @@ bool GSRendererHW::IsSplitTextureShuffle(GIFRegTEX0& rt_TEX0, GSVector4i& valid_
 
 		// If the game has changed the texture width to 1 we need to retanslate it to whatever the rt has so the final rect is correct.
 		if (m_cached_ctx.FRAME.FBW == 1)
+		{
 			m_split_texture_shuffle_fbw = rt_TEX0.TBW;
+		}
 		else
+		{
 			m_split_texture_shuffle_fbw = m_cached_ctx.FRAME.FBW;
+		}
 	}
 
 	u32 vertical_pages = pages_high;
 	u32 total_pages = num_pages;
 
 	// If the current draw is further than the half way point and the next draw is the half way point, then we can assume it's just overdrawing.
-	if (next_ctx.FRAME.FBP == rt_half && num_pages > (rt_half - (rt_TEX0.TBP0 >> 5)))
+	if (next_ctx.FRAME.FBP == rt_half && num_pages > (rt_half - (rt_TEX0.TBP0 >> 5u)))
 	{
 		vertical_pages = (valid_area.height() / GSLocalMemory::m_psm[rt_TEX0.PSM].pgs.y) / 2;
 		total_pages = vertical_pages * rt_TEX0.TBW;
 	}
 
 	if ((m_split_texture_shuffle_pages % m_split_texture_shuffle_fbw) == 0)
+	{
 		m_split_texture_shuffle_pages_high += vertical_pages;
+	}
 
 	m_split_texture_shuffle_pages += total_pages;
 	return true;
@@ -1845,7 +1963,9 @@ GSVector4i GSRendererHW::GetSplitTextureShuffleDrawRect() const
 void GSRendererHW::FixSplitTextureShuffleState()
 {
 	if (m_split_texture_shuffle_pages == 0)
+	{
 		return;
+	}
 
 	const GSLocalMemory::psm_t& tex_psm = GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM];
 	const GSLocalMemory::psm_t& frame_psm = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM];
@@ -1867,7 +1987,7 @@ void GSRendererHW::FixSplitTextureShuffleState()
 	m_cached_ctx.TEX0.TBP0 = m_split_texture_shuffle_start_TBP;
 
 	// We correct this again at the end of the split
-	SetNewFRAME(m_split_texture_shuffle_start_FBP << 5, m_context->FRAME.FBW, m_cached_ctx.FRAME.PSM);
+	SetNewFRAME(m_split_texture_shuffle_start_FBP << 5u, m_context->FRAME.FBW, m_cached_ctx.FRAME.PSM);
 
 	// TEX0 may also be just using single width with offsets also, so let's deal with that.
 	if (m_split_texture_shuffle_pages > 1 && !NextDrawMatchesShuffle())
@@ -1881,12 +2001,12 @@ void GSRendererHW::FixSplitTextureShuffleState()
 				m_r.x = 0; // Need to keep the X offset to calculate the shuffle.
 				m_r.z = m_split_texture_shuffle_fbw * frame_psm.pgs.x;
 				m_r.y = 0;
-				m_r.w = std::min(1024U, m_split_texture_shuffle_pages_high * frame_psm.pgs.y); // Max we can shuffle is 1024 (512)
+				m_r.w = static_cast<int>(std::min(1024U, m_split_texture_shuffle_pages_high * frame_psm.pgs.y)); // Max we can shuffle is 1024 (512)
 
 				//Fudge the scissor and frame
 				m_context->scissor.in = m_r;
 
-				SetNewFRAME(m_split_texture_shuffle_start_FBP << 5, m_split_texture_shuffle_fbw, m_cached_ctx.FRAME.PSM);
+				SetNewFRAME(m_split_texture_shuffle_start_FBP << 5u, m_split_texture_shuffle_fbw, m_cached_ctx.FRAME.PSM);
 			}
 
 			const int pages = m_split_texture_shuffle_pages + 1;
@@ -1911,13 +2031,13 @@ void GSRendererHW::FixSplitTextureShuffleState()
 
 u32 GSRendererHW::Convert32BitTo16BitMask(u32 m)
 {
-	return ((m >> 3) & 0x1F) | ((m >> 6) & 0x3E0) | ((m >> 9) & 0x7C00) | ((m >> 16) & 0x8000);
+	return ((m >> 3u) & 0x1Fu) | ((m >> 6u) & 0x3E0u) | ((m >> 9u) & 0x7C00u) | ((m >> 16u) & 0x8000u);
 }
 
 u32 GSRendererHW::GetEffectiveTextureShuffleFbmsk() const
 {
 	const u32 fbmsk16 = Convert32BitTo16BitMask(m_cached_ctx.FRAME.FBMSK);
-	return fbmsk16 | (fbmsk16 << 16);
+	return fbmsk16 | (fbmsk16 << 16u);
 }
 
 GSVector4i GSRendererHW::GetDrawRectForPages(u32 bw, u32 psm, u32 num_pages)
@@ -1932,7 +2052,9 @@ bool GSRendererHW::IsSinglePageDraw() const
 	const GSVector2i& frame_pgs = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs;
 
 	if (m_r.width() <= frame_pgs.x && m_r.height() <= frame_pgs.y)
+	{
 		return true;
+	}
 
 	return false;
 }
@@ -1977,11 +2099,11 @@ bool GSRendererHW::TryToResolveSinglePageFramebuffer(GIFRegFRAME& FRAME, bool on
 		// Try for an exiting target at the start BP. (Tom & Jerry)
 		if (new_bw <= 1)
 		{
-			GSTextureCache::Target* tgt = g_texture_cache->GetTargetWithSharedBits(start_bp, new_psm);
+			const GSTextureCache::Target* tgt = g_texture_cache->GetTargetWithSharedBits(start_bp, new_psm);
 			if (!tgt)
 			{
 				// Try with Z or FRAME (whichever we're not using).
-				tgt = g_texture_cache->GetTargetWithSharedBits(start_bp, new_psm ^ 0x30);
+				tgt = g_texture_cache->GetTargetWithSharedBits(start_bp, new_psm ^ 0x30u);
 			}
 			if (tgt && ((start_bp + (m_split_clear_pages * GS_BLOCKS_PER_PAGE)) - 1) <= tgt->m_end_block)
 			{
@@ -2009,7 +2131,9 @@ bool GSRendererHW::TryToResolveSinglePageFramebuffer(GIFRegFRAME& FRAME, bool on
 	}
 
 	if (new_bw <= 1)
+	{
 		return false;
+	}
 
 	FRAME.FBW = new_bw;
 	FRAME.PSM = new_psm;
@@ -2025,15 +2149,21 @@ bool GSRendererHW::IsStartingSplitClear()
 {
 	// Shouldn't have gaps.
 	if (m_vt.m_eq.rgba != 0xFFFF || (!m_cached_ctx.ZBUF.ZMSK && !m_vt.m_eq.z) || m_primitive_covers_without_gaps != NoGapsType::FullCover)
+	{
 		return false;
+	}
 
 	// Limit to only single page wide tall draws for now. Too many false positives otherwise (e.g. NFSU).
 	if (m_context->FRAME.FBW > 1 || m_r.height() < 1024)
+	{
 		return false;
+	}
 
 	u32 pages_covered;
 	if (!CheckNextDrawForSplitClear(m_r, &pages_covered))
+	{
 		return false;
+	}
 
 	m_split_clear_start = m_cached_ctx.FRAME;
 	m_split_clear_start_Z = m_cached_ctx.ZBUF;
@@ -2059,11 +2189,15 @@ bool GSRendererHW::ContinueSplitClear()
 {
 	// Should be a mem clear type draw.
 	if (!IsConstantDirectWriteMemClear())
+	{
 		return false;
+	}
 
 	// Shouldn't have gaps.
 	if (m_vt.m_eq.rgba != 0xFFFF || (!m_cached_ctx.ZBUF.ZMSK && !m_vt.m_eq.z) || m_primitive_covers_without_gaps != NoGapsType::FullCover)
+	{
 		return false;
+	}
 
 	// Remove any targets which are directly at the start, since we checked this draw in the last.
 	if (IsDiscardingDstColor())
@@ -2088,26 +2222,34 @@ bool GSRendererHW::CheckNextDrawForSplitClear(const GSVector4i& r, u32* pages_co
 	if (pages_covered_by_this_draw)
 	{
 		if (end_block < m_cached_ctx.FRAME.Block())
+		{
 			*pages_covered_by_this_draw = (((GS_MAX_BLOCKS - end_block) + m_cached_ctx.FRAME.Block()) + (GS_BLOCKS_PER_PAGE)) / GS_BLOCKS_PER_PAGE;
+		}
 		else
+		{
 			*pages_covered_by_this_draw = ((end_block - m_cached_ctx.FRAME.Block()) + (GS_BLOCKS_PER_PAGE)) / GS_BLOCKS_PER_PAGE;
+		}
 	}
 
 	// must be changing FRAME
 	if (m_backed_up_ctx < 0 || (m_dirty_gs_regs & (1u << DIRTY_REG_FRAME)) == 0)
+	{
 		return false;
+	}
 
 	// rect width should match the FBW (page aligned)
 	if (r.width() != m_cached_ctx.FRAME.FBW * 64)
+	{
 		return false;
+	}
 
 	// next FBP should point to the end of the rect
 	const GSDrawingContext& next_ctx = m_env.CTXT[m_backed_up_ctx];
 	if (next_ctx.FRAME.Block() != ((end_block + 1) % GS_MAX_BLOCKS) ||
 		m_context->TEX0.U64 != next_ctx.TEX0.U64 ||
 		m_context->TEX1.U64 != next_ctx.TEX1.U64 || m_context->CLAMP.U64 != next_ctx.CLAMP.U64 ||
-		m_context->TEST.U64 != next_ctx.TEST.U64 || ((m_context->FRAME.U64 ^ next_ctx.FRAME.U64) & (~0x1FF)) != 0 ||
-		((m_context->ZBUF.U64 ^ next_ctx.ZBUF.U64) & (~0x1FF)) != 0)
+		m_context->TEST.U64 != next_ctx.TEST.U64 || ((m_context->FRAME.U64 ^ next_ctx.FRAME.U64) & (~u64{0x1FF})) != 0 ||
+		((m_context->ZBUF.U64 ^ next_ctx.ZBUF.U64) & (~u64{0x1FF})) != 0)
 	{
 		return false;
 	}
@@ -2118,7 +2260,9 @@ bool GSRendererHW::CheckNextDrawForSplitClear(const GSVector4i& r, u32* pages_co
 		const u32 end_z_block = GSLocalMemory::GetEndBlockAddress(
 			m_cached_ctx.ZBUF.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.ZBUF.PSM, r);
 		if (next_ctx.ZBUF.Block() != ((end_z_block + 1) % GS_MAX_BLOCKS))
+		{
 			return false;
+		}
 	}
 
 	return true;
@@ -2131,7 +2275,9 @@ void GSRendererHW::FinishSplitClear()
 
 	// If this was a tall single-page draw, try to get a better BW from somewhere.
 	if (m_split_clear_start.FBW <= 1 && m_split_clear_pages >= 16) // 1024 high
+	{
 		TryToResolveSinglePageFramebuffer(m_split_clear_start, false);
+	}
 
 	SetNewFRAME(m_split_clear_start.Block(), m_split_clear_start.FBW, m_split_clear_start.PSM);
 	SetNewZBUF(m_split_clear_start_Z.Block(), m_split_clear_start_Z.PSM);
@@ -2157,23 +2303,25 @@ bool GSRendererHW::IsRTWritten()
 	const GIFRegTEST TEST = m_cached_ctx.TEST;
 	const bool only_z_written = (TEST.ATE && TEST.ATST == ATST_NEVER && TEST.AFAIL == AFAIL_ZB_ONLY);
 	if (only_z_written)
+	{
 		return false;
+	}
 
 	const u32 written_bits = (~m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk);
 	const GIFRegALPHA ALPHA = m_context->ALPHA;
 	return (
-	        // A not masked
-	        (written_bits & 0xFF000000u) != 0) ||
+			   // A not masked
+			   (written_bits & 0xFF000000u) != 0) ||
 	       (
-	        // RGB not entirely masked
-	        ((written_bits & 0x00FFFFFFu) != 0) &&
-	        // RGB written through no-blending, or blend result being non-zero
-	        (!PRIM->ABE || // not blending
-	         ALPHA.D != 1 || // additive to Cs
-	         (ALPHA.A != ALPHA.B && // left side is not zero
-	          (ALPHA.C == 1 || // multiply by Ad
-	           (ALPHA.C == 2 && ALPHA.FIX != 0) || // multiply by 0
-	           (ALPHA.C == 0 && GetAlphaMinMax().max != 0)))));
+			   // RGB not entirely masked
+			   ((written_bits & 0x00FFFFFFu) != 0) &&
+			   // RGB written through no-blending, or blend result being non-zero
+			   (!PRIM->ABE || // not blending
+				   ALPHA.D != 1 || // additive to Cs
+				   (ALPHA.A != ALPHA.B && // left side is not zero
+					   (ALPHA.C == 1 || // multiply by Ad
+						   (ALPHA.C == 2 && ALPHA.FIX != 0) || // multiply by 0
+						   (ALPHA.C == 0 && GetAlphaMinMax().max != 0)))));
 }
 
 bool GSRendererHW::IsDepthAlwaysPassing()
@@ -2200,7 +2348,9 @@ bool GSRendererHW::IsUsingAsInBlend()
 bool GSRendererHW::ChannelsSharedTEX0FRAME()
 {
 	if (!m_cached_ctx.TEST.DATE && !IsRTWritten())
+	{
 		return false;
+	}
 
 	return GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM, m_cached_ctx.FRAME.FBMSK) & GSUtil::GetChannelMask(m_cached_ctx.TEX0.PSM);
 }
@@ -2210,7 +2360,9 @@ bool GSRendererHW::IsTBPFrameOrZ(u32 tbp, bool frame_only)
 	const bool is_frame = (m_cached_ctx.FRAME.Block() == tbp) && (GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & GSUtil::GetChannelMask(m_cached_ctx.TEX0.PSM));
 	const bool is_z = (m_cached_ctx.ZBUF.Block() == tbp) && (GSUtil::GetChannelMask(m_cached_ctx.ZBUF.PSM) & GSUtil::GetChannelMask(m_cached_ctx.TEX0.PSM));
 	if (!is_frame && !is_z)
+	{
 		return false;
+	}
 
 	const u32 fm = m_cached_ctx.FRAME.FBMSK;
 	const u32 zm = m_cached_ctx.ZBUF.ZMSK || m_cached_ctx.TEST.ZTE == 0 ? 0xffffffff : 0;
@@ -2219,12 +2371,12 @@ bool GSRendererHW::IsTBPFrameOrZ(u32 tbp, bool frame_only)
 	const u32 max_z = (0xFFFFFFFF >> (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt * 8));
 	const bool no_rt = (!m_cached_ctx.TEST.DATE && !IsRTWritten());
 	const bool no_ds = (
-	                       // Depth is always pass/fail (no read) and write are discarded.
-	                       (zm != 0 && m_cached_ctx.TEST.ZTST <= ZTST_ALWAYS) ||
-	                       // Depth test will always pass
-	                       (zm != 0 && m_cached_ctx.TEST.ZTST == ZTST_GEQUAL && m_vt.m_eq.z && std::min(m_vertex->buff[0].XYZ.Z, max_z) == max_z) ||
-	                       // Depth will be written through the RT
-	                       (!no_rt && m_cached_ctx.FRAME.FBP == m_cached_ctx.ZBUF.ZBP && !PRIM->TME && zm == 0 && (fm & fm_mask) == 0 && m_cached_ctx.TEST.ZTE)) ||
+						   // Depth is always pass/fail (no read) and write are discarded.
+						   (zm != 0 && m_cached_ctx.TEST.ZTST <= ZTST_ALWAYS) ||
+						   // Depth test will always pass
+						   (zm != 0 && m_cached_ctx.TEST.ZTST == ZTST_GEQUAL && m_vt.m_eq.z && std::min(m_vertex->buff[0].XYZ.Z, max_z) == max_z) ||
+						   // Depth will be written through the RT
+						   (!no_rt && m_cached_ctx.FRAME.FBP == m_cached_ctx.ZBUF.ZBP && !PRIM->TME && zm == 0 && (fm & fm_mask) == 0 && m_cached_ctx.TEST.ZTE)) ||
 	                   // No color or Z being written.
 	                   (no_rt && zm != 0);
 
@@ -2235,12 +2387,14 @@ bool GSRendererHW::IsTBPFrameOrZ(u32 tbp, bool frame_only)
 void GSRendererHW::HandleManualDeswizzle()
 {
 	if (!m_vt.m_eq.z)
+	{
 		return;
+	}
 
 	// Check if it's doing manual deswizzling first (draws are 32x16), if they are, check if the Z is flat, if not,
 	// we're gonna have to get creative and swap around the quandrants, but that's a TODO.
-	GSVertex* v = &m_vertex->buff[0];
-	GSIndexBuff& idx_buff = *m_index;
+	const GSVertex* const v = &m_vertex->buff[0];
+	const GSIndexBuff& idx_buff = *m_index;
 	// Check for page quadrant and compare it to the quadrant from the verts, if it does match then we need to do correction.
 	const GSVector2i page_quadrant = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs / 2;
 
@@ -2252,7 +2406,9 @@ void GSRendererHW::HandleManualDeswizzle()
 			const u32 index_last = idx_buff.buff[i + 1];
 
 			if ((abs((v[index_last].U) - (v[index_first].U)) >> 4) != page_quadrant.x || (abs((v[index_last].V) - (v[index_first].V)) >> 4) != page_quadrant.y)
+			{
 				return;
+			}
 		}
 	}
 	else
@@ -2261,16 +2417,18 @@ void GSRendererHW::HandleManualDeswizzle()
 		{
 			const u32 index_first = idx_buff.buff[i];
 			const u32 index_last = idx_buff.buff[i + 1];
-			const u32 x = abs(((v[index_last].ST.S / v[index_last].RGBAQ.Q) * (1 << m_context->TEX0.TW)) - ((v[index_first].ST.S / v[index_first].RGBAQ.Q) * (1 << m_context->TEX0.TW)));
-			const u32 y = abs(((v[index_last].ST.T / v[index_last].RGBAQ.Q) * (1 << m_context->TEX0.TH)) - ((v[index_first].ST.T / v[index_first].RGBAQ.Q) * (1 << m_context->TEX0.TH)));
+			const u32 x = abs(((v[index_last].ST.S / v[index_last].RGBAQ.Q) * (static_cast<float>(1u << u32{m_context->TEX0.TW}))) - ((v[index_first].ST.S / v[index_first].RGBAQ.Q) * (static_cast<float>(1u << u32{m_context->TEX0.TW}))));
+			const u32 y = abs(((v[index_last].ST.T / v[index_last].RGBAQ.Q) * (static_cast<float>(1u << u64{m_context->TEX0.TH}))) - ((v[index_first].ST.T / v[index_first].RGBAQ.Q) * (static_cast<float>(1u << u64{m_context->TEX0.TH}))));
 
 			if (x != static_cast<u32>(page_quadrant.x) || y != static_cast<u32>(page_quadrant.y))
+			{
 				return;
+			}
 		}
 	}
 
-	GSVector4i tex_rect = GSVector4i(m_vt.m_min.t.x, m_vt.m_min.t.y, m_vt.m_max.t.x, m_vt.m_max.t.y);
-	ReplaceVerticesWithSprite(m_r, tex_rect, GSVector2i(1 << m_cached_ctx.TEX0.TW, 1 << m_cached_ctx.TEX0.TH), m_context->scissor.in);
+	const GSVector4i tex_rect = GSVector4i(m_vt.m_min.t.x, m_vt.m_min.t.y, m_vt.m_max.t.x, m_vt.m_max.t.y);
+	ReplaceVerticesWithSprite(m_r, tex_rect, GSVector2i(static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW}), static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH})), m_context->scissor.in);
 }
 
 void GSRendererHW::InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r)
@@ -2307,7 +2465,9 @@ void GSRendererHW::InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GS
 		g_texture_cache->InvalidateVideoMem(m_mem.GetOffset(BITBLTBUF.DBP, BITBLTBUF.DBW, BITBLTBUF.DPSM), rect);
 	}
 	else
+	{
 		g_texture_cache->InvalidateVideoMem(m_mem.GetOffset(BITBLTBUF.DBP, BITBLTBUF.DBW, BITBLTBUF.DPSM), r);
+	}
 }
 
 void GSRendererHW::InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r, bool clut)
@@ -2315,9 +2475,11 @@ void GSRendererHW::InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GS
 	// printf("HW: [%d] InvalidateLocalMem %d,%d - %d,%d %05x (%d)\n", static_cast<int>(g_perfmon.GetFrame()), r.left, r.top, r.right, r.bottom, static_cast<int>(BITBLTBUF.SBP), static_cast<int>(BITBLTBUF.SPSM));
 
 	if (clut)
+	{
 		return; // FIXME
+	}
 
-	auto iter = m_draw_transfers.end();
+	std::vector<GSUploadQueue>::iterator iter = m_draw_transfers.end();
 	bool skip = false;
 	// If the EE write overlaps the readback and was done since the last draw, there's no need to read it back.
 	// Dog's life does this.
@@ -2326,7 +2488,9 @@ void GSRendererHW::InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GS
 		--iter;
 
 		if (!(iter->draw == s_n && BITBLTBUF.SBP == iter->blit.DBP && iter->blit.DPSM == BITBLTBUF.SPSM && r.eq(iter->rect)))
+		{
 			continue;
+		}
 
 		g_texture_cache->InvalidateVideoMem(m_mem.GetOffset(BITBLTBUF.SBP, BITBLTBUF.SBW, BITBLTBUF.SPSM), r);
 		skip = true;
@@ -2349,15 +2513,17 @@ void GSRendererHW::Move()
 	}
 
 	if (m_env.TRXDIR.XDIR == 3)
+	{
 		return;
+	}
 
-	const int sx = m_env.TRXPOS.SSAX;
-	const int sy = m_env.TRXPOS.SSAY;
-	const int dx = m_env.TRXPOS.DSAX;
-	const int dy = m_env.TRXPOS.DSAY;
+	const int sx = static_cast<int>(m_env.TRXPOS.SSAX);
+	const int sy = static_cast<int>(m_env.TRXPOS.SSAY);
+	const int dx = static_cast<int>(m_env.TRXPOS.DSAX);
+	const int dy = static_cast<int>(m_env.TRXPOS.DSAY);
 
-	const int w = m_env.TRXREG.RRW;
-	const int h = m_env.TRXREG.RRH;
+	const int w = static_cast<int>(m_env.TRXREG.RRW);
+	const int h = static_cast<int>(m_env.TRXREG.RRH);
 	GL_CACHE("HW: Starting Move! 0x%x W:%d F:%s => 0x%x W:%d F:%s (DIR %d%d), sPos(%d %d) dPos(%d %d) size(%d %d) draw %lld",
 		m_env.BITBLTBUF.SBP, m_env.BITBLTBUF.SBW, GSUtil::GetPSMName(m_env.BITBLTBUF.SPSM),
 		m_env.BITBLTBUF.DBP, m_env.BITBLTBUF.DBW, GSUtil::GetPSMName(m_env.BITBLTBUF.DPSM),
@@ -2367,7 +2533,7 @@ void GSRendererHW::Move()
 			m_env.BITBLTBUF.DBP, m_env.BITBLTBUF.DBW, m_env.BITBLTBUF.DPSM, dx, dy, w, h))
 	{
 		// Store the transfer for preloading new RT's.
-		if ((m_draw_transfers.size() > 0 && m_env.BITBLTBUF.DBP == m_draw_transfers.back().blit.DBP && m_draw_transfers.back().transfer_type == EEGS_TransferType::GS_to_GS))
+		if ((!m_draw_transfers.empty() && m_env.BITBLTBUF.DBP == m_draw_transfers.back().blit.DBP && m_draw_transfers.back().transfer_type == EEGS_TransferType::GS_to_GS))
 		{
 			// Same BP, let's update the rect.
 			GSUploadQueue transfer = m_draw_transfers.back();
@@ -2432,10 +2598,7 @@ void GSRendererHW::SwSpriteRender()
 	pxAssert(m_cached_ctx.FRAME.PSM == PSMCT32);
 
 	// No rasterization required
-	pxAssert(PRIM->PRIM == GS_SPRITE
-		|| ((PRIM->IIP || m_vt.m_eq.rgba == 0xffff)
-			&& m_vt.m_eq.z == 0x1
-			&& (!PRIM->TME || PRIM->FST || m_vt.m_eq.q == 0x1)));  // Check Q equality only if texturing enabled and STQ coords used
+	pxAssert(PRIM->PRIM == GS_SPRITE || ((PRIM->IIP || m_vt.m_eq.rgba == 0xffff) && m_vt.m_eq.z == 0x1 && (!PRIM->TME || PRIM->FST || m_vt.m_eq.q == 0x1))); // Check Q equality only if texturing enabled and STQ coords used
 
 	const bool texture_mapping_enabled = PRIM->TME;
 
@@ -2468,12 +2631,12 @@ void GSRendererHW::SwSpriteRender()
 
 	// SW rendering code, mainly taken from GSState::Move(), TRXPOS.DIR{X,Y} management excluded
 
-	const int sx = trxpos.SSAX;
+	const int sx = static_cast<int>(trxpos.SSAX);
 	int sy = trxpos.SSAY;
-	const int dx = trxpos.DSAX;
+	const int dx = static_cast<int>(trxpos.DSAX);
 	int dy = trxpos.DSAY;
-	const int w = trxreg.RRW;
-	const int h = trxreg.RRH;
+	const int w = static_cast<int>(trxreg.RRW);
+	const int h = static_cast<int>(trxreg.RRH);
 
 	GL_INS("HW: SwSpriteRender: Dest 0x%x W:%d F:%s, size(%d %d)", m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, GSUtil::GetPSMName(m_cached_ctx.FRAME.PSM), w, h);
 
@@ -2484,12 +2647,12 @@ void GSRendererHW::SwSpriteRender()
 
 	const GSVertex& v = m_index->tail > 0 ? m_vertex->buff[m_index->buff[m_index->tail - 1]] : GSVertex(); // Last vertex if any.
 	const GSVector4i vc = GSVector4i(v.RGBAQ.R, v.RGBAQ.G, v.RGBAQ.B, v.RGBAQ.A) // 0x000000AA000000BB000000GG000000RR
-	                          .ps32();                                           // 0x00AA00BB00GG00RR00AA00BB00GG00RR
+	                          .ps32(); // 0x00AA00BB00GG00RR00AA00BB00GG00RR
 
-	const GSVector4i a_mask = GSVector4i::xff000000().u8to16();                  // 0x00FF00000000000000FF000000000000
+	const GSVector4i a_mask = GSVector4i::xff000000().u8to16(); // 0x00FF00000000000000FF000000000000
 
 	const bool fb_mask_enabled = m_cached_ctx.FRAME.FBMSK != 0x0;
-	const GSVector4i fb_mask = GSVector4i(m_cached_ctx.FRAME.FBMSK).u8to16();    // 0x00AA00BB00GG00RR00AA00BB00GG00RR
+	const GSVector4i fb_mask = GSVector4i(std::bit_cast<s32>(m_cached_ctx.FRAME.FBMSK)).u8to16(); // 0x00AA00BB00GG00RR00AA00BB00GG00RR
 
 	const u8 tex0_tfx = m_cached_ctx.TEX0.TFX;
 	const u8 tex0_tcc = m_cached_ctx.TEX0.TCC;
@@ -2500,10 +2663,14 @@ void GSRendererHW::SwSpriteRender()
 	const u8 alpha_fix = m_context->ALPHA.FIX;
 
 	if (texture_mapping_enabled)
+	{
 		g_texture_cache->InvalidateLocalMem(spo, GSVector4i(sx, sy, sx + w, sy + h));
+	}
 	constexpr bool invalidate_local_mem_before_fb_read = false;
 	if (invalidate_local_mem_before_fb_read && (alpha_blending_enabled || fb_mask_enabled))
+	{
 		g_texture_cache->InvalidateLocalMem(dpo, m_r);
+	}
 
 	for (int y = 0; y < h; y++, ++sy, ++dy)
 	{
@@ -2529,13 +2696,19 @@ void GSRendererHW::SwSpriteRender()
 				// Apply TFX
 				pxAssert(tex0_tfx == 0 || tex0_tfx == 1);
 				if (tex0_tfx == 0)
+				{
 					sc = sc.mul16l(vc).srl16<7>().clamp8(); // clamp((sc * vc) >> 7, 0, 255), srl16 is ok because 16 bit values are unsigned
+				}
 
 				if (tex0_tcc == 0)
+				{
 					sc = sc.blend(vc, a_mask);
+				}
 			}
 			else
+			{
 				sc = vc;
+			}
 
 			// No FOG
 
@@ -2551,27 +2724,35 @@ void GSRendererHW::SwSpriteRender()
 			if (alpha_blending_enabled)
 			{
 				// Blending
-				const GSVector4i A = alpha_a == 0 ? sc : alpha_a == 1 ? dc0 : GSVector4i::zero();
-				const GSVector4i B = alpha_b == 0 ? sc : alpha_b == 1 ? dc0 : GSVector4i::zero();
-				const GSVector4i C = alpha_c == 2 ? GSVector4i(alpha_fix).xxxx().ps32()
-				                                  : (alpha_c == 0 ? sc : dc0).yyww()      // 0x00AA00BB00AA00BB00aa00bb00aa00bb
-				                                                             .srl32<16>() // 0x000000AA000000AA000000aa000000aa
-				                                                             .ps32()      // 0x00AA00AA00aa00aa00AA00AA00aa00aa
-				                                                             .xxyy();     // 0x00AA00AA00AA00AA00aa00aa00aa00aa
-				const GSVector4i D = alpha_d == 0 ? sc : alpha_d == 1 ? dc0 : GSVector4i::zero();
+				const GSVector4i A = alpha_a == 0 ? sc : alpha_a == 1 ? dc0 :
+				                                                        GSVector4i::zero();
+				const GSVector4i B = alpha_b == 0 ? sc : alpha_b == 1 ? dc0 :
+				                                                        GSVector4i::zero();
+				const GSVector4i C = alpha_c == 2 ? GSVector4i(alpha_fix).xxxx().ps32() : (alpha_c == 0 ? sc : dc0).yyww() // 0x00AA00BB00AA00BB00aa00bb00aa00bb
+				                                                                              .srl32<16>() // 0x000000AA000000AA000000aa000000aa
+				                                                                              .ps32() // 0x00AA00AA00aa00aa00AA00AA00aa00aa
+				                                                                              .xxyy(); // 0x00AA00AA00AA00AA00aa00aa00aa00aa
+				const GSVector4i D = alpha_d == 0 ? sc : alpha_d == 1 ? dc0 :
+				                                                        GSVector4i::zero();
 				dc = A.sub16(B).mul16l(C).sra16<7>().add16(D); // (((A - B) * C) >> 7) + D, must use sra16 due to signed 16 bit values.
 				// dc alpha channels (dc.u16[3], dc.u16[7]) dirty
 			}
 			else
+			{
 				dc = sc;
+			}
 
 			// No dithering
 
 			// Clamping
 			if (m_draw_env->COLCLAMP.CLAMP)
+			{
 				dc = dc.clamp8(); // clamp(dc, 0, 255)
+			}
 			else
+			{
 				dc = dc.sll16<8>().srl16<8>(); // Mask, lower 8 bits enabled per channel
+			}
 
 			// No Alpha Correction
 			pxAssert(m_context->FBA.FBA == 0);
@@ -2580,7 +2761,9 @@ void GSRendererHW::SwSpriteRender()
 
 			// Frame buffer mask
 			if (fb_mask_enabled)
+			{
 				dc = dc.blend(dc0, fb_mask);
+			}
 
 			// Store 2 pixel colors
 			dc = dc.pu16(GSVector4i::zero()); // 0x0000000000000000AABBGGRRaabbggrr
@@ -2595,50 +2778,75 @@ bool GSRendererHW::CanUseSwSpriteRender()
 {
 	const GSVector4i r = m_r;
 	if (r.x % 2 != 0 || r.y % 2 != 0)
+	{
 		return false; // Even offset.
+	}
 	const int w = r.width();
 	const int h = r.height();
 	if (w % 2 != 0 || h % 2 != 0)
+	{
 		return false; // Even size.
+	}
 	if (w > 64 || h > 64)
+	{
 		return false; // Small draw.
-	if (PRIM->PRIM != GS_SPRITE
-		&& ((PRIM->IIP && m_vt.m_eq.rgba != 0xffff)
-			|| (PRIM->TME && !PRIM->FST && m_vt.m_eq.q != 0x1)
-			|| m_vt.m_eq.z != 0x1)) // No rasterization
+	}
+	if (PRIM->PRIM != GS_SPRITE && ((PRIM->IIP && m_vt.m_eq.rgba != 0xffff) || (PRIM->TME && !PRIM->FST && m_vt.m_eq.q != 0x1) || m_vt.m_eq.z != 0x1)) // No rasterization
+	{
 		return false;
+	}
 	if (m_vt.m_primclass != GS_TRIANGLE_CLASS && m_vt.m_primclass != GS_SPRITE_CLASS) // Triangle or sprite class prims
+	{
 		return false;
+	}
 	if (PRIM->PRIM != GS_TRIANGLESTRIP && PRIM->PRIM != GS_SPRITE) // Triangle strip or sprite draw
+	{
 		return false;
+	}
 	if (m_vt.m_primclass == GS_TRIANGLE_CLASS && (PRIM->PRIM != GS_TRIANGLESTRIP || m_vertex->tail != 4)) // If triangle class, strip draw with 4 vertices (two prims, emulating single sprite prim)
+	{
 		return false;
+	}
 	// TODO If GS_TRIANGLESTRIP draw, check that the draw is axis aligned
 	if (m_vt.m_primclass == GS_SPRITE_CLASS && (PRIM->PRIM != GS_SPRITE || m_vertex->tail != 2)) // If sprite class, sprite draw with 2 vertices (one prim)
+	{
 		return false;
+	}
 	if (m_cached_ctx.DepthRead() || m_cached_ctx.DepthWrite()) // No depth handling
+	{
 		return false;
+	}
 	if (m_cached_ctx.FRAME.PSM != PSMCT32) // Frame buffer format is 32 bit color
+	{
 		return false;
+	}
 	if (PRIM->TME)
 	{
 		// Texture mapping enabled
 
 		if (m_cached_ctx.TEX0.PSM != PSMCT32) // Input texture format is 32 bit color
+		{
 			return false;
+		}
 		if (IsMipMapDraw()) // No mipmapping.
+		{
 			return false;
-		const int tw = 1 << m_cached_ctx.TEX0.TW;
-		const int th = 1 << m_cached_ctx.TEX0.TH;
+		}
+		const int tw = static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW});
+		const int th = static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH});
 		const float meas_tw = m_vt.m_max.t.x - m_vt.m_min.t.x;
 		const float meas_th = m_vt.m_max.t.y - m_vt.m_min.t.y;
 		if (abs(m_vt.m_min.t.x) > SSR_UV_TOLERANCE ||
 			abs(m_vt.m_min.t.y) > SSR_UV_TOLERANCE ||
 			abs(meas_tw - tw) > SSR_UV_TOLERANCE ||
 			abs(meas_th - th) > SSR_UV_TOLERANCE) // No UV wrapping.
+		{
 			return false;
+		}
 		if (abs(meas_tw - w) > SSR_UV_TOLERANCE || abs(meas_th - h) > SSR_UV_TOLERANCE) // No texture width or height mag/min.
+		{
 			return false;
+		}
 	}
 
 	// The draw call is a good candidate for using the SwSpriteRender to replace the GPU draw
@@ -2702,11 +2910,15 @@ void GSRendererHW::RoundSpriteOffset()
 
 #ifdef DEBUG_U
 		if (debug)
+		{
 			fprintf(stderr, "HW: GREP_BEFORE %d => %d\n", v[i].U, v[i + 1].U);
+		}
 #endif
 #ifdef DEBUG_V
 		if (debug)
+		{
 			fprintf(stderr, "HW: GREP_BEFORE %d => %d\n", v[i].V, v[i + 1].V);
+		}
 #endif
 
 #if 1
@@ -2766,11 +2978,15 @@ void GSRendererHW::RoundSpriteOffset()
 
 #ifdef DEBUG_U
 		if (debug)
+		{
 			fprintf(stderr, "HW: GREP_AFTER %d => %d\n\n", v[i].U, v[i + 1].U);
+		}
 #endif
 #ifdef DEBUG_V
 		if (debug)
+		{
 			fprintf(stderr, "HW: GREP_AFTER %d => %d\n\n", v[i].V, v[i + 1].V);
+		}
 #endif
 	}
 }
@@ -2797,9 +3013,11 @@ void GSRendererHW::Draw()
 
 	// Sometimes everything will get reset and it will draw a single black point in the top left corner,
 	// which can cause invalid targets to be created, so might as well skip it.
-	if (GSVector4i(m_vt.m_min.p.xyxy(m_vt.m_max.p)).eq(GSVector4i::zero()) && m_vt.m_eq.rgba == 0xffff && 
+	if (GSVector4i(m_vt.m_min.p.xyxy(m_vt.m_max.p)).eq(GSVector4i::zero()) && m_vt.m_eq.rgba == 0xffff &&
 		m_vt.m_max.c.rgba32() == 0 && m_draw_env->PRIM.PRIM == GS_POINTLIST && m_env.PRIM.PRIM != GS_POINTLIST)
+	{
 		return;
+	}
 
 	// Channel shuffles repeat lots of draws. Get out early if we can.
 	if (m_channel_shuffle)
@@ -2809,15 +3027,14 @@ void GSRendererHW::Draw()
 		// Tomb Raider: Underworld does similar, except with R, G, B in separate palettes, therefore
 		// we need to split on those too.
 		const bool is_hle_skip = m_conf.ps.urban_chaos_hle || m_conf.ps.tales_of_abyss_hle;
-		const u32 max_skip = ((m_channel_shuffle_finish || !m_channel_shuffle_width) ? std::max(m_context->FRAME.FBW, 1U) : m_channel_shuffle_width) << 5;
+		const u32 max_skip = ((m_channel_shuffle_finish || !m_channel_shuffle_width) ? std::max(m_context->FRAME.FBW, 1U) : m_channel_shuffle_width) << 5u;
 		const bool shuffle_detect = IsPossibleChannelShuffle() && m_last_channel_shuffle_fbmsk == m_context->FRAME.FBMSK &&
-		                            m_last_channel_shuffle_fbp <= m_context->FRAME.Block() && (m_last_channel_shuffle_fbp + max_skip) >= m_context->FRAME.Block() && 
-									m_last_channel_shuffle_end_block > m_context->FRAME.Block() && m_last_channel_shuffle_tbp <= m_context->TEX0.TBP0
-									&& (m_last_channel_shuffle_tbp + max_skip) >= m_context->TEX0.TBP0;
+		                            m_last_channel_shuffle_fbp <= m_context->FRAME.Block() && (m_last_channel_shuffle_fbp + max_skip) >= m_context->FRAME.Block() &&
+		                            m_last_channel_shuffle_end_block > m_context->FRAME.Block() && m_last_channel_shuffle_tbp <= m_context->TEX0.TBP0 && (m_last_channel_shuffle_tbp + max_skip) >= m_context->TEX0.TBP0;
 
 		const bool shuffle_detect_loose = IsPossibleChannelShuffle() && m_last_channel_shuffle_fbmsk == m_context->FRAME.FBMSK &&
-		                            m_last_channel_shuffle_fbp <= m_context->FRAME.Block() &&
-		                            m_last_channel_shuffle_end_block > m_context->FRAME.Block() && m_last_channel_shuffle_tbp <= m_context->TEX0.TBP0;
+		                                  m_last_channel_shuffle_fbp <= m_context->FRAME.Block() &&
+		                                  m_last_channel_shuffle_end_block > m_context->FRAME.Block() && m_last_channel_shuffle_tbp <= m_context->TEX0.TBP0;
 
 		m_channel_shuffle = !m_channel_shuffle_finish && ((!is_hle_skip && shuffle_detect) || (is_hle_skip && shuffle_detect_loose));
 
@@ -2847,11 +3064,11 @@ void GSRendererHW::Draw()
 				const int shuffle_height = (((num_skipped_channel_shuffle_draws + 1 + (std::max(1, (width / 64) - 1))) * 64) / width) * 32;
 				const int shuffle_width = std::min((num_skipped_channel_shuffle_draws + 1) * 64, static_cast<u32>(width));
 				GSVector4i valid_area = GSVector4i::loadh(GSVector2i(shuffle_width, shuffle_height));
-				const int offset = (((m_last_channel_shuffle_fbp + 0x20) - m_last_rt->m_TEX0.TBP0) >> 5) - (num_skipped_channel_shuffle_draws + 1);
+				const int offset = (((m_last_channel_shuffle_fbp + 0x20) - m_last_rt->m_TEX0.TBP0) >> 5u) - (num_skipped_channel_shuffle_draws + 1);
 
 				if (offset)
 				{
-					int vertical_offset = (offset / std::max(1U, m_channel_shuffle_width)) * 32;
+					const int vertical_offset = (offset / std::max(1U, m_channel_shuffle_width)) * 32;
 					valid_area.y += vertical_offset;
 					valid_area.w += vertical_offset;
 				}
@@ -2860,9 +3077,13 @@ void GSRendererHW::Draw()
 				{
 					m_conf.scissor.w = m_conf.scissor.y + shuffle_height * m_conf.cb_ps.ScaleFactor.z;
 					if (shuffle_width)
+					{
 						m_conf.scissor.z = m_conf.scissor.x + (shuffle_width * m_conf.cb_ps.ScaleFactor.z);
+					}
 					else
+					{
 						m_conf.scissor.z = std::min(m_conf.scissor.z, static_cast<int>((m_channel_shuffle_width * 64) * m_conf.cb_ps.ScaleFactor.z));
+					}
 				}
 
 				m_last_rt->UpdateValidity(valid_area);
@@ -2877,7 +3098,7 @@ void GSRendererHW::Draw()
 						{
 							const u64 frame = g_perfmon.GetFrame();
 
-							std::string s = GetDrawDumpPath("%05lld_f%05lld_rt1_%05x_(%05x)_%s.bmp", s_n - 1, frame, m_last_channel_shuffle_fbp, m_last_rt->m_TEX0.TBP0, GSUtil::GetPSMName(m_cached_ctx.FRAME.PSM));
+							const std::string s = GetDrawDumpPath("%05lld_f%05lld_rt1_%05x_(%05x)_%s.bmp", s_n - 1, frame, m_last_channel_shuffle_fbp, m_last_rt->m_TEX0.TBP0, GSUtil::GetPSMName(m_cached_ctx.FRAME.PSM));
 
 							m_last_rt->m_texture->Save(s);
 						}
@@ -2896,7 +3117,9 @@ void GSRendererHW::Draw()
 		}
 #ifdef ENABLE_OGL_DEBUG
 		if (num_skipped_channel_shuffle_draws > 0)
+		{
 			GL_CACHE("HW: Skipped %d channel shuffle draws ending at %lld", num_skipped_channel_shuffle_draws, s_n);
+		}
 #endif
 		num_skipped_channel_shuffle_draws = 0;
 	}
@@ -2920,7 +3143,7 @@ void GSRendererHW::Draw()
 
 	// First pass texture shuffle detection using context/vertices.
 	DetectTextureShuffle();
-	
+
 	// Ridge Racer V and Destruction Derby Arena have large ST coordinates in reflection map draws that cause
 	// speckled artifacts on cars. Detect and rewrite such vertices here.
 	if (GSConfig.UserHacks_RewriteLargeSTCoords)
@@ -2933,7 +3156,7 @@ void GSRendererHW::Draw()
 	// When the format is 24bit (Z or C), DATE ceases to function.
 	// It was believed that in 24bit mode all pixels pass because alpha doesn't exist
 	// however after testing this on a PS2 it turns out nothing passes, it ignores the draw.
-	if ((m_cached_ctx.FRAME.PSM & 0xF) == PSMCT24 && m_context->TEST.DATE)
+	if ((m_cached_ctx.FRAME.PSM & 0xFu) == PSMCT24 && m_context->TEST.DATE)
 	{
 		GL_CACHE("HW: DATE on a 24bit format, Frame PSM %x", m_context->FRAME.PSM);
 		return;
@@ -2943,7 +3166,7 @@ void GSRendererHW::Draw()
 	// Note: do it first so we know if frame/depth writes are masked
 	u32 fm = m_cached_ctx.FRAME.FBMSK;
 	u32 zm = (m_cached_ctx.ZBUF.ZMSK || m_cached_ctx.TEST.ZTE == 0 ||
-	             (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ZTST_NEVER && m_cached_ctx.TEST.AFAIL != AFAIL_ZB_ONLY)) ?
+				 (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ZTST_NEVER && m_cached_ctx.TEST.AFAIL != AFAIL_ZB_ONLY)) ?
 	             0xffffffffu :
 	             0;
 	const u32 fm_mask = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk;
@@ -2967,37 +3190,63 @@ void GSRendererHW::Draw()
 	if (IsCoverageAlphaFixedOne() && m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST > 1)
 	{
 		const float aref = static_cast<float>(m_cached_ctx.TEST.AREF);
-		const int old_ATST = m_cached_ctx.TEST.ATST;
+		const int old_ATST = static_cast<int>(m_cached_ctx.TEST.ATST);
 		m_cached_ctx.TEST.ATST = 0;
 
 		switch (old_ATST)
 		{
 			case ATST_LESS:
+			{
 				if (128.0f < aref)
+				{
 					m_cached_ctx.TEST.ATE = false;
+				}
 				break;
+			}
 			case ATST_LEQUAL:
+			{
 				if (128.0f <= aref)
+				{
 					m_cached_ctx.TEST.ATE = false;
+				}
 				break;
+			}
 			case ATST_EQUAL:
+			{
 				if (128.0f == aref)
+				{
 					m_cached_ctx.TEST.ATE = false;
+				}
 				break;
+			}
 			case ATST_GEQUAL:
+			{
 				if (128.0f >= aref)
+				{
 					m_cached_ctx.TEST.ATE = false;
+				}
 				break;
+			}
 			case ATST_GREATER:
+			{
 				if (128.0f > aref)
+				{
 					m_cached_ctx.TEST.ATE = false;
+				}
 				break;
+			}
 			case ATST_NOTEQUAL:
+			{
 				if (128.0f != aref)
+				{
 					m_cached_ctx.TEST.ATE = false;
+				}
 				break;
+			}
 			default:
+			{
 				break;
+			}
 		}
 	}
 
@@ -3020,7 +3269,9 @@ void GSRendererHW::Draw()
 	if (no_ds || all_depth_tests_pass)
 	{
 		if (m_cached_ctx.TEST.ZTST != ZTST_ALWAYS)
+		{
 			GL_CACHE("HW: Disabling Z tests because all tests will pass.");
+		}
 
 		m_cached_ctx.TEST.ZTST = ZTST_ALWAYS;
 	}
@@ -3041,7 +3292,7 @@ void GSRendererHW::Draw()
 		FRAME.TBW = m_conf.colclip_frame.FBW;
 		FRAME.PSM = m_conf.colclip_frame.PSM;
 
-		GSTextureCache::Target* old_rt = g_texture_cache->LookupDrawTarget(FRAME, GSVector2i(1, 1), GetTextureScaleFactor(), GSTextureCache::RenderTarget, true,
+		const GSTextureCache::Target* const old_rt = g_texture_cache->LookupDrawTarget(FRAME, GSVector2i(1, 1), GetTextureScaleFactor(), GSTextureCache::RenderTarget, true,
 			fm, false, true, true, GSVector4i(0, 0, 1, 1), true, false, false);
 
 		if (old_rt)
@@ -3059,7 +3310,9 @@ void GSRendererHW::Draw()
 			g_gs_device->SetColorClipTexture(nullptr);
 		}
 		else
+		{
 			DevCon.Warning("HW: Error resolving colclip texture for pre-draw resolve");
+		}
 	}
 
 	const bool draw_sprite_tex = PRIM->TME && (m_vt.m_primclass == GS_SPRITE_CLASS);
@@ -3106,8 +3359,12 @@ void GSRendererHW::Draw()
 	if (!GSConfig.UserHacks_DisableSafeFeatures && is_possible_mem_clear)
 	{
 		if (!DetectStripedDoubleClear(no_rt, no_ds))
+		{
 			if (!DetectDoubleHalfClear(no_rt, no_ds))
+			{
 				DetectRedundantBufferClear(no_rt, no_ds, fm_mask);
+			}
+		}
 	}
 
 	CalculatePrimitiveCoversWithoutGaps();
@@ -3120,7 +3377,7 @@ void GSRendererHW::Draw()
 
 	// This is a first pass, but it could be disabled further down.
 	bool tex_is_rt = (m_process_texture && m_cached_ctx.TEX0.TBP0 >= m_cached_ctx.FRAME.Block() &&
-		m_cached_ctx.TEX0.TBP0 < frame_end_bp);
+					  m_cached_ctx.TEX0.TBP0 < frame_end_bp);
 	bool preserve_rt_rgb = (!no_rt && (!IsDiscardingDstRGB() || not_writing_to_all || tex_is_rt));
 	bool preserve_rt_alpha =
 		(!no_rt && (!IsDiscardingDstAlpha() || not_writing_to_all ||
@@ -3148,7 +3405,9 @@ void GSRendererHW::Draw()
 			// e.g. NFSMW only writes the alpha channel, and needs the RGB preloaded.
 			force_preload |= preserve_rt_color;
 			if (preserve_rt_color)
+			{
 				GL_INS("HW: Forcing preload due to partial/blended CLUT draw");
+			}
 		}
 	}
 
@@ -3189,7 +3448,7 @@ void GSRendererHW::Draw()
 			return;
 		}
 
-		const int get_next_ctx = m_env.PRIM.CTXT;
+		const int get_next_ctx = static_cast<int>(m_env.PRIM.CTXT);
 		const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
 
 		// Try to fix large single-page-wide draws.
@@ -3216,22 +3475,22 @@ void GSRendererHW::Draw()
 
 		const u32 vert_index = (m_vt.m_primclass == GS_TRIANGLE_CLASS) ? 2 : 1;
 		u32 const_color = vtx_buff.buff[idx_buff.buff[vert_index]].RGBAQ.U32[0];
-		u32 fb_mask = m_cached_ctx.FRAME.FBMSK;
+		const u32 fb_mask = m_cached_ctx.FRAME.FBMSK;
 
 		// If we could just check the colour, it would be great, but Echo Night decided it's going to set the alpha and green to 128, for some reason, and actually be 32bit, so it ruined my day.
-		GSTextureCache::Target* rt_tgt = g_texture_cache->GetExactTarget(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, GSTextureCache::RenderTarget, m_cached_ctx.FRAME.Block() + 1);
-		const bool clear_16bit_likely = !(context->FRAME.PSM & 0x2) && ((rt_tgt && (rt_tgt->m_TEX0.PSM & 2)) || (!rt_tgt && ((static_cast<int>(context->FRAME.FBW) * 64) <= (PCRTCDisplays.GetResolution().x >> 1) || m_r.height() <= (PCRTCDisplays.GetResolution().y >> 1))));
+		const GSTextureCache::Target* rt_tgt = g_texture_cache->GetExactTarget(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, GSTextureCache::RenderTarget, m_cached_ctx.FRAME.Block() + 1);
+		const bool clear_16bit_likely = !(context->FRAME.PSM & 0x2u) && ((rt_tgt && (rt_tgt->m_TEX0.PSM & 2u)) || (!rt_tgt && ((static_cast<int>(context->FRAME.FBW) * 64) <= (PCRTCDisplays.GetResolution().x >> 1) || m_r.height() <= (PCRTCDisplays.GetResolution().y >> 1))));
 
 		rt_tgt = nullptr;
 
-		if (clear_16bit_likely && ((const_color != 0 && (const_color >> 16) == (const_color & 0xFFFF) && ((const_color >> 8) & 0xFF) != (const_color & 0xFF)) ||
-												(fb_mask != 0 && (fb_mask >> 16) == (fb_mask & 0xFFFF) && ((fb_mask >> 8) & 0xFF) != (fb_mask & 0xFF))))
+		if (clear_16bit_likely && ((const_color != 0 && (const_color >> 16u) == (const_color & 0xFFFFu) && ((const_color >> 8u) & 0xFFu) != (const_color & 0xFFu)) ||
+									  (fb_mask != 0 && (fb_mask >> 16u) == (fb_mask & 0xFFFFu) && ((fb_mask >> 8u) & 0xFFu) != (fb_mask & 0xFFu))))
 		{
 
 			GL_CACHE("Clear 16bit with 32bit %lld", s_n);
 
 			// May have already been resized through the split draw checks.
-			if (!(m_cached_ctx.FRAME.PSM & 2))
+			if (!(m_cached_ctx.FRAME.PSM & 2u))
 			{
 				if (next_ctx.FRAME.FBW == (m_cached_ctx.FRAME.FBW * 2))
 				{
@@ -3245,12 +3504,12 @@ void GSRendererHW::Draw()
 			}
 
 			// Convert colour and masks to 16bit and set a custom TEXA for this draw.
-			const_color = ((const_color & 0x1F) << 3) | ((const_color & 0x3E0) << 6) | ((const_color & 0x7C00) << 9) | ((const_color & 0x8000) << 16);
-			m_cached_ctx.FRAME.FBMSK = ((fb_mask & 0x1F) << 3) | ((fb_mask & 0x3E0) << 6) | ((fb_mask & 0x7C00) << 9) | ((fb_mask & 0x8000) << 16);
+			const_color = ((const_color & 0x1Fu) << 3u) | ((const_color & 0x3E0u) << 6u) | ((const_color & 0x7C00u) << 9u) | ((const_color & 0x8000u) << 16u);
+			m_cached_ctx.FRAME.FBMSK = ((fb_mask & 0x1Fu) << 3u) | ((fb_mask & 0x3E0u) << 6u) | ((fb_mask & 0x7C00u) << 9u) | ((fb_mask & 0x8000u) << 16u);
 			m_cached_ctx.TEXA.AEM = 0;
 			m_cached_ctx.TEXA.TA0 = 0;
 			m_cached_ctx.TEXA.TA1 = 128;
-			m_cached_ctx.FRAME.PSM = (m_cached_ctx.FRAME.PSM & 2) ? m_cached_ctx.FRAME.PSM : PSMCT16;
+			m_cached_ctx.FRAME.PSM = (m_cached_ctx.FRAME.PSM & 2u) ? m_cached_ctx.FRAME.PSM : PSMCT16;
 			vtx_buff.buff[idx_buff.buff[1]].RGBAQ.U32[0] = const_color;
 			ReplaceVerticesWithSprite(m_r, GSVector2i(m_r.width(), m_r.height()));
 		}
@@ -3273,7 +3532,9 @@ void GSRendererHW::Draw()
 
 			// This can get missed by the double half clear, but we can make sure we nuke everything inside if the Z is butted up against the FRAME.
 			if (!no_ds && (rt_end_bp + 1) == m_cached_ctx.ZBUF.Block() && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].trbpp == GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].trbpp)
+			{
 				rt_end_bp = ds_end_bp;
+			}
 
 			// If this is a partial clear of a larger buffer, we can't invalidate the target, since we'll be losing data
 			// which only existed on the GPU. Assume a BW change is a new target, though. Test case: Persona 3 shadows.
@@ -3334,7 +3595,7 @@ void GSRendererHW::Draw()
 		// So if the FBP or Z being cleared isn't getting used next frame, clear the actual GS memory.
 		if (!gs_mem_cleared)
 		{
-			const int get_next_ctx = m_env.PRIM.CTXT;
+			const int get_next_ctx = static_cast<int>(m_env.PRIM.CTXT);
 			const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
 			if ((!no_rt && next_ctx.FRAME.FBP != m_cached_ctx.FRAME.FBP) || (!no_ds && next_ctx.ZBUF.ZBP != m_cached_ctx.ZBUF.ZBP))
 			{
@@ -3379,7 +3640,7 @@ void GSRendererHW::Draw()
 		// Code from the SW renderer
 		if (IsMipMapActive())
 		{
-			const int interpolation = (context->TEX1.MMIN & 1) + 1; // 1: round, 2: tri
+			const int interpolation = static_cast<int>(context->TEX1.MMIN & 1u) + 1; // 1: round, 2: tri
 
 			int k = (m_context->TEX1.K + 8) >> 4;
 			int lcm = m_context->TEX1.LCM;
@@ -3422,9 +3683,13 @@ void GSRendererHW::Draw()
 					// The goal is to avoid 1 undrawn pixels around the edge which trigger the load of the big
 					// layer.
 					if (ceil(m_vt.m_lod.x) < m_vt.m_lod.y)
+					{
 						m_lod.x = std::max<int>(static_cast<int>(round(m_vt.m_lod.x + 0.0625 + 0.01)), 0);
+					}
 					else
+					{
 						m_lod.x = std::max<int>(static_cast<int>(round(m_vt.m_lod.x + 0.0625)), 0);
+					}
 #endif
 				}
 
@@ -3486,7 +3751,7 @@ void GSRendererHW::Draw()
 		GIFRegTEX0 FRAME_TEX0;
 		bool shuffle_target = false;
 		const u32 page_alignment = GSLocalMemory::IsPageAlignedMasked(m_cached_ctx.TEX0.PSM, m_r);
-		const bool page_aligned = (page_alignment & 0xF0F0) != 0; // Make sure Y is page aligned.
+		const bool page_aligned = (page_alignment & 0xF0F0u) != 0; // Make sure Y is page aligned.
 		if (!no_rt && page_aligned && m_cached_ctx.ZBUF.ZMSK && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16 && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp <= 16 &&
 			(m_vt.m_primclass == GS_SPRITE_CLASS || (m_vt.m_primclass == GS_TRIANGLE_CLASS && (idx_buff.tail % 6) == 0 && TrianglesAreQuads(true) && idx_buff.tail > 6)))
 		{
@@ -3498,8 +3763,8 @@ void GSRendererHW::Draw()
 
 				const int first_x = std::clamp((static_cast<int>(((v[0].XYZ.X - m_context->XYOFFSET.OFX) + 8))) >> 4, 0, 2048);
 				const bool offset_last = PRIM->FST ? (v[1].U > v[0].U) : ((v[1].ST.S / v[1].RGBAQ.Q) > (v[0].ST.S / v[1].RGBAQ.Q));
-				const int first_u = PRIM->FST ? ((v[0].U + (offset_last ? 0 : 9)) >> 4) : std::clamp(static_cast<int>(((1 << m_cached_ctx.TEX0.TW) * (v[0].ST.S / v[1].RGBAQ.Q)) + (offset_last ? 0.0f : 0.6f)), 0, 2048);
-				const int second_u = PRIM->FST ? ((v[1].U + (offset_last ? 9 : 0)) >> 4) : std::clamp(static_cast<int>(((1 << m_cached_ctx.TEX0.TW) * (v[1].ST.S / v[1].RGBAQ.Q)) + (offset_last ? 0.6f : 0.0f)), 0, 2048);
+				const int first_u = PRIM->FST ? ((v[0].U + (offset_last ? 0 : 9)) >> 4) : std::clamp(static_cast<int>(((static_cast<float>(1u << u32{m_cached_ctx.TEX0.TW})) * (v[0].ST.S / v[1].RGBAQ.Q)) + (offset_last ? 0.0f : 0.6f)), 0, 2048);
+				const int second_u = PRIM->FST ? ((v[1].U + (offset_last ? 9 : 0)) >> 4) : std::clamp(static_cast<int>(((static_cast<float>(1u << u32{m_cached_ctx.TEX0.TW})) * (v[1].ST.S / v[1].RGBAQ.Q)) + (offset_last ? 0.6f : 0.0f)), 0, 2048);
 				// offset coordinates swap around RG/BA. (Ace Combat)
 				const u32 minv = m_cached_ctx.CLAMP.MINV;
 				const u32 minu = m_cached_ctx.CLAMP.MINU;
@@ -3548,12 +3813,16 @@ void GSRendererHW::Draw()
 					FRAME_TEX0.TBW = m_cached_ctx.FRAME.FBW;
 					FRAME_TEX0.PSM = m_cached_ctx.FRAME.PSM;
 
-					GSTextureCache::Target* tgt = g_texture_cache->FindOverlappingTarget(FRAME_TEX0.TBP0, GSLocalMemory::GetEndBlockAddress(FRAME_TEX0.TBP0, FRAME_TEX0.TBW, FRAME_TEX0.PSM, m_r));
+					const GSTextureCache::Target* tgt = g_texture_cache->FindOverlappingTarget(FRAME_TEX0.TBP0, GSLocalMemory::GetEndBlockAddress(FRAME_TEX0.TBP0, FRAME_TEX0.TBW, FRAME_TEX0.PSM, m_r));
 
 					if (tgt)
+					{
 						shuffle_target = tgt->m_32_bits_fmt;
+					}
 					else
+					{
 						shuffle_target = shuffle_channel_reads;
+					}
 
 					tgt = nullptr;
 				}
@@ -3564,12 +3833,12 @@ void GSRendererHW::Draw()
 		const u32 channel_shuffle_targets = is_possible_channel_shuffle ? EmulateChannelShuffle(nullptr, true) : ChannelFetch_NONE;
 		const bool need_aem_color = GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp <= 24 && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pal == 0 && ((NeedsBlending() && m_context->ALPHA.C == 0) || IsDiscardingDstAlpha()) && m_cached_ctx.TEXA.AEM;
 		const u32 color_mask = (m_vt.m_max.c > GSVector4i::zero()).mask();
-		const bool texture_function_color = m_cached_ctx.TEX0.TFX == TFX_DECAL || (color_mask & 0xFFF) || (m_cached_ctx.TEX0.TFX > TFX_DECAL && (color_mask & 0xF000));
-		const bool texture_function_alpha = m_cached_ctx.TEX0.TFX != TFX_MODULATE || (color_mask & 0xF000);
-		const bool color_used = (is_possible_channel_shuffle && channel_shuffle_targets != ChannelFetch_ALPHA) || (!is_possible_channel_shuffle && ((texture_function_color && (!PRIM->ABE || (NeedsBlending() && IsUsingCsInBlend())) && ((m_cached_ctx.FRAME.FBMSK & (fm_mask & 0x00FFFFFF)) != (fm_mask & 0x00FFFFFF))) || need_aem_color));
+		const bool texture_function_color = m_cached_ctx.TEX0.TFX == TFX_DECAL || (color_mask & 0xFFFu) || (m_cached_ctx.TEX0.TFX > TFX_DECAL && (color_mask & 0xF000u));
+		const bool texture_function_alpha = m_cached_ctx.TEX0.TFX != TFX_MODULATE || (color_mask & 0xF000u);
+		const bool color_used = (is_possible_channel_shuffle && channel_shuffle_targets != ChannelFetch_ALPHA) || (!is_possible_channel_shuffle && ((texture_function_color && (!PRIM->ABE || (NeedsBlending() && IsUsingCsInBlend())) && ((m_cached_ctx.FRAME.FBMSK & (fm_mask & 0x00FFFFFFu)) != (fm_mask & 0x00FFFFFFu))) || need_aem_color));
 		const bool alpha_used = (is_possible_channel_shuffle && channel_shuffle_targets == ChannelFetch_ALPHA) || (!is_possible_channel_shuffle && (m_context->TEX0.TCC && texture_function_alpha) && ((NeedsBlending() && IsUsingAsInBlend()) || (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST > ATST_ALWAYS) || (m_cached_ctx.FRAME.FBMSK & (fm_mask & 0xFF000000)) != (fm_mask & 0xFF000000)));
-		const bool req_color = (GSUtil::GetChannelMask(m_context->TEX0.PSM) & 0x7) && color_used;
-		const bool req_alpha = (GSUtil::GetChannelMask(m_context->TEX0.PSM) == 0x8 && (color_used || alpha_used)) || ((GSUtil::GetChannelMask(m_context->TEX0.PSM) & 0x8) && alpha_used);
+		const bool req_color = (GSUtil::GetChannelMask(m_context->TEX0.PSM) & 0x7u) && color_used;
+		const bool req_alpha = (GSUtil::GetChannelMask(m_context->TEX0.PSM) == 0x8 && (color_used || alpha_used)) || ((GSUtil::GetChannelMask(m_context->TEX0.PSM) & 0x8u) && alpha_used);
 
 		// TODO: Be able to send an alpha of 1.0 (blended with vertex alpha maybe?) so we can avoid sending the texture, since we don't always need it.
 		// Example games: Evolution Snowboarding, Final Fantasy Dirge of Cerberus, Red Dead Revolver, Stuntman, Tony Hawk's Underground 2, Ultimate Spider-Man.
@@ -3580,9 +3849,7 @@ void GSRendererHW::Draw()
 		}
 		else
 		{
-			src = tex_psm.depth ? g_texture_cache->LookupDepthSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha)
-			                    : g_texture_cache->LookupSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, (GSConfig.HWMipmap || GSConfig.TriFilter == TriFiltering::Forced) ? &hash_lod_range : nullptr,
-			                         possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha);
+			src = tex_psm.depth ? g_texture_cache->LookupDepthSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha) : g_texture_cache->LookupSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, (GSConfig.HWMipmap || GSConfig.TriFilter == TriFiltering::Forced) ? &hash_lod_range : nullptr, possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha);
 
 			if (!src) [[unlikely]]
 			{
@@ -3596,16 +3863,18 @@ void GSRendererHW::Draw()
 			const u32 draw_end = GSLocalMemory::GetEndBlockAddress(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r) + 1;
 			const u32 draw_start = GSLocalMemory::GetStartBlockAddress(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
 			draw_uses_target = src->m_from_target && ((src->m_from_target_TEX0.TBP0 <= draw_start && src->m_from_target->UnwrappedEndBlock() > m_cached_ctx.FRAME.Block()) ||
-			                                          (m_cached_ctx.FRAME.Block() < src->m_from_target_TEX0.TBP0 && draw_end > src->m_from_target_TEX0.TBP0));
+														 (m_cached_ctx.FRAME.Block() < src->m_from_target_TEX0.TBP0 && draw_end > src->m_from_target_TEX0.TBP0));
 
 			if (possible_shuffle && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp != 16)
+			{
 				possible_shuffle &= draw_uses_target;
+			}
 
 			const bool shuffle_source = possible_shuffle && src && ((src->m_from_target != nullptr && GSLocalMemory::m_psm[src->m_from_target->m_TEX0.PSM].bpp != 16) || m_skip);
 
 			if (!shuffle_source && possible_shuffle)
 			{
-				const bool is_16bit_copy = m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block() && shuffle_target && IsOpaque() && !(context->TEX1.MMIN & 1) && !src->m_32_bits_fmt && m_cached_ctx.FRAME.FBMSK;
+				const bool is_16bit_copy = m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block() && shuffle_target && IsOpaque() && !(context->TEX1.MMIN & 1u) && !src->m_32_bits_fmt && m_cached_ctx.FRAME.FBMSK;
 				possible_shuffle &= is_16bit_copy || (m_cached_ctx.TEX0.TBP0 == m_cached_ctx.FRAME.Block() && shuffle_target);
 			}
 			// We don't know the alpha range of direct sources when we first tried to optimize the alpha test.
@@ -3619,9 +3888,9 @@ void GSRendererHW::Draw()
 
 				u32 new_fm = m_context->FRAME.FBMSK;
 				u32 new_zm = (m_cached_ctx.ZBUF.ZMSK || m_cached_ctx.TEST.ZTE == 0 ||
-				             (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ZTST_NEVER && m_cached_ctx.TEST.AFAIL != AFAIL_ZB_ONLY)) ?
-				             0xffffffffu :
-				             0;
+								 (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ZTST_NEVER && m_cached_ctx.TEST.AFAIL != AFAIL_ZB_ONLY)) ?
+				                 0xffffffffu :
+				                 0;
 				if (m_cached_ctx.TEST.ATE && GSRenderer::TryAlphaTest(new_fm, new_zm))
 				{
 					m_cached_ctx.TEST.ATE = false;
@@ -3693,14 +3962,15 @@ void GSRendererHW::Draw()
 				}
 			}
 			else
+			{
 				m_downscale_source = ((GSConfig.UserHacks_NativeScaling != GSNativeScaling::Aggressive && GSConfig.UserHacks_NativeScaling != GSNativeScaling::AggressiveUpscaled) || !src->m_from_target) ? false : src->m_from_target->GetScale() > 1.0f; // Bad for GTA + Full Spectrum Warrior, good for Sacred Blaze + Parappa.
+			}
 		}
 		else
 		{
 			// if it's directly copying keep the scale - Ratchet and clank hits this, stops edge garbage happening.
 			// Keep it to small targets of 256 or lower.
-			if (scale_draw == -1 && src && (!src->m_from_target || (src->m_from_target && src->m_from_target->m_downscaled)) && ((static_cast<int>(m_cached_ctx.FRAME.FBW * 64) <= (PCRTCDisplays.GetResolution().x >> 1) &&
-				(GSVector4i(m_vt.m_min.p).xyxy() == GSVector4i(m_vt.m_min.t).xyxy()).alltrue() && (GSVector4i(m_vt.m_max.p).xyxy() == GSVector4i(m_vt.m_max.t).xyxy()).alltrue()) || possible_shuffle))
+			if (scale_draw == -1 && src && (!src->m_from_target || (src->m_from_target && src->m_from_target->m_downscaled)) && ((static_cast<int>(m_cached_ctx.FRAME.FBW * 64) <= (PCRTCDisplays.GetResolution().x >> 1) && (GSVector4i(m_vt.m_min.p).xyxy() == GSVector4i(m_vt.m_min.t).xyxy()).alltrue() && (GSVector4i(m_vt.m_max.p).xyxy() == GSVector4i(m_vt.m_max.t).xyxy()).alltrue()) || possible_shuffle))
 			{
 				target_scale = src->m_from_target ? src->m_from_target->GetScale() : 1.0f;
 				scale_draw = 1;
@@ -3726,11 +3996,11 @@ void GSRendererHW::Draw()
 	if (!m_process_texture && tex_is_rt)
 	{
 		tex_is_rt = (m_process_texture && m_cached_ctx.TEX0.TBP0 >= m_cached_ctx.FRAME.Block() &&
-			m_cached_ctx.TEX0.TBP0 < frame_end_bp);
+					 m_cached_ctx.TEX0.TBP0 < frame_end_bp);
 		preserve_rt_rgb = (!no_rt && (!IsDiscardingDstRGB() || not_writing_to_all || tex_is_rt));
 		preserve_rt_alpha =
 			(!no_rt && (!IsDiscardingDstAlpha() || not_writing_to_all ||
-				(tex_is_rt && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp != 24)));
+						   (tex_is_rt && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp != 24)));
 		preserve_rt_color = preserve_rt_rgb || preserve_rt_alpha;
 	}
 
@@ -3775,11 +4045,12 @@ void GSRendererHW::Draw()
 			{
 				if (ds->m_alpha_max != 0)
 				{
-					const u32 max_z = (static_cast<u64>(ds->m_alpha_max + 1) << 24) - 1;
+					const u32 max_z = (static_cast<u64>(ds->m_alpha_max + 1) << 24u) - 1;
 
 					switch (m_cached_ctx.TEST.ZTST)
 					{
 						case ZTST_GEQUAL:
+						{
 							// Every Z value will pass
 							if (max_z <= m_vt.m_min.p.z)
 							{
@@ -3791,7 +4062,9 @@ void GSRendererHW::Draw()
 								}
 							}
 							break;
+						}
 						case ZTST_GREATER:
+						{
 							// Every Z value will pass
 							if (max_z < m_vt.m_min.p.z)
 							{
@@ -3803,8 +4076,11 @@ void GSRendererHW::Draw()
 								}
 							}
 							break;
+						}
 						default:
+						{
 							break;
+						}
 					}
 				}
 			}
@@ -3821,6 +4097,7 @@ void GSRendererHW::Draw()
 
 			if (vertical_offset < 0)
 			{
+				const u32 previous_base_pointer = ds->m_TEX0.TBP0;
 				ds->m_TEX0.TBP0 = m_cached_ctx.ZBUF.Block();
 				GSVector2i new_size = ds->m_unscaled_size;
 				// Make sure to use the original format for the offset.
@@ -3830,7 +4107,12 @@ void GSRendererHW::Draw()
 				new_size.y += new_offset;
 
 				const GSVector4i new_drect = GSVector4i(0, new_offset * ds->m_scale, new_size.x * ds->m_scale, new_size.y * ds->m_scale);
-				ds->ResizeTexture(new_size.x, new_size.y, true, true, new_drect);
+				if (!ds->ResizeTexture(new_size.x, new_size.y, true, true, new_drect))
+				{
+					ds->m_TEX0.TBP0 = previous_base_pointer;
+					CleanupDraw(true);
+					return;
+				}
 
 				if (src && src->m_from_target && src->m_from_target == ds && src->m_target_direct)
 				{
@@ -3839,7 +4121,9 @@ void GSRendererHW::Draw()
 					// If we've moved it and the source is expecting to be inside this target, we need to update the region to point to it.
 					int max_region_y = src->m_region.GetMaxY() + new_offset;
 					if (max_region_y == new_offset)
+					{
 						max_region_y = new_size.y;
+					}
 
 					src->m_region.SetY(src->m_region.GetMinY() + new_offset, max_region_y);
 				}
@@ -3851,7 +4135,7 @@ void GSRendererHW::Draw()
 
 				g_texture_cache->CombineAlignedInsideTargets(ds, src);
 
-				if (ds->m_dirty.size())
+				if (!ds->m_dirty.empty())
 				{
 					for (int i = 0; i < static_cast<int>(ds->m_dirty.size()); i++)
 					{
@@ -3920,18 +4204,22 @@ void GSRendererHW::Draw()
 			}
 
 			// Don't resize if the BPP don't match.
-			GSVector2i new_size = GetValidSize(src, possible_shuffle);
+			const GSVector2i new_size = GetValidSize(src, possible_shuffle);
 			if (new_size.x > ds->m_unscaled_size.x || new_size.y > ds->m_unscaled_size.y)
 			{
-				const u32 new_width = std::max(new_size.x, ds->m_unscaled_size.x);
-				const u32 new_height = std::max(new_size.y, ds->m_unscaled_size.y);
+				const int new_width = std::max(new_size.x, ds->m_unscaled_size.x);
+				const int new_height = std::max(new_size.y, ds->m_unscaled_size.y);
 
 				//DevCon.Warning("HW: Resizing texture %d x %d draw %lld", ds->m_unscaled_size.x, new_height, s_n);
-				ds->ResizeTexture(new_width, new_height);
+				if (!ds->ResizeTexture(new_width, new_height))
+				{
+					CleanupDraw(true);
+					return;
+				}
 			}
 			else if ((IsPageCopy() || is_possible_mem_clear) && m_r.width() <= zbuf_psm.pgs.x && m_r.height() <= zbuf_psm.pgs.y)
 			{
-				const int get_next_ctx = m_env.PRIM.CTXT;
+				const int get_next_ctx = static_cast<int>(m_env.PRIM.CTXT);
 				const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
 				GSVector4i update_valid = GSVector4i::loadh(GSVector2i(horizontal_offset + GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].pgs.x, GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].pgs.y + vertical_offset));
 				ds->UpdateValidity(update_valid, true);
@@ -3954,9 +4242,9 @@ void GSRendererHW::Draw()
 	{
 		possible_shuffle |= draw_sprite_tex && m_process_texture && m_primitive_covers_without_gaps != NoGapsType::FullCover &&
 		                    (((src && src->m_target && src->m_from_target && src->m_from_target->m_32_bits_fmt) &&
-		                      (GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16 || draw_uses_target) &&
-		                      GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16) ||
-		                     IsPossibleChannelShuffle());
+								 (GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16 || draw_uses_target) &&
+								 GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16) ||
+								IsPossibleChannelShuffle());
 
 		const bool possible_horizontal_texture_shuffle = possible_shuffle && src && src->m_from_target && m_r.w <= src->m_from_target->m_valid.w && m_r.z > src->m_from_target->m_valid.z && m_cached_ctx.FRAME.FBW > src->m_from_target_TEX0.TBW;
 
@@ -3968,23 +4256,31 @@ void GSRendererHW::Draw()
 
 		// Don't clamp on shuffle, the height cache may troll us with the REAL height.
 		if (!possible_shuffle && m_split_texture_shuffle_pages == 0)
+		{
 			m_r = m_r.rintersect(t_size_rect);
+		}
 
 		GSVector4i lookup_rect = unclamped_draw_rect;
 		// Do the lookup with the real format on a shuffle, if possible.
-		if (possible_shuffle && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16 && GSLocalMemory ::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16)
+		if (possible_shuffle && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16 && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16)
 		{
 			// Creating a new target on a shuffle, possible temp buffer, but let's try to get the real format.
 			const int get_next_ctx = (m_state_flush_reason == CONTEXTCHANGE) ? m_env.PRIM.CTXT : m_backed_up_ctx;
 			const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
 
 			if (next_ctx.FRAME.Block() == FRAME_TEX0.TBP0 && next_ctx.FRAME.PSM != FRAME_TEX0.PSM)
+			{
 				FRAME_TEX0.PSM = next_ctx.FRAME.PSM;
+			}
 			// Be careful of the next draw being a channel shuffle!
 			else if (next_ctx.TEX0.TBP0 == FRAME_TEX0.TBP0 && next_ctx.TEX0.PSM != FRAME_TEX0.PSM && GSLocalMemory::m_psm[next_ctx.TEX0.PSM].trbpp >= 16)
+			{
 				FRAME_TEX0.PSM = next_ctx.TEX0.PSM;
+			}
 			else
+			{
 				FRAME_TEX0.PSM = PSMCT32; // Guess full color if no upcoming hint, it'll fix itself later.
+			}
 
 			// This is just for overlap detection, it doesn't matter which direction we do this in
 			if (GSLocalMemory::m_psm[FRAME_TEX0.PSM].bpp == 32 && src && src->m_from_target)
@@ -4036,7 +4332,7 @@ void GSRendererHW::Draw()
 				CleanupDraw(true);
 				return;
 			}
-			else if (IsPageCopy() && src->m_from_target && m_cached_ctx.TEX0.TBP0 >= src->m_from_target->m_TEX0.TBP0 && m_cached_ctx.FRAME.FBW < ((src->m_from_target->m_TEX0.TBW + 1) >> 1))
+			else if (IsPageCopy() && src->m_from_target && m_cached_ctx.TEX0.TBP0 >= src->m_from_target->m_TEX0.TBP0 && m_cached_ctx.FRAME.FBW < ((src->m_from_target->m_TEX0.TBW + 1u) >> 1u))
 			{
 				FRAME_TEX0.TBW = src->m_from_target->m_TEX0.TBW;
 			}
@@ -4046,14 +4342,16 @@ void GSRendererHW::Draw()
 				// If TEX0 == FBP, we're going to have a source left in the TC.
 				// That source will get used in the actual draw unsafely, so kick it out.
 				if (m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0)
+				{
 					g_texture_cache->InvalidateVideoMem(context->offset.fb, m_r, false);
+				}
 
 				CleanupDraw(true);
 				return;
 			}
 
 			rt = g_texture_cache->CreateTarget(FRAME_TEX0, t_size, GetValidSize(src, possible_shuffle), (GSConfig.UserHacks_NativeScaling != GSNativeScaling::Off && scale_draw < 0 && is_possible_mem_clear != ClearType::NormalClear) ? ((src && src->m_from_target) ? src->m_from_target->GetScale() : (ds ? ds->m_scale : 1.0f)) : target_scale,
-			                                   GSTextureCache::RenderTarget, true, fm, false, force_preload, preserve_rt_color || possible_shuffle, lookup_rect, src);
+				GSTextureCache::RenderTarget, true, fm, false, force_preload, preserve_rt_color || possible_shuffle, lookup_rect, src);
 
 			if (!rt) [[unlikely]]
 			{
@@ -4088,7 +4386,7 @@ void GSRendererHW::Draw()
 					src->m_alpha_minmax.first = rt->m_alpha_min;
 					src->m_alpha_minmax.second = rt->m_alpha_max;
 
-					const int target_width = std::max(FRAME_TEX0.TBW, 1U);
+					const int target_width = static_cast<int>(std::max(FRAME_TEX0.TBW, 1U));
 					const int page_offset = (src->m_TEX0.TBP0 - rt->m_TEX0.TBP0) >> 5;
 					const int vertical_page_offset = page_offset / target_width;
 					const int horizontal_page_offset = page_offset - (vertical_page_offset * target_width);
@@ -4099,7 +4397,9 @@ void GSRendererHW::Draw()
 						src->m_region.SetY(vertical_page_offset * GSLocalMemory::m_psm[rt->m_TEX0.PSM].pgs.y, height);
 					}
 					if (horizontal_page_offset)
+					{
 						src->m_region.SetX(horizontal_page_offset * GSLocalMemory::m_psm[rt->m_TEX0.PSM].pgs.x, target_width * GSLocalMemory::m_psm[rt->m_TEX0.PSM].pgs.x);
+					}
 
 					if (rt->m_dirty.empty())
 					{
@@ -4120,6 +4420,7 @@ void GSRendererHW::Draw()
 
 			if (vertical_offset < 0)
 			{
+				const u32 previous_base_pointer = rt->m_TEX0.TBP0;
 				rt->m_TEX0.TBP0 = m_cached_ctx.FRAME.Block();
 				GSVector2i new_size = rt->m_unscaled_size;
 				// Make sure to use the original format for the offset.
@@ -4129,7 +4430,12 @@ void GSRendererHW::Draw()
 				new_size.y += new_offset;
 
 				const GSVector4i new_drect = GSVector4i(0, new_offset * rt->m_scale, new_size.x * rt->m_scale, new_size.y * rt->m_scale);
-				rt->ResizeTexture(new_size.x, new_size.y, true, true, new_drect);
+				if (!rt->ResizeTexture(new_size.x, new_size.y, true, true, new_drect))
+				{
+					rt->m_TEX0.TBP0 = previous_base_pointer;
+					CleanupDraw(true);
+					return;
+				}
 
 				if (src && src->m_from_target && src->m_from_target == rt && src->m_target_direct)
 				{
@@ -4138,7 +4444,9 @@ void GSRendererHW::Draw()
 					// If we've moved it and the source is expecting to be inside this target, we need to update the region to point to it.
 					int max_region_y = src->m_region.GetMaxY() + new_offset;
 					if (max_region_y == new_offset)
+					{
 						max_region_y = new_size.y;
+					}
 
 					src->m_region.SetY(src->m_region.GetMinY() + new_offset, max_region_y);
 				}
@@ -4150,7 +4458,7 @@ void GSRendererHW::Draw()
 
 				g_texture_cache->CombineAlignedInsideTargets(rt, src);
 
-				if (rt->m_dirty.size())
+				if (!rt->m_dirty.empty())
 				{
 					for (int i = 0; i < static_cast<int>(rt->m_dirty.size()); i++)
 					{
@@ -4219,18 +4527,22 @@ void GSRendererHW::Draw()
 			}
 
 			// Don't resize if the BPP don't match.
-			GSVector2i new_size = GetValidSize(src, possible_shuffle);
+			const GSVector2i new_size = GetValidSize(src, possible_shuffle);
 			if (new_size.x > rt->m_unscaled_size.x || new_size.y > rt->m_unscaled_size.y)
 			{
-				const u32 new_width = std::max(new_size.x, rt->m_unscaled_size.x);
-				const u32 new_height = std::max(new_size.y, rt->m_unscaled_size.y);
+				const int new_width = std::max(new_size.x, rt->m_unscaled_size.x);
+				const int new_height = std::max(new_size.y, rt->m_unscaled_size.y);
 
 				//DevCon.Warning("HW: Resizing texture %d x %d draw %lld", rt->m_unscaled_size.x, new_height, s_n);
-				rt->ResizeTexture(new_width, new_height);
+				if (!rt->ResizeTexture(new_width, new_height))
+				{
+					CleanupDraw(true);
+					return;
+				}
 			}
 			else if ((IsPageCopy() || is_possible_mem_clear) && m_r.width() <= frame_psm.pgs.x && m_r.height() <= frame_psm.pgs.y)
 			{
-				const int get_next_ctx = m_env.PRIM.CTXT;
+				const int get_next_ctx = static_cast<int>(m_env.PRIM.CTXT);
 				const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
 				GSVector4i update_valid = GSVector4i::loadh(GSVector2i(horizontal_offset + GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs.x, GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs.y + vertical_offset));
 				rt->UpdateValidity(update_valid, true);
@@ -4302,9 +4614,9 @@ void GSRendererHW::Draw()
 			if (g_texture_cache->GetTemporaryZ() == nullptr && (m_cached_ctx.ZBUF.Block() - ds->m_TEX0.TBP0) != (m_cached_ctx.FRAME.Block() - rt->m_TEX0.TBP0))
 			{
 				ds->Update(); // We need to update any dirty bits of Z before the copy
-				
+
 				m_using_temp_z = true;
-				const int get_next_ctx = m_env.PRIM.CTXT;
+				const int get_next_ctx = static_cast<int>(m_env.PRIM.CTXT);
 				const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
 				const int vertical_page_offset = (rt_page_offset / std::max(static_cast<int>(rt->m_TEX0.TBW), 1));
 				const int vertical_offset = vertical_page_offset * frame_psm.pgs.y;
@@ -4321,7 +4633,7 @@ void GSRendererHW::Draw()
 
 				if (GSTexture* tex = g_gs_device->CreateDepthStencil(new_width, new_height, true))
 				{
-					GSVector4 sRect = GSVector4(static_cast<float>(z_horizontal_offset) / static_cast<float>(ds->m_unscaled_size.x), static_cast<float>(z_vertical_offset) / static_cast<float>(ds->m_unscaled_size.y), 1.0f , 1.0f);
+					GSVector4 sRect = GSVector4(static_cast<float>(z_horizontal_offset) / static_cast<float>(ds->m_unscaled_size.x), static_cast<float>(z_vertical_offset) / static_cast<float>(ds->m_unscaled_size.y), 1.0f, 1.0f);
 
 					const bool restricted_copy = !(((next_ctx.ZBUF.ZBP == m_context->ZBUF.ZBP && next_ctx.FRAME.FBP == m_context->FRAME.FBP)) && !(IsPossibleChannelShuffle() && src && (!src->m_from_target || EmulateChannelShuffle(src->m_from_target, true)) && !IsPageCopy()));
 
@@ -4366,8 +4678,14 @@ void GSRendererHW::Draw()
 		if (ds && ds->m_scale != target_scale)
 		{
 			const GSVector2i unscaled_size(ds->m_unscaled_size.x, ds->m_unscaled_size.y);
-			ds->m_scale = 1;
-			ds->ResizeTexture(ds->m_unscaled_size.x * target_scale, ds->m_unscaled_size.y * target_scale, true, true, GSVector4i::loadh(ds->m_unscaled_size * target_scale));
+			const float previous_scale = ds->m_scale;
+			ds->m_scale = 1.0f;
+			if (!ds->ResizeTexture(ds->m_unscaled_size.x * target_scale, ds->m_unscaled_size.y * target_scale, true, true, GSVector4i::loadh(ds->m_unscaled_size * target_scale)))
+			{
+				ds->m_scale = previous_scale;
+				CleanupDraw(true);
+				return;
+			}
 			// Slightly abusing the texture resize.
 			ds->m_scale = target_scale;
 			ds->m_unscaled_size = unscaled_size;
@@ -4385,7 +4703,9 @@ void GSRendererHW::Draw()
 			m_last_channel_shuffle_end_block = (rt->m_last_draw >= s_n) ? (GS_MAX_BLOCKS - 1) : (rt->m_end_block < rt->m_TEX0.TBP0 ? (rt->m_end_block + GS_MAX_BLOCKS) : rt->m_end_block);
 		}
 		else
+		{
 			m_last_channel_shuffle_end_block = 0xFFFF;
+		}
 	}
 
 	// Only run if DS was new and matched the framebuffer.
@@ -4421,11 +4741,12 @@ void GSRendererHW::Draw()
 			{
 				if (ds->m_alpha_max != 0)
 				{
-					const u32 max_z = (static_cast<u64>(ds->m_alpha_max + 1) << 24) - 1;
+					const u32 max_z = (static_cast<u64>(ds->m_alpha_max + 1) << 24u) - 1;
 
 					switch (m_cached_ctx.TEST.ZTST)
 					{
 						case ZTST_GEQUAL:
+						{
 							// Every Z value will pass
 							if (max_z <= m_vt.m_min.p.z)
 							{
@@ -4437,7 +4758,9 @@ void GSRendererHW::Draw()
 								}
 							}
 							break;
+						}
 						case ZTST_GREATER:
+						{
 							// Every Z value will pass
 							if (max_z < m_vt.m_min.p.z)
 							{
@@ -4449,8 +4772,11 @@ void GSRendererHW::Draw()
 								}
 							}
 							break;
+						}
 						default:
+						{
 							break;
+						}
 					}
 				}
 			}
@@ -4473,7 +4799,9 @@ void GSRendererHW::Draw()
 					// If TEX0 == FBP, we're going to have a source left in the TC.
 					// That source will get used in the actual draw unsafely, so kick it out.
 					if (m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0)
+					{
 						g_texture_cache->InvalidateVideoMem(context->offset.fb, m_r, false);
+					}
 
 					CleanupDraw(true);
 					return;
@@ -4503,16 +4831,24 @@ void GSRendererHW::Draw()
 				m_last_channel_shuffle_tbp = src->m_TEX0.TBP0;
 				// Urban Chaos goes from Z16 to C32, so let's just use the rt's original end block.
 				if (!src->m_from_target || GSLocalMemory::m_psm[src->m_from_target_TEX0.PSM].bpp != GSLocalMemory::m_psm[rt->m_TEX0.PSM].bpp)
+				{
 					m_last_channel_shuffle_end_block = rt->m_end_block;
+				}
 				else
+				{
 					m_last_channel_shuffle_end_block = (rt->m_TEX0.TBP0 + (src->m_from_target->m_end_block - src->m_from_target_TEX0.TBP0));
+				}
 
 				if (m_last_channel_shuffle_end_block < rt->m_TEX0.TBP0)
+				{
 					m_last_channel_shuffle_end_block += GS_MAX_BLOCKS;
+				}
 
 				// if the RT is bigger, then use that instead.
 				if (m_last_channel_shuffle_end_block < rt->m_end_block)
+				{
 					m_last_channel_shuffle_end_block = rt->m_end_block;
+				}
 			}
 		}
 		else
@@ -4538,8 +4874,8 @@ void GSRendererHW::Draw()
 		else if ((m_cached_ctx.CLAMP.WMT & 2) && !(tmm.uses_boundary & TextureMinMaxResult::USES_BOUNDARY_V))
 			m_cached_ctx.CLAMP.WMT = CLAMP_CLAMP;
 #endif
-		const int tw = 1 << TEX0.TW;
-		const int th = 1 << TEX0.TH;
+		const int tw = static_cast<int>(1u << u32{TEX0.TW});
+		const int th = static_cast<int>(1u << u64{TEX0.TH});
 		const bool is_shuffle = m_channel_shuffle || m_texture_shuffle;
 
 		// If m_src is from a target that isn't the same size as the texture, texture sample edge modes won't work quite the same way
@@ -4560,7 +4896,7 @@ void GSRendererHW::Draw()
 			else
 			{
 				m_cached_ctx.CLAMP.WMS = CLAMP_REGION_REPEAT;
-				m_cached_ctx.CLAMP.MINU = (1 << m_cached_ctx.TEX0.TW) - 1;
+				m_cached_ctx.CLAMP.MINU = (static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW})) - 1;
 				m_cached_ctx.CLAMP.MAXU = 0;
 			}
 		}
@@ -4573,7 +4909,7 @@ void GSRendererHW::Draw()
 			else
 			{
 				m_cached_ctx.CLAMP.WMT = CLAMP_REGION_REPEAT;
-				m_cached_ctx.CLAMP.MINV = (1 << m_cached_ctx.TEX0.TH) - 1;
+				m_cached_ctx.CLAMP.MINV = (static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH})) - 1;
 				m_cached_ctx.CLAMP.MAXV = 0;
 			}
 		}
@@ -4592,10 +4928,10 @@ void GSRendererHW::Draw()
 			{
 				const GIFRegTEX0 MIP_TEX0(GetTex0Layer(layer));
 
-				MIP_CLAMP.MINU >>= 1;
-				MIP_CLAMP.MINV >>= 1;
-				MIP_CLAMP.MAXU >>= 1;
-				MIP_CLAMP.MAXV >>= 1;
+				MIP_CLAMP.MINU >>= 1u;
+				MIP_CLAMP.MINV >>= 1u;
+				MIP_CLAMP.MAXU >>= 1u;
+				MIP_CLAMP.MAXV >>= 1u;
 
 				m_vt.m_min.t *= 0.5f;
 				m_vt.m_max.t *= 0.5f;
@@ -4625,7 +4961,9 @@ void GSRendererHW::Draw()
 
 	// Do the same for the depth target. Jackie Chan Adventures swaps from C32 to Z16 after a clear.
 	if (ds)
+	{
 		ds->m_32_bits_fmt = (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].bpp != 16);
+	}
 
 	// Deferred update of TEX0. We don't want to change it when we're doing a shuffle/clear, because it
 	// may increase the buffer width, or change PSM, which breaks P8 conversion amongst other things.
@@ -4675,15 +5013,19 @@ void GSRendererHW::Draw()
 		if (rt && ((!is_possible_mem_clear || blending_cd) || rt->m_TEX0.PSM != FRAME_TEX0.PSM) && !m_in_target_draw)
 		{
 			const u32 frame_mask = (m_cached_ctx.FRAME.FBMSK & frame_psm.fmsk);
-			valid_width_change = rt->m_TEX0.TBW != FRAME_TEX0.TBW && (frame_mask != (frame_psm.fmsk & 0x00FFFFFF) || rt->m_valid_rgb == false);
+			valid_width_change = rt->m_TEX0.TBW != FRAME_TEX0.TBW && (frame_mask != (frame_psm.fmsk & 0x00FFFFFFu) || rt->m_valid_rgb == false);
 			if (valid_width_change && !m_cached_ctx.ZBUF.ZMSK && (m_cached_ctx.FRAME.FBMSK & 0xFF000000))
 			{
 				// Alpha could be a font, and since the width is changing it's no longer valid.
 				// Be careful of downsize copies or other effects, checking Z MSK should hopefully be enough.. (Okami).
-				if (m_cached_ctx.FRAME.FBMSK & 0x0F000000)
+				if (m_cached_ctx.FRAME.FBMSK & 0x0F000000u)
+				{
 					rt->m_valid_alpha_low = false;
+				}
 				if (m_cached_ctx.FRAME.FBMSK & 0xF0000000)
+				{
 					rt->m_valid_alpha_high = false;
+				}
 			}
 			if (FRAME_TEX0.TBW != 1 || (m_r.width() > frame_psm.pgs.x || m_r.height() > frame_psm.pgs.y) || (scale_draw == 1 && !scaled_copy))
 			{
@@ -4728,7 +5070,9 @@ void GSRendererHW::Draw()
 				rt->RearrangeTarget(FRAME_TEX0.TBW, can_recycle);
 			}
 			else
+			{
 				rt->m_TEX0.TBW = FRAME_TEX0.TBW;
+			}
 		}
 
 		if (ds && (!is_possible_mem_clear || ds->m_TEX0.PSM != ZBUF_TEX0.PSM || (rt && ds->m_TEX0.TBW != rt->m_TEX0.TBW)) && !m_in_target_draw)
@@ -4776,13 +5120,19 @@ void GSRendererHW::Draw()
 				ds->RearrangeTarget(ZBUF_TEX0.TBW, can_recycle);
 			}
 			else
+			{
 				ds->m_TEX0.TBW = ZBUF_TEX0.TBW;
+			}
 		}
 
 		if (rt)
+		{
 			g_texture_cache->CombineAlignedInsideTargets(rt, src);
+		}
 		if (ds)
+		{
 			g_texture_cache->CombineAlignedInsideTargets(ds, src);
+		}
 	}
 	else if (!m_texture_shuffle)
 	{
@@ -4805,7 +5155,9 @@ void GSRendererHW::Draw()
 				rt->RearrangeTarget(((src && src->m_from_target && src->m_from_target->m_32_bits_fmt) ? src->m_from_target->m_TEX0.TBW : FRAME_TEX0.TBW), can_recycle);
 			}
 			else
+			{
 				rt->m_TEX0.TBW = update_fbw ? ((src && src->m_from_target && src->m_from_target->m_32_bits_fmt) ? src->m_from_target->m_TEX0.TBW : FRAME_TEX0.TBW) : std::max(rt->m_TEX0.TBW, FRAME_TEX0.TBW);
+			}
 
 			rt->m_TEX0.PSM = FRAME_TEX0.PSM;
 		}
@@ -4824,7 +5176,9 @@ void GSRendererHW::Draw()
 				ds->RearrangeTarget(ZBUF_TEX0.TBW, can_recycle);
 			}
 			else
+			{
 				ds->m_TEX0.TBW = std::max(ds->m_TEX0.TBW, ZBUF_TEX0.TBW);
+			}
 
 			ds->m_TEX0.PSM = ZBUF_TEX0.PSM;
 		}
@@ -4843,20 +5197,26 @@ void GSRendererHW::Draw()
 					ds->RearrangeTarget(ZBUF_TEX0.TBW);
 				}
 				else
+				{
 					ds->m_TEX0.TBW = ZBUF_TEX0.TBW;
+				}
 			}
 		}
 	}
 
 	// Figure out which channels we're writing.
 	if (rt)
+	{
 		rt->UpdateValidChannels(rt->m_TEX0.PSM, m_texture_shuffle ? GetEffectiveTextureShuffleFbmsk() : fm);
+	}
 	if (ds)
+	{
 		ds->UpdateValidChannels(ZBUF_TEX0.PSM, zm);
+	}
 
 	const GSVector2i resolution = PCRTCDisplays.GetResolution();
-	GSTextureCache::Target* old_rt = nullptr;
-	GSTextureCache::Target* old_ds = nullptr;
+	const GSTextureCache::Target* old_rt = nullptr;
+	const GSTextureCache::Target* old_ds = nullptr;
 
 	// If the draw is dated, we're going to expand in to black, so it's just a pointless rescale which will mess up our valid rects and end blocks.
 	if (!(m_cached_ctx.TEST.DATE && m_cached_ctx.TEST.DATM))
@@ -4864,7 +5224,7 @@ void GSRendererHW::Draw()
 		GSVector2i new_size = t_size;
 		GSVector4i update_rect = m_r;
 		const GIFRegTEX0& draw_TEX0 = rt ? rt->m_TEX0 : ds->m_TEX0;
-		const int buffer_width = std::max(draw_TEX0.TBW, 1U) * 64;
+		const int buffer_width = static_cast<int>(std::max(draw_TEX0.TBW, 1U) * 64);
 		// We need to adjust the size if it's a texture shuffle as we could end up making the RT twice the size.
 		if (src && m_texture_shuffle && !m_texture_shuffle.real_16_bit_source)
 		{
@@ -4917,14 +5277,14 @@ void GSRendererHW::Draw()
 
 		// We still need to make sure the dimensions of the targets match.
 		// Limit new size to 2048, the GS can't address more than this so may avoid some bugs/crashes.
-		GSVector2i ds_size = m_using_temp_z ? GSVector2i(g_texture_cache->GetTemporaryZ()->GetSize() / ds->m_scale) : (ds ? ds->m_unscaled_size : GSVector2i(0,0));
+		const GSVector2i ds_size = m_using_temp_z ? GSVector2i(g_texture_cache->GetTemporaryZ()->GetSize() / ds->m_scale) : (ds ? ds->m_unscaled_size : GSVector2i(0, 0));
 		// This is an artificial limit, however when we're rearranging pages, the amount of data can go over 2048, we need to let it remember that information.
 		const int size_max = GSConfig.UserHacks_TargetPageRearranging ? 999999 : 2048;
 		const int new_w = std::min(size_max, std::max(new_size.x, std::max(rt ? rt->m_unscaled_size.x : 0, ds ? ds_size.x : 0)));
 		const int new_h = std::min(size_max, std::max(new_size.y, std::max(rt ? rt->m_unscaled_size.y : 0, ds ? ds_size.y : 0)));
 
 		const bool full_cover_clear = is_possible_mem_clear && GSLocalMemory::IsPageAligned(m_cached_ctx.FRAME.PSM, m_r) && m_r.x == 0 && m_r.y == 0 && !preserve_rt_rgb &&
-									  !IsPageCopy() && m_r.width() == (m_cached_ctx.FRAME.FBW * 64);
+		                              !IsPageCopy() && m_r.width() == (m_cached_ctx.FRAME.FBW * 64);
 
 		if (rt)
 		{
@@ -4935,7 +5295,9 @@ void GSRendererHW::Draw()
 			bool merge_targets = false;
 			pxAssert(rt->GetScale() == target_scale);
 			if (rt->GetUnscaledWidth() != new_w || rt->GetUnscaledHeight() != new_h)
+			{
 				GL_INS("HW: Resize RT from %dx%d to %dx%d", rt->GetUnscaledWidth(), rt->GetUnscaledHeight(), new_w, new_h);
+			}
 
 			// May not be needed/could cause problems with garbage loaded from GS memory
 			/*if (preserve_rt_color)
@@ -4957,15 +5319,21 @@ void GSRendererHW::Draw()
 			}*/
 
 			if ((new_w > rt->m_unscaled_size.x || new_h > rt->m_unscaled_size.y || !m_r.rintersect(rt->m_valid).eq(m_r)) && GSConfig.UserHacks_TextureInsideRt >= GSTextureInRtMode::InsideTargets)
+			{
 				merge_targets = true;
+			}
 
-			rt->ResizeTexture(new_w, new_h);
+			if (!rt->ResizeTexture(new_w, new_h))
+			{
+				CleanupDraw(true);
+				return;
+			}
 
 			if (!m_texture_shuffle && !m_channel_shuffle)
 			{
 				// if the height cache gave a different size to our final size, we need to check if it needs preloading.
 				// Pirates - Legend of the Black Kat starts a draw of 416, but Z is 448 and it preloads the background.
-				if (rt->m_drawn_since_read.rempty() && rt->m_dirty.size() > 0 && new_height && (preserve_rt_color || preserve_rt_alpha))
+				if (rt->m_drawn_since_read.rempty() && !rt->m_dirty.empty() && new_height && (preserve_rt_color || preserve_rt_alpha))
 				{
 					RGBAMask mask;
 					mask._u32 = preserve_rt_color ? 0x7 : 0;
@@ -4984,7 +5352,9 @@ void GSRendererHW::Draw()
 			if (rt_update && !can_update_size)
 			{
 				if (src && src->m_from_target)
+				{
 					update_rect = update_rect.rintersect(src->m_from_target->m_valid);
+				}
 
 				update_rect = update_rect.rintersect(GSVector4i::loadh(GSVector2i(new_w, new_h)));
 			}
@@ -4996,7 +5366,9 @@ void GSRendererHW::Draw()
 			rt->UpdateDrawn(update_rect, !frame_masked && (rt_update || (m_r.w <= (resolution.y * 2) && !m_texture_shuffle)));
 
 			if (merge_targets)
+			{
 				g_texture_cache->CombineAlignedInsideTargets(rt, src);
+			}
 			// Probably changing to double buffering, so invalidate any old target that was next to it.
 			// This resolves an issue where the PCRTC will find the old target in FMV's causing flashing.
 			// Grandia Xtreme, Onimusha Warlord.
@@ -5029,9 +5401,15 @@ void GSRendererHW::Draw()
 
 			pxAssert(ds->GetScale() == target_scale);
 			if (ds->GetUnscaledWidth() != new_w || ds->GetUnscaledHeight() != new_h)
+			{
 				GL_INS("HW: Resize DS from %dx%d to %dx%d", ds->GetUnscaledWidth(), ds->GetUnscaledHeight(), new_w, new_h);
+			}
 
-			ds->ResizeTexture(new_w, new_h);
+			if (!ds->ResizeTexture(new_w, new_h))
+			{
+				CleanupDraw(true);
+				return;
+			}
 
 
 			if (m_using_temp_z)
@@ -5041,14 +5419,16 @@ void GSRendererHW::Draw()
 
 				if (z_width != new_w || z_height != new_h)
 				{
-					if (GSTexture* tex = g_gs_device->CreateDepthStencil(new_w * ds->m_scale, new_h * ds->m_scale, true))
+					GSTexture* const tex = g_gs_device->CreateDepthStencil(new_w * ds->m_scale, new_h * ds->m_scale, true);
+					if (!tex)
 					{
-						g_gs_device->StretchRectAuto(g_texture_cache->GetTemporaryZ(), tex, Nearest);
-						g_texture_cache->InvalidateTemporaryZ();
-						g_texture_cache->SetTemporaryZ(tex);
-					}
-					else
 						DevCon.Warning("HW: Temporary depth buffer creation failed.");
+						CleanupDraw(true);
+						return;
+					}
+					g_gs_device->StretchRectAuto(g_texture_cache->GetTemporaryZ(), tex, Nearest);
+					g_texture_cache->InvalidateTemporaryZ();
+					g_texture_cache->SetTemporaryZ(tex);
 				}
 			}
 			const bool z_masked = m_cached_ctx.ZBUF.ZMSK;
@@ -5072,7 +5452,7 @@ void GSRendererHW::Draw()
 				const int z_vertical_offset = ((static_cast<int>(m_cached_ctx.ZBUF.Block() - ds->m_TEX0.TBP0) / 32) / std::max(static_cast<int>(ds->m_TEX0.TBW), 1)) * z_psm.pgs.y;
 				const int z_horizontal_offset = ((static_cast<int>(m_cached_ctx.ZBUF.Block() - ds->m_TEX0.TBP0) / 32) % std::max(rt->m_TEX0.TBW, 1U)) * z_psm.pgs.x;
 				const int horizontal_offset = ((static_cast<int>(m_cached_ctx.FRAME.Block() - rt->m_TEX0.TBP0) / 32) % std::max(static_cast<int>(rt->m_TEX0.TBW), 1)) * frame_psm.pgs.x;
-				
+
 				const GSVector4i ds_rect = m_r - GSVector4i(horizontal_offset - z_horizontal_offset, vertical_offset - z_vertical_offset).xyxy();
 				ds->UpdateValidity(ds_rect, z_update && (can_update_size || (ds_rect.w <= (resolution.y * 2) && !m_texture_shuffle)));
 				ds->UpdateDrawn(ds_rect, z_update && (can_update_size || (ds_rect.w <= (resolution.y * 2) && !m_texture_shuffle)));
@@ -5109,9 +5489,21 @@ void GSRendererHW::Draw()
 		const int new_w = std::max(rt ? rt->m_unscaled_size.x : 0, ds ? ds->m_unscaled_size.x : 0);
 		const int new_h = std::max(rt ? rt->m_unscaled_size.y : 0, ds ? ds->m_unscaled_size.y : 0);
 		if (rt)
-			rt->ResizeTexture(new_w, new_h);
+		{
+			if (!rt->ResizeTexture(new_w, new_h))
+			{
+				CleanupDraw(true);
+				return;
+			}
+		}
 		if (ds)
-			ds->ResizeTexture(new_w, new_h);
+		{
+			if (!ds->ResizeTexture(new_w, new_h))
+			{
+				CleanupDraw(true);
+				return;
+			}
+		}
 	}
 
 	// Hitman Contracts double duties the framebuffer it's messing with and swaps between 16bit and 32bit data, so if it's grabbed the 32bit target, we need to resize it.
@@ -5122,13 +5514,21 @@ void GSRendererHW::Draw()
 			GSVector2i new_size = src->m_from_target->m_unscaled_size;
 
 			if (GSLocalMemory::m_psm[src->m_from_target->m_TEX0.PSM].bpp == 32)
+			{
 				new_size.y *= 2;
+			}
 			else
+			{
 				new_size.y /= 2;
+			}
 
 			const GSVector4i dRect = GSVector4i(GSVector4(GSVector4i(0, 0, new_size.x, new_size.y)) * rt->m_scale);
 			const GSVector2i old_unscaled = rt->m_unscaled_size;
-			rt->ResizeTexture(new_size.x, new_size.y, false, true, dRect, true);
+			if (!rt->ResizeTexture(new_size.x, new_size.y, false, true, dRect, true))
+			{
+				CleanupDraw(true);
+				return;
+			}
 
 			if (GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp >= 16)
 			{
@@ -5145,26 +5545,34 @@ void GSRendererHW::Draw()
 	}
 	bool skip_draw = false;
 	if (!GSConfig.UserHacks_DisableSafeFeatures && is_possible_mem_clear)
+	{
 		skip_draw = TryTargetClear(rt, ds, preserve_rt_color, preserve_depth);
+	}
 
 	if (rt)
 	{
 		// Always update the preloaded data (marks s_n to last draw or newer)
 		if (rt->m_last_draw >= s_n || m_texture_shuffle || m_channel_shuffle || (!rt->m_dirty.empty() && !rt->m_dirty.GetTotalRect(rt->m_TEX0, rt->m_unscaled_size).rintersect(m_r).rempty()))
 		{
-			const u32 alpha = m_cached_ctx.FRAME.FBMSK >> 24;
-			const u32 alpha_mask = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk >> 24;
-			rt->Update(m_texture_shuffle || (alpha != 0 && (alpha & alpha_mask) != alpha_mask) || (!alpha && (GetAlphaMinMax().max | (m_context->FBA.FBA << 7)) > 128));
+			const u32 alpha = m_cached_ctx.FRAME.FBMSK >> 24u;
+			const u32 alpha_mask = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk >> 24u;
+			rt->Update(m_texture_shuffle || (alpha != 0 && (alpha & alpha_mask) != alpha_mask) || (!alpha && (GetAlphaMinMax().max | (m_context->FBA.FBA << 7u)) > 128));
 		}
 		else
+		{
 			rt->m_age = 0;
+		}
 	}
 	if (ds)
 	{
 		if (ds->m_last_draw >= s_n || m_texture_shuffle || m_channel_shuffle || (!ds->m_dirty.empty() && !ds->m_dirty.GetTotalRect(ds->m_TEX0, ds->m_unscaled_size).rintersect(m_r).rempty()))
+		{
 			ds->Update();
+		}
 		else
+		{
 			ds->m_age = 0;
+		}
 	}
 
 	if (src && src->m_shared_texture && src->m_texture != src->m_from_target->m_texture)
@@ -5202,7 +5610,9 @@ void GSRendererHW::Draw()
 			s = GetDrawDumpPath("%05lld_f%05lld_rt0_%05x_(%05x)_%s.bmp", s_n, frame, m_cached_ctx.FRAME.Block(), rt->m_TEX0.TBP0, GSUtil::GetPSMName(m_cached_ctx.FRAME.PSM));
 
 			if (rt->m_texture)
+			{
 				rt->m_texture->Save(s);
+			}
 		}
 
 		if (ds && GSConfig.SaveDepth)
@@ -5210,13 +5620,17 @@ void GSRendererHW::Draw()
 			s = GetDrawDumpPath("%05lld_f%05lld_rz0_%05x_(%05x)_%s.bmp", s_n, frame, m_cached_ctx.ZBUF.Block(), ds->m_TEX0.TBP0, GSUtil::GetPSMName(m_cached_ctx.ZBUF.PSM));
 
 			if (m_using_temp_z)
+			{
 				g_texture_cache->GetTemporaryZ()->Save(s);
+			}
 			else if (ds->m_texture)
+			{
 				ds->m_texture->Save(s);
+			}
 		}
 	}
 
-	if (m_oi && !m_oi(*this, rt ? rt->m_texture : nullptr, ds ? ds->m_texture : nullptr, src))
+	if (m_oi && !m_oi(*this, {.render_target = rt ? rt->m_texture : nullptr, .depth_target = ds ? ds->m_texture : nullptr, .texture_source = src}))
 	{
 		GL_INS("HW: Warning skipping a draw call (%lld)", s_n);
 		CleanupDraw(true);
@@ -5259,7 +5673,9 @@ void GSRendererHW::Draw()
 					v[i + 1].XYZ.X += 8;
 					// I really don't know if it is a good idea. Neither what to do for !PRIM->FST
 					if (unaligned_texture)
+					{
 						v[i + 1].U += 8;
+					}
 				}
 			}
 		}
@@ -5270,9 +5686,13 @@ void GSRendererHW::Draw()
 			if ((GSConfig.UserHacks_RoundSprite > 1) || (GSConfig.UserHacks_RoundSprite == 1 && !m_vt.IsLinear()))
 			{
 				if (m_vt.IsLinear())
+				{
 					RoundSpriteOffset<true>();
+				}
 				else
+				{
 					RoundSpriteOffset<false>();
+				}
 			}
 		}
 		else
@@ -5285,7 +5705,9 @@ void GSRendererHW::Draw()
 	const GSVector4i real_rect = m_r;
 
 	if (!skip_draw)
-		DrawPrims(rt, ds, src, tmm);
+	{
+		DrawPrims({.render_target = rt, .depth_target = ds}, src, tmm);
+	}
 
 
 	// Temporary source *must* be invalidated before normal, because otherwise it'll be double freed.
@@ -5293,9 +5715,13 @@ void GSRendererHW::Draw()
 
 	// Invalidation of old targets when changing to double-buffering.
 	if (old_rt)
+	{
 		g_texture_cache->InvalidateVideoMemType(GSTextureCache::RenderTarget, old_rt->m_TEX0.TBP0);
+	}
 	if (old_ds)
+	{
 		g_texture_cache->InvalidateVideoMemType(GSTextureCache::DepthStencil, old_ds->m_TEX0.TBP0);
+	}
 
 	if ((fm & fm_mask) != fm_mask && rt)
 	{
@@ -5320,7 +5746,7 @@ void GSRendererHW::Draw()
 
 		if (m_using_temp_z)
 		{
-			const int get_next_ctx = m_env.PRIM.CTXT;
+			const int get_next_ctx = static_cast<int>(m_env.PRIM.CTXT);
 			const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
 			const int z_vertical_offset = ((static_cast<int>(m_cached_ctx.ZBUF.Block() - ds->m_TEX0.TBP0) / 32) / std::max(static_cast<int>(rt->m_TEX0.TBW), 1)) * GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].pgs.y;
 			const int z_horizontal_offset = ((static_cast<int>(m_cached_ctx.ZBUF.Block() - ds->m_TEX0.TBP0) / 32) % std::max(static_cast<int>(rt->m_TEX0.TBW), 1)) * GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].pgs.x;
@@ -5341,8 +5767,8 @@ void GSRendererHW::Draw()
 			{
 				if (!m_temp_z_full_copy && was_written)
 				{
-					GSVector4i dRect = GSVector4i((z_horizontal_offset + (real_rect.x - horizontal_offset)) * ds->m_scale, (z_vertical_offset + (real_rect.y - vertical_offset)) * ds->m_scale, ((z_horizontal_offset + real_rect.z + (1.0f / ds->m_scale)) - horizontal_offset) * ds->m_scale, (z_vertical_offset + (real_rect.w + (1.0f / ds->m_scale) - vertical_offset)) * ds->m_scale);
-					GSVector4 sRect = GSVector4(
+					const GSVector4i dRect = GSVector4i((z_horizontal_offset + (real_rect.x - horizontal_offset)) * ds->m_scale, (z_vertical_offset + (real_rect.y - vertical_offset)) * ds->m_scale, ((z_horizontal_offset + real_rect.z + (1.0f / ds->m_scale)) - horizontal_offset) * ds->m_scale, (z_vertical_offset + (real_rect.w + (1.0f / ds->m_scale) - vertical_offset)) * ds->m_scale);
+					const GSVector4 sRect = GSVector4(
 						(real_rect.x * ds->m_scale) / static_cast<float>(g_texture_cache->GetTemporaryZ()->GetWidth()),
 						static_cast<float>(real_rect.y * ds->m_scale) / static_cast<float>(g_texture_cache->GetTemporaryZ()->GetHeight()),
 						((real_rect.z + (1.0f / ds->m_scale)) * ds->m_scale) / static_cast<float>(g_texture_cache->GetTemporaryZ()->GetWidth()),
@@ -5353,8 +5779,8 @@ void GSRendererHW::Draw()
 				}
 				else if (m_temp_z_full_copy)
 				{
-					GSVector4i dRect = GSVector4i((ds->m_valid.x + z_horizontal_offset) * ds->m_scale, (ds->m_valid.y + z_vertical_offset) * ds->m_scale, (ds->m_valid.z + z_horizontal_offset + (1.0f / ds->m_scale)) * ds->m_scale, (ds->m_valid.w + z_vertical_offset + (1.0f / ds->m_scale)) * ds->m_scale);
-					GSVector4 sRect = GSVector4(
+					const GSVector4i dRect = GSVector4i((ds->m_valid.x + z_horizontal_offset) * ds->m_scale, (ds->m_valid.y + z_vertical_offset) * ds->m_scale, (ds->m_valid.z + z_horizontal_offset + (1.0f / ds->m_scale)) * ds->m_scale, (ds->m_valid.w + z_vertical_offset + (1.0f / ds->m_scale)) * ds->m_scale);
+					const GSVector4 sRect = GSVector4(
 						((ds->m_valid.x + horizontal_offset) * ds->m_scale) / static_cast<float>(g_texture_cache->GetTemporaryZ()->GetWidth()),
 						static_cast<float>((ds->m_valid.y + vertical_offset) * ds->m_scale) / static_cast<float>(g_texture_cache->GetTemporaryZ()->GetHeight()),
 						(((ds->m_valid.z + horizontal_offset) + (1.0f / ds->m_scale)) * ds->m_scale) / static_cast<float>(g_texture_cache->GetTemporaryZ()->GetWidth()),
@@ -5376,9 +5802,13 @@ void GSRendererHW::Draw()
 			if (ds->m_TEX0.TBP0 == z_address_info.ZBP)
 			{
 				if (z_address_info.rect_since.rempty())
+				{
 					z_address_info.rect_since = real_rect;
+				}
 				else
+				{
 					z_address_info.rect_since = z_address_info.rect_since.runion(real_rect);
+				}
 				g_texture_cache->SetTemporaryZInfo(z_address_info);
 			}
 		}
@@ -5413,22 +5843,32 @@ void GSRendererHW::Draw()
 			s = GetDrawDumpPath("%05lld_f%05lld_rz1_%05x_%s.bmp", s_n, frame, m_cached_ctx.ZBUF.Block(), GSUtil::GetPSMName(m_cached_ctx.ZBUF.PSM));
 
 			if (m_using_temp_z)
+			{
 				g_texture_cache->GetTemporaryZ()->Save(s);
+			}
 			else
+			{
 				ds->m_texture->Save(s);
+			}
 		}
 	}
 
 	if (rt)
+	{
 		rt->m_last_draw = s_n;
+	}
 
 	if (ds)
+	{
 		ds->m_last_draw = s_n;
+	}
 
 	if ((fm & fm_mask) != fm_mask && !no_rt)
 	{
 		if (m_mem.m_clut.GetGPUTexture() && m_mem.m_clut.GetGPUTexture() == rt->m_texture)
+		{
 			m_mem.m_clut.SetGPUTextureDirty(rt->m_last_draw, rt->m_texture);
+		}
 
 		g_texture_cache->InvalidateVideoMem(context->offset.fb, real_rect, false);
 
@@ -5438,9 +5878,11 @@ void GSRendererHW::Draw()
 
 		if (rt && !m_using_temp_z && g_texture_cache->GetTemporaryZ() != nullptr)
 		{
-			GSTextureCache::TempZAddress temp_z_info = g_texture_cache->GetTemporaryZInfo();
+			const GSTextureCache::TempZAddress temp_z_info = g_texture_cache->GetTemporaryZInfo();
 			if (GSLocalMemory::GetStartBlockAddress(rt->m_TEX0.TBP0, rt->m_TEX0.TBW, rt->m_TEX0.PSM, real_rect) <= temp_z_info.ZBP && GSLocalMemory::GetEndBlockAddress(rt->m_TEX0.TBP0, rt->m_TEX0.TBW, rt->m_TEX0.PSM, real_rect) > temp_z_info.ZBP)
+			{
 				g_texture_cache->InvalidateTemporaryZ();
+			}
 		}
 	}
 
@@ -5454,7 +5896,9 @@ void GSRendererHW::Draw()
 	}
 #ifdef DISABLE_HW_TEXTURE_CACHE
 	if (rt)
+	{
 		g_texture_cache->Read(rt, real_rect);
+	}
 #endif
 
 	//
@@ -5465,39 +5909,59 @@ void GSRendererHW::Draw()
 /// Verifies assumptions we expect to hold about indices
 bool GSRendererHW::VerifyIndices()
 {
-	GSIndexBuff& idx_buff = *m_index;
+	const GSIndexBuff& idx_buff = *m_index;
 
 	switch (m_vt.m_primclass)
 	{
 		case GS_SPRITE_CLASS:
+		{
 			if (idx_buff.tail % 2 != 0)
+			{
 				return false;
+			}
 			[[fallthrough]];
+		}
 		case GS_POINT_CLASS:
+		{
 			// Expect indices to be flat increasing
 			for (u32 i = 0; i < idx_buff.tail; i++)
 			{
 				if (idx_buff.buff[i] != i)
+				{
 					return false;
+				}
 			}
 			break;
+		}
 		case GS_LINE_CLASS:
+		{
 			if (idx_buff.tail % 2 != 0)
+			{
 				return false;
+			}
 			// Expect each line to be a pair next to each other
 			// VS expand relies on this!
 			for (u32 i = 0; i < idx_buff.tail; i += 2)
 			{
 				if (idx_buff.buff[i] + 1 != idx_buff.buff[i + 1])
+				{
 					return false;
+				}
 			}
 			break;
+		}
 		case GS_TRIANGLE_CLASS:
+		{
 			if (idx_buff.tail % 3 != 0)
+			{
 				return false;
+			}
 			break;
+		}
 		case GS_INVALID_CLASS:
+		{
 			break;
+		}
 	}
 	return true;
 }
@@ -5506,17 +5970,19 @@ void GSRendererHW::HandleFlatShadedVertices()
 {
 	// These cases might need fixing.
 	const bool maybe_fix_vertices = !m_conf.vs.iip &&
-		(!g_gs_device->Features().provoking_vertex_last || IsCoverageAlphaSupported());
+	                                (!g_gs_device->Features().provoking_vertex_last || IsCoverageAlphaSupported());
 
 	// These cases definitely don't need fixing.
 	const bool dont_fix_vertices = m_vt.m_primclass == GS_POINT_CLASS || m_vt.m_primclass == GS_SPRITE_CLASS;
 
 	if (!maybe_fix_vertices || dont_fix_vertices)
+	{
 		return;
+	}
 
 	const u32 n = GSUtil::GetClassVertexCount(m_vt.m_primclass);
 	GSVertexBuff& vtx_buff = *m_vertex;
-	GSIndexBuff& idx_buff = *m_index;
+	const GSIndexBuff& idx_buff = *m_index;
 
 	// If all vertices of each prim have the same color there is nothing to do.
 	bool prims_flat = true;
@@ -5531,14 +5997,20 @@ void GSRendererHW::HandleFlatShadedVertices()
 			}
 		}
 		if (!prims_flat)
+		{
 			break;
+		}
 	}
 	if (prims_flat)
+	{
 		return;
+	}
 
 	// De-index the vertices using the copy buffer
 	while (m_max_vertex_count < idx_buff.tail)
+	{
 		GrowVertexBuffer();
+	}
 
 	for (int i = static_cast<int>(idx_buff.tail) - 1; i >= 0; i--)
 	{
@@ -5552,7 +6024,9 @@ void GSRendererHW::HandleFlatShadedVertices()
 	for (u32 i = 0; i < idx_buff.tail; i += n)
 	{
 		for (u32 j = 0; j < n - 1; j++)
+		{
 			vtx_buff.buff[i + j].RGBAQ.U32[0] = vtx_buff.buff[i + n - 1].RGBAQ.U32[0];
+		}
 	}
 }
 
@@ -5565,7 +6039,9 @@ void GSRendererHW::SetupIA(float target_scale, float sx, float sy, bool req_vert
 		!m_texture_shuffle)
 	{
 		for (u32 i = 0; i < m_vertex->next; i++)
-			m_vertex->buff[i].UV &= 0x3FEF3FEF;
+		{
+			m_vertex->buff[i].UV &= 0x3FEF3FEFu;
+		}
 	}
 
 	const bool unscale_pt_ln = !GSConfig.UserHacks_DisableSafeFeatures && (target_scale != 1.0f);
@@ -5577,162 +6053,164 @@ void GSRendererHW::SetupIA(float target_scale, float sx, float sy, bool req_vert
 	switch (m_vt.m_primclass)
 	{
 		case GS_POINT_CLASS:
+		{
+			m_conf.topology = GSHWDrawConfig::Topology::Point;
+			m_conf.indices_per_prim = 1;
+			if (unscale_pt_ln)
 			{
-				m_conf.topology = GSHWDrawConfig::Topology::Point;
-				m_conf.indices_per_prim = 1;
-				if (unscale_pt_ln)
+				if (features.point_expand)
 				{
-					if (features.point_expand)
-					{
-						m_conf.vs.point_size = true;
-						m_conf.cb_vs.point_size = GSVector2(target_scale);
-					}
-					else if (features.vs_expand)
-					{
-						m_conf.vs.expand = GSHWDrawConfig::VSExpand::Point;
-						m_conf.cb_vs.point_size = GSVector2(16.0f * sx, 16.0f * sy);
-						m_conf.topology = GSHWDrawConfig::Topology::Triangle;
-						m_conf.verts = m_vertex->buff;
-						m_conf.nverts = m_vertex->next;
-						m_conf.nindices = m_index->tail * 6;
-						m_conf.indices_per_prim = 6;
-						return;
-					}
+					m_conf.vs.point_size = true;
+					m_conf.cb_vs.point_size = GSVector2(target_scale);
+				}
+				else if (features.vs_expand)
+				{
+					m_conf.vs.expand = GSHWDrawConfig::VSExpand::Point;
+					m_conf.cb_vs.point_size = GSVector2(16.0f * sx, 16.0f * sy);
+					m_conf.topology = GSHWDrawConfig::Topology::Triangle;
+					m_conf.verts = m_vertex->buff;
+					m_conf.nverts = m_vertex->next;
+					m_conf.nindices = m_index->tail * 6;
+					m_conf.indices_per_prim = 6;
+					return;
+				}
+			}
+			else
+			{
+				// Vulkan/GL still need to set point size.
+				m_conf.cb_vs.point_size = target_scale;
+
+				// M1 requires point size output on *all* points.
+				m_conf.vs.point_size = true;
+			}
+			break;
+		}
+
+		case GS_LINE_CLASS:
+		{
+			m_conf.topology = GSHWDrawConfig::Topology::Line;
+			m_conf.indices_per_prim = 2;
+			if (draw_aa1)
+			{
+				// AA1 expansion uses a similar path as upscale expansion but it is used
+				// for both upscaling and native resolution drawing.
+				GL_INS("HW: AA1 line expand.");
+				m_conf.vs.expand = GSHWDrawConfig::VSExpand::LineAA1;
+				m_conf.cb_vs.point_size = GSVector2(16.0f * sx, 16.0f * sy);
+
+				if (target_scale == 1.0f)
+				{
+					m_conf.cb_vs.line_aa1_width = 1.0f; // 1 native pixel on each side.
+					m_conf.cb_ps.LineCovScale = 1.0f; // Linear falloff on both sides.
 				}
 				else
 				{
-					// Vulkan/GL still need to set point size.
-					m_conf.cb_vs.point_size = target_scale;
+					// Reduce the amount of blur with upscaling.
+					constexpr float half_native_px = 0.5f;
+					const float upscaled_px = 1.0f / target_scale;
 
-					// M1 requires point size output on *all* points.
-					m_conf.vs.point_size = true;
+					// Half a native pixel + 1 upscaled pixel on both sides.
+					m_conf.cb_vs.line_aa1_width = half_native_px + upscaled_px;
+
+					// Opaque in middle and linear falloff on last 2 upscaled pixels on each side.
+					m_conf.cb_ps.LineCovScale = (half_native_px + upscaled_px) / (2 * upscaled_px);
 				}
+
+				m_conf.topology = GSHWDrawConfig::Topology::Triangle;
+				m_conf.indices_per_prim = 6;
+				ExpandLineIndices();
 			}
-			break;
-
-		case GS_LINE_CLASS:
+			else if (unscale_pt_ln)
 			{
-				m_conf.topology = GSHWDrawConfig::Topology::Line;
-				m_conf.indices_per_prim = 2;
-				if (draw_aa1)
+				if (features.line_expand)
 				{
-					// AA1 expansion uses a similar path as upscale expansion but it is used
-					// for both upscaling and native resolution drawing.
-					GL_INS("HW: AA1 line expand.");
-					m_conf.vs.expand = GSHWDrawConfig::VSExpand::LineAA1;
+					m_conf.line_expand = true;
+				}
+				else if (features.vs_expand)
+				{
+					m_conf.vs.expand = GSHWDrawConfig::VSExpand::Line;
 					m_conf.cb_vs.point_size = GSVector2(16.0f * sx, 16.0f * sy);
-
-					if (target_scale == 1.0f)
-					{
-						m_conf.cb_vs.line_aa1_width = 1.0f; // 1 native pixel on each side.
-						m_conf.cb_ps.LineCovScale = 1.0f; // Linear falloff on both sides.
-					}
-					else
-					{
-						// Reduce the amount of blur with upscaling.
-						constexpr float half_native_px = 0.5f;
-						const float upscaled_px = 1.0f / target_scale;
-
-						// Half a native pixel + 1 upscaled pixel on both sides.
-						m_conf.cb_vs.line_aa1_width = half_native_px + upscaled_px;
-
-						// Opaque in middle and linear falloff on last 2 upscaled pixels on each side.
-						m_conf.cb_ps.LineCovScale = (half_native_px + upscaled_px) / (2 * upscaled_px); 
-					}
-
 					m_conf.topology = GSHWDrawConfig::Topology::Triangle;
 					m_conf.indices_per_prim = 6;
 					ExpandLineIndices();
 				}
-				else if (unscale_pt_ln)
-				{
-					if (features.line_expand)
-					{
-						m_conf.line_expand = true;
-					}
-					else if (features.vs_expand)
-					{
-						m_conf.vs.expand = GSHWDrawConfig::VSExpand::Line;
-						m_conf.cb_vs.point_size = GSVector2(16.0f * sx, 16.0f * sy);
-						m_conf.topology = GSHWDrawConfig::Topology::Triangle;
-						m_conf.indices_per_prim = 6;
-						ExpandLineIndices();
-					}
-				}
 			}
 			break;
+		}
 
 		case GS_SPRITE_CLASS:
+		{
+			// Need to pre-divide ST by Q if Q is very large, to avoid precision issues on some GPUs.
+			// May as well just expand the whole thing out with the CPU path in such a case.
+			if (features.vs_expand && !m_vt.m_accurate_stq)
 			{
-				// Need to pre-divide ST by Q if Q is very large, to avoid precision issues on some GPUs.
-				// May as well just expand the whole thing out with the CPU path in such a case.
-				if (features.vs_expand && !m_vt.m_accurate_stq)
+				m_conf.topology = GSHWDrawConfig::Topology::Triangle;
+				m_conf.vs.expand = GSHWDrawConfig::VSExpand::Sprite;
+
+				if (req_vert_backup)
 				{
-					m_conf.topology = GSHWDrawConfig::Topology::Triangle;
-					m_conf.vs.expand = GSHWDrawConfig::VSExpand::Sprite;
+					memcpy(m_draw_vertex.buff, m_vertex->buff, sizeof(GSVertex) * m_vertex->next);
+					memcpy(m_draw_index.buff, m_index->buff, sizeof(u16) * m_index->tail);
 
-					if (req_vert_backup)
-					{
-						memcpy(m_draw_vertex.buff, m_vertex->buff, sizeof(GSVertex) * m_vertex->next);
-						memcpy(m_draw_index.buff, m_index->buff, sizeof(u16) * m_index->tail);
-
-						m_conf.verts = m_draw_vertex.buff;
-						m_conf.indices = m_draw_index.buff;
-					}
-					else
-					{
-						m_conf.verts = m_vertex->buff;
-						m_conf.indices = m_index->buff;
-					}
-					m_conf.nverts = m_vertex->next;
-					m_conf.nindices = m_index->tail * 3;
-					m_conf.indices_per_prim = 6;
-					return;
+					m_conf.verts = m_draw_vertex.buff;
+					m_conf.indices = m_draw_index.buff;
 				}
 				else
 				{
-					Lines2Sprites();
-
-					m_conf.topology = GSHWDrawConfig::Topology::Triangle;
-					m_conf.indices_per_prim = 6;
+					m_conf.verts = m_vertex->buff;
+					m_conf.indices = m_index->buff;
 				}
+				m_conf.nverts = m_vertex->next;
+				m_conf.nindices = m_index->tail * 3;
+				m_conf.indices_per_prim = 6;
+				return;
+			}
+			else
+			{
+				Lines2Sprites();
+
+				m_conf.topology = GSHWDrawConfig::Topology::Triangle;
+				m_conf.indices_per_prim = 6;
 			}
 			break;
+		}
 
 		case GS_TRIANGLE_CLASS:
+		{
+			if (draw_aa1)
 			{
-				if (draw_aa1)
-				{
-					GL_INS("HW: AA1 triangle expand.");
-					m_conf.vs.expand = GSHWDrawConfig::VSExpand::TriangleAA1;
-					m_conf.cb_vs.point_size = GSVector2(16.0f * sx, 16.0f * sy);
-					m_conf.topology = GSHWDrawConfig::Topology::Triangle;
-					m_conf.indices_per_prim = 3;
-				}
-				else
-				{
-					m_conf.topology = GSHWDrawConfig::Topology::Triangle;
-					m_conf.indices_per_prim = 3;
-				}
+				GL_INS("HW: AA1 triangle expand.");
+				m_conf.vs.expand = GSHWDrawConfig::VSExpand::TriangleAA1;
+				m_conf.cb_vs.point_size = GSVector2(16.0f * sx, 16.0f * sy);
+				m_conf.topology = GSHWDrawConfig::Topology::Triangle;
+				m_conf.indices_per_prim = 3;
+			}
+			else
+			{
+				m_conf.topology = GSHWDrawConfig::Topology::Triangle;
+				m_conf.indices_per_prim = 3;
+			}
 
-				// See note above in GS_SPRITE_CLASS.
-				if (m_vt.m_accurate_stq && m_vt.m_eq.stq) [[unlikely]]
+			// See note above in GS_SPRITE_CLASS.
+			if (m_vt.m_accurate_stq && m_vt.m_eq.stq) [[unlikely]]
+			{
+				GSVertex* const v = m_vertex->buff;
+				const GSVector4 v_q = GSVector4(v[0].RGBAQ.Q);
+				for (u32 i = 0; i < m_vertex->next; i++)
 				{
-					GSVertex* const v = m_vertex->buff;
-					const GSVector4 v_q = GSVector4(v[0].RGBAQ.Q);
-					for (u32 i = 0; i < m_vertex->next; i++)
-					{
-						// v[i].ST.ST /= v[i].RGBAQ.Q; v[i].RGBAQ.Q = 1.0f; (Q / Q = 1)
-						GSVector4 v_st = GSVector4::load<true>(&v[i].ST);
-						v_st = (v_st / v_q).insert32<2, 2>(v_st);
-						GSVector4::store<true>(&v[i].ST, v_st);
-					}
+					// v[i].ST.ST /= v[i].RGBAQ.Q; v[i].RGBAQ.Q = 1.0f; (Q / Q = 1)
+					GSVector4 v_st = GSVector4::load<true>(&v[i].ST);
+					v_st = (v_st / v_q).insert32<2, 2>(v_st);
+					GSVector4::store<true>(&v[i].ST, v_st);
 				}
 			}
 			break;
+		}
 
 		default:
+		{
 			ASSUME(0);
+		}
 	}
 
 	if (req_vert_backup)
@@ -5788,7 +6266,7 @@ void GSRendererHW::EmulateZbuffer(const GSTextureCache::Target* ds)
 	// Even when Z is read-only, Z floor must be enabled with ZTST_GREATER since otherwise there
 	// can be false passing if the incoming Z is not floored when the buffer value is floored.
 	m_conf.ps.zfloor = !flat_z &&
-		(m_cached_ctx.DepthWrite() || (m_cached_ctx.DepthRead() && m_cached_ctx.TEST.ZTST == ZTST_GREATER));
+	                   (m_cached_ctx.DepthWrite() || (m_cached_ctx.DepthRead() && m_cached_ctx.TEST.ZTST == ZTST_GREATER));
 
 	if (m_cached_ctx.DepthWrite() && large_z)
 	{
@@ -5826,7 +6304,7 @@ void GSRendererHW::CalculateAlphaRange(GSTextureCache::Target* rt, GSTextureCach
 			blend_alpha_max = 128;
 		}
 
-		if (GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & 0x8 && !m_texture_shuffle)
+		if (GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & 0x8u && !m_texture_shuffle)
 		{
 			const int s_alpha_max = GetAlphaMinMax().max | fba_value;
 			const int s_alpha_min = GetAlphaMinMax().min | fba_value;
@@ -5834,11 +6312,11 @@ void GSRendererHW::CalculateAlphaRange(GSTextureCache::Target* rt, GSTextureCach
 			const bool afail_always_fb_alpha = m_cached_ctx.TEST.AFAIL == AFAIL_FB_ONLY || (m_cached_ctx.TEST.AFAIL == AFAIL_RGB_ONLY && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].trbpp != 32);
 			const bool always_passing_alpha = !m_cached_ctx.TEST.ATE || afail_always_fb_alpha || (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ATST_ALWAYS);
 			const bool full_cover = rt->m_valid.rintersect(m_r).eq(rt->m_valid) && m_primitive_covers_without_gaps == NoGapsType::FullCover &&
-				!(date_options.enabled || !always_passing_alpha || !IsDepthAlwaysPassing());
+			                        !(date_options.enabled || !always_passing_alpha || !IsDepthAlwaysPassing());
 
 			// On DX FBMask emulation can be missing on lower blend levels, so we'll do whatever the API does.
 			const u32 fb_mask = m_conf.colormask.wa ? (m_conf.ps.fbmask ? m_conf.cb_ps.FbMask.a : 0) : 0xFF;
-			const u32 alpha_mask = (GSLocalMemory::m_psm[rt->m_TEX0.PSM].fmsk & 0xFF000000) >> 24;
+			const u32 alpha_mask = (GSLocalMemory::m_psm[rt->m_TEX0.PSM].fmsk & 0xFF000000) >> 24u;
 			if ((fb_mask & alpha_mask) == 0)
 			{
 				if (full_cover)
@@ -5858,9 +6336,13 @@ void GSRendererHW::CalculateAlphaRange(GSTextureCache::Target* rt, GSTextureCach
 				const u32 new_max_alpha = (s_alpha_max != s_alpha_min) ? (std::min(s_alpha_max, ((1 << (32 - std::countl_zero(static_cast<u32>(s_alpha_max)))) - 1)) & ~fb_mask) : (s_alpha_max & ~fb_mask);
 				const u32 curr_max = (rt_new_alpha_max != rt_new_alpha_min && rt->m_alpha_range) ? (((1 << (32 - std::countl_zero(static_cast<u32>(rt_new_alpha_max)))) - 1) & fb_mask) : ((rt_new_alpha_max | rt_new_alpha_min) & fb_mask);
 				if (full_cover)
+				{
 					rt_new_alpha_max = new_max_alpha | curr_max;
+				}
 				else
+				{
 					rt_new_alpha_max = std::max(static_cast<int>(new_max_alpha | curr_max), rt_new_alpha_max);
+				}
 
 				rt_new_alpha_min = std::min(s_alpha_min, rt_new_alpha_min);
 			}
@@ -5868,9 +6350,13 @@ void GSRendererHW::CalculateAlphaRange(GSTextureCache::Target* rt, GSTextureCach
 			if ((fb_mask & alpha_mask) != alpha_mask)
 			{
 				if (full_cover && (fb_mask & alpha_mask) == 0)
+				{
 					rt->m_alpha_range = s_alpha_max != s_alpha_min;
+				}
 				else
+				{
 					rt->m_alpha_range |= (s_alpha_max & ~fb_mask) != (s_alpha_min & ~fb_mask);
+				}
 			}
 		}
 		else if ((m_texture_shuffle && m_conf.colormask.wa))
@@ -5906,15 +6392,17 @@ void GSRendererHW::CalculateAlphaRange(GSTextureCache::Target* rt, GSTextureCach
 			rt_new_alpha_min &= 128;
 
 			if (rt_new_alpha_max == rt_new_alpha_min)
+			{
 				rt->m_alpha_range = false;
+			}
 		}
 	}
 
 	// Calculate alpha range for DS.
 	if (ds)
 	{
-		ds->m_alpha_max = std::max(static_cast<u32>(ds->m_alpha_max), static_cast<u32>(m_vt.m_max.p.z) >> 24);
-		ds->m_alpha_min = std::min(static_cast<u32>(ds->m_alpha_min), static_cast<u32>(m_vt.m_min.p.z) >> 24);
+		ds->m_alpha_max = std::max(static_cast<u32>(ds->m_alpha_max), static_cast<u32>(m_vt.m_max.p.z) >> 24u);
+		ds->m_alpha_min = static_cast<int>(std::min(static_cast<u32>(ds->m_alpha_min), static_cast<u32>(m_vt.m_min.p.z) >> 24u));
 		GL_INS("HW: New DS Alpha Range: %d-%d", ds->m_alpha_min, ds->m_alpha_max);
 
 		if (GSLocalMemory::m_psm[ds->m_TEX0.PSM].bpp == 16)
@@ -5925,80 +6413,85 @@ void GSRendererHW::CalculateAlphaRange(GSTextureCache::Target* rt, GSTextureCach
 	}
 }
 
-void GSRendererHW::DetermineAlphaScaling(GSTextureCache::Target* rt, GSTextureCache::Source* tex,
-	bool req_src_update, int rt_new_alpha_max, bool& can_scale_rt_alpha, bool& new_scale_rt_alpha)
+static void UpdateAlphaScalingSourceIfPresent(GSTextureCache::Source* const source, const GSTextureCache::Target& target)
 {
-	if (rt)
+	if (!source)
 	{
-		const bool needs_ad = rt && m_context->ALPHA.C == 1 && rt->m_alpha_min != rt->m_alpha_max && rt->m_alpha_max > 128;
+		return;
+	}
 
-		can_scale_rt_alpha = !needs_ad && (GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & 0x8) && rt_new_alpha_max <= 128;
+	source->m_texture = target.m_texture;
+}
 
-		const bool partial_fbmask = (m_conf.ps.fbmask && m_conf.cb_ps.FbMask.a != 0xFF && m_conf.cb_ps.FbMask.a != 0);
-		const bool rta_decorrection = m_channel_shuffle || m_texture_shuffle || (m_conf.colormask.wa && (rt_new_alpha_max > 128 || partial_fbmask));
+GSRendererHW::AlphaScalingResult GSRendererHW::DetermineAlphaScaling(GSTextureCache::Target& rt, const AlphaScalingSource& source, const int rt_new_alpha_max)
+{
+	AlphaScalingResult result = {};
+	const GSTextureCache::Source* const tex = source.sampled_source;
+	const bool needs_ad = m_context->ALPHA.C == 1 && rt.m_alpha_min != rt.m_alpha_max && rt.m_alpha_max > 128;
 
-		if (rta_decorrection)
+	result.can_scale_rt_alpha = !needs_ad && (GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & 0x8u) && rt_new_alpha_max <= 128;
+
+	const bool partial_fbmask = (m_conf.ps.fbmask && m_conf.cb_ps.FbMask.a != 0xFF && m_conf.cb_ps.FbMask.a != 0);
+	const bool rta_decorrection = m_channel_shuffle || m_texture_shuffle || (m_conf.colormask.wa && (rt_new_alpha_max > 128 || partial_fbmask));
+
+	if (rta_decorrection)
+	{
+		if (m_texture_shuffle)
 		{
-			if (m_texture_shuffle)
+			if (m_conf.ps.process_ba & SHUFFLE_READ)
 			{
-				if (m_conf.ps.process_ba & SHUFFLE_READ)
-				{
-					can_scale_rt_alpha = false;
+				result.can_scale_rt_alpha = false;
 
-					rt->UnscaleRTAlpha();
-					m_conf.rt = rt->m_texture;
+				rt.UnscaleRTAlpha();
+				m_conf.rt = rt.m_texture;
 
-					if (req_src_update)
-						tex->m_texture = rt->m_texture;
-				}
-				else if (m_conf.colormask.wa)
-				{
-					if (!(m_cached_ctx.FRAME.FBMSK & 0xFFFC0000))
-					{
-						can_scale_rt_alpha = false;
-						rt->m_rt_alpha_scale = false;
-					}
-					else if (m_cached_ctx.FRAME.FBMSK & 0xFFFC0000)
-					{
-						can_scale_rt_alpha = false;
-						rt->UnscaleRTAlpha();
-						m_conf.rt = rt->m_texture;
-
-						if (req_src_update)
-							tex->m_texture = rt->m_texture;
-					}
-				}
+				UpdateAlphaScalingSourceIfPresent(source.source_to_update, rt);
 			}
-			else if (m_channel_shuffle)
+			else if (m_conf.colormask.wa)
 			{
-				if (m_conf.ps.tales_of_abyss_hle || (tex && tex->m_from_target && tex->m_from_target == rt && m_conf.ps.channel == ChannelFetch_ALPHA) || partial_fbmask || rt_new_alpha_max > 128)
+				if (!(m_cached_ctx.FRAME.FBMSK & 0xFFFC0000))
 				{
-					can_scale_rt_alpha = false;
-					rt->UnscaleRTAlpha();
-					m_conf.rt = rt->m_texture;
-
-					if (req_src_update)
-						tex->m_texture = rt->m_texture;
+					result.can_scale_rt_alpha = false;
+					rt.m_rt_alpha_scale = false;
 				}
-			}
-			else if (rt->m_last_draw == s_n)
-			{
-				can_scale_rt_alpha = false;
-				rt->m_rt_alpha_scale = false;
-			}
-			else
-			{
-				can_scale_rt_alpha = false;
-				rt->UnscaleRTAlpha();
-				m_conf.rt = rt->m_texture;
+				else if (m_cached_ctx.FRAME.FBMSK & 0xFFFC0000)
+				{
+					result.can_scale_rt_alpha = false;
+					rt.UnscaleRTAlpha();
+					m_conf.rt = rt.m_texture;
 
-				if (req_src_update)
-					tex->m_texture = rt->m_texture;
+					UpdateAlphaScalingSourceIfPresent(source.source_to_update, rt);
+				}
 			}
 		}
+		else if (m_channel_shuffle)
+		{
+			if (m_conf.ps.tales_of_abyss_hle || (tex && tex->m_from_target && tex->m_from_target == &rt && m_conf.ps.channel == ChannelFetch_ALPHA) || partial_fbmask || rt_new_alpha_max > 128)
+			{
+				result.can_scale_rt_alpha = false;
+				rt.UnscaleRTAlpha();
+				m_conf.rt = rt.m_texture;
 
-		new_scale_rt_alpha = rt->m_rt_alpha_scale;
+				UpdateAlphaScalingSourceIfPresent(source.source_to_update, rt);
+			}
+		}
+		else if (rt.m_last_draw == s_n)
+		{
+			result.can_scale_rt_alpha = false;
+			rt.m_rt_alpha_scale = false;
+		}
+		else
+		{
+			result.can_scale_rt_alpha = false;
+			rt.UnscaleRTAlpha();
+			m_conf.rt = rt.m_texture;
+
+			UpdateAlphaScalingSourceIfPresent(source.source_to_update, rt);
+		}
 	}
+
+	result.new_scale_rt_alpha = rt.m_rt_alpha_scale;
+	return result;
 }
 
 void GSRendererHW::EmulateAA1()
@@ -6047,7 +6540,9 @@ void GSRendererHW::EmulateAA1()
 bool GSRendererHW::EmulateDATEEarlyFail(DATEOptions& date, GSTextureCache::Target* rt)
 {
 	if (!date.enabled)
+	{
 		return false;
+	}
 
 	const bool is_overlap_alpha = m_prim_overlap != PRIM_OVERLAP_NO && !(m_cached_ctx.FRAME.FBMSK & 0x80000000);
 	if (m_cached_ctx.TEST.DATM == 0)
@@ -6057,7 +6552,9 @@ bool GSRendererHW::EmulateDATEEarlyFail(DATEOptions& date, GSTextureCache::Targe
 
 		// All pixels fail.
 		if (date.enabled && rt->m_alpha_min >= 128)
+		{
 			return true;
+		}
 	}
 	else
 	{
@@ -6066,7 +6563,9 @@ bool GSRendererHW::EmulateDATEEarlyFail(DATEOptions& date, GSTextureCache::Targe
 
 		// All pixels fail.
 		if (date.enabled && rt->m_alpha_max < 128)
+		{
 			return true;
+		}
 	}
 
 	return false;
@@ -6075,7 +6574,9 @@ bool GSRendererHW::EmulateDATEEarlyFail(DATEOptions& date, GSTextureCache::Targe
 void GSRendererHW::EmulateDATESelectMethod(DATEOptions& date_options, GSTextureCache::Target* rt, int& blend_alpha_min, int& blend_alpha_max)
 {
 	if (!date_options.enabled)
+	{
 		return;
+	}
 
 	const GSDevice::FeatureSupport& features = g_gs_device->Features();
 
@@ -6216,28 +6717,44 @@ void GSRendererHW::EmulateDATEGetConfig(DATEOptions& date_options, bool scale_rt
 	// Always swap DATE with DATE_BARRIER if we have barriers on when alpha write is masked.
 	// This is always enabled on VK/GL/DX12 but not on DX11 as copies are slow so we can selectively enable it like now.
 	if (!m_conf.colormask.wa && (m_conf.require_one_barrier || (m_conf.require_full_barrier && features.feedback_loops())))
+	{
 		date_options.barrier = true;
+	}
 
 	if (m_conf.ps.scanmsk & 2)
+	{
 		date_options.primid = false; // to have discard in the shader work correctly
+	}
 
 	if (date_options.stencil_one)
+	{
 		m_conf.destination_alpha = GSHWDrawConfig::DestinationAlphaMode::StencilOne;
+	}
 	else if (date_options.primid)
+	{
 		m_conf.destination_alpha = GSHWDrawConfig::DestinationAlphaMode::PrimIDTracking;
+	}
 	else if (date_options.barrier)
+	{
 		m_conf.destination_alpha = GSHWDrawConfig::DestinationAlphaMode::Full;
+	}
 	else if (features.stencil_buffer)
+	{
 		m_conf.destination_alpha = GSHWDrawConfig::DestinationAlphaMode::Stencil;
+	}
 
 	if (scale_rt_alpha)
+	{
 		m_conf.datm = static_cast<SetDATM>(m_cached_ctx.TEST.DATM + 2);
+	}
 	else
+	{
 		m_conf.datm = static_cast<SetDATM>(m_cached_ctx.TEST.DATM);
+	}
 
 	// DATE Stencil always needs a depth stencil texture.
 	const bool date_stencil_needs_ds = !m_conf.ds &&
-		(m_conf.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::Stencil || m_conf.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::StencilOne);
+	                                   (m_conf.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::Stencil || m_conf.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::StencilOne);
 	if (date_stencil_needs_ds)
 	{
 		const bool need_barrier = m_conf.require_one_barrier || (m_conf.require_full_barrier && features.feedback_loops());
@@ -6316,9 +6833,13 @@ void GSRendererHW::DetermineVSConfig(GSTextureCache::Target* rt, float rtscale, 
 		//The resulting shifted output aligns better with common blending / corona / blurring effects,
 		//but introduces a few bad pixels on the edges.
 		if (!rt)
+		{
 			mod_xy = GetModXYOffset();
+		}
 		else
+		{
 			mod_xy = rt->OffsetHack_modxy;
+		}
 
 		if (mod_xy > 1.0f)
 		{
@@ -6345,13 +6866,17 @@ void GSRendererHW::DetermineVSConfig(GSTextureCache::Target* rt, float rtscale, 
 			if (m_vt.m_primclass == GS_SPRITE_CLASS && rtscale > 1.0f && (m_process_texture && PRIM->FST))
 			{
 				const GSVertex* v = &m_vertex->buff[0];
-				const int x1_frac = ((v[1].XYZ.X - m_context->XYOFFSET.OFX) & 0xf);
-				const int y1_frac = ((v[1].XYZ.Y - m_context->XYOFFSET.OFY) & 0xf);
+				const int x1_frac = static_cast<int>(((v[1].XYZ.X - m_context->XYOFFSET.OFX) & 0xfu));
+				const int y1_frac = static_cast<int>(((v[1].XYZ.Y - m_context->XYOFFSET.OFY) & 0xfu));
 				if (x1_frac & 8)
+				{
 					ox2 *= 1.0f + ((static_cast<float>(16 - x1_frac) / 8.0f) * rtscale);
+				}
 
 				if (y1_frac & 8)
+				{
 					oy2 *= 1.0f + ((static_cast<float>(16 - y1_frac) / 8.0f) * rtscale);
+				}
 			}
 		}
 		else
@@ -6379,7 +6904,9 @@ void GSRendererHW::DetermineBarriers(GSTextureCache::Target* rt, GSTextureCache:
 		// We should never need to do that (since using framebuffer fetch means you should be able to do all blending in shader),
 		// but sometimes it slips through
 		if (m_conf.require_one_barrier || m_conf.require_full_barrier)
+		{
 			pxAssert(!m_conf.blend.enable);
+		}
 
 		// If we use depth feedback directly, we must use barriers for the depth texture.
 		// If we use depth-as-color feedback, then FB fetch can be used for depth also.
@@ -6423,7 +6950,9 @@ void GSRendererHW::EmulateDither()
 		GL_DBG("DITHERING mode %s (%d)", (GSConfig.Dithering == 3) ? "Force 32bit" : ((GSConfig.Dithering == 0) ? "Disabled" : "Enabled"), GSConfig.Dithering);
 
 		if (m_conf.ps.dither || GSConfig.Dithering == 3)
+		{
 			m_conf.ps.dither = GSConfig.Dithering;
+		}
 
 		m_conf.cb_ps.DitherMatrix[0] = GSVector4(DIMX.DM00, DIMX.DM01, DIMX.DM02, DIMX.DM03);
 		m_conf.cb_ps.DitherMatrix[1] = GSVector4(DIMX.DM10, DIMX.DM11, DIMX.DM12, DIMX.DM13);
@@ -6455,27 +6984,27 @@ void GSRendererHW::EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GS
 		u32 process_rg = 0;
 		u32 process_ba = 0;
 
-		if (m_texture_shuffle.channels & TextureShuffleChannels_ReadRedGreen)
+		if (m_texture_shuffle.channels.HasAny(TextureShuffleChannels_ReadRedGreen))
 		{
 			process_rg |= SHUFFLE_READ;
 		}
 
-		if (m_texture_shuffle.channels & TextureShuffleChannels_ReadBlueAlpha)
+		if (m_texture_shuffle.channels.HasAny(TextureShuffleChannels_ReadBlueAlpha))
 		{
 			process_ba |= SHUFFLE_READ;
 		}
 
-		if (m_texture_shuffle.channels & TextureShuffleChannels_WriteRedGreen)
+		if (m_texture_shuffle.channels.HasAny(TextureShuffleChannels_WriteRedGreen))
 		{
 			process_rg |= SHUFFLE_WRITE;
 		}
 
-		if (m_texture_shuffle.channels & TextureShuffleChannels_WriteBlueAlpha)
+		if (m_texture_shuffle.channels.HasAny(TextureShuffleChannels_WriteBlueAlpha))
 		{
 			process_ba |= SHUFFLE_WRITE;
 		}
 
-		const bool shuffle_across = (m_texture_shuffle.channels & TextureShuffleChannels_ShuffleAcross) != 0;
+		const bool shuffle_across = m_texture_shuffle.channels.HasAny(TextureShuffleChannels_ShuffleAcross);
 
 		// If date is enabled you need to test the green channel instead of the alpha channel.
 		// Only enable this code in DATE mode to reduce the number of shaders.
@@ -6489,25 +7018,33 @@ void GSRendererHW::EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GS
 		// Convert FBMSK to a 16bit version to represent the 32bit channels it's writing to.
 		// The lower 8 bits represents the Red/Blue channels, the top 8 bits is Green/Alpha.
 		const u32 fbmask = GetEffectiveTextureShuffleFbmsk();
-		u32 fbmask_r = (fbmask >> 0) & 0xFF;
-		u32 fbmask_g = (fbmask >> 8) & 0xFF;
-		u32 fbmask_b = (fbmask >> 16) & 0xFF;
-		u32 fbmask_a = (fbmask >> 24) & 0xFF;
+		u32 fbmask_r = (fbmask >> 0u) & 0xFFu;
+		u32 fbmask_g = (fbmask >> 8u) & 0xFFu;
+		u32 fbmask_b = (fbmask >> 16u) & 0xFFu;
+		u32 fbmask_a = (fbmask >> 24u) & 0xFFu;
 
 		// Asjust the mask for the channels that are selected by the shuffle.
-		if (!(m_texture_shuffle.channels & TextureShuffleChannels_WriteRed))
+		if (!m_texture_shuffle.channels.HasAny(TextureShuffleChannels_WriteRed))
+		{
 			fbmask_r = 0xFF;
-		if (!(m_texture_shuffle.channels & TextureShuffleChannels_WriteGreen))
+		}
+		if (!m_texture_shuffle.channels.HasAny(TextureShuffleChannels_WriteGreen))
+		{
 			fbmask_g = 0xFF;
-		if (!(m_texture_shuffle.channels & TextureShuffleChannels_WriteBlue))
+		}
+		if (!m_texture_shuffle.channels.HasAny(TextureShuffleChannels_WriteBlue))
+		{
 			fbmask_b = 0xFF;
-		if (!(m_texture_shuffle.channels & TextureShuffleChannels_WriteAlpha))
+		}
+		if (!m_texture_shuffle.channels.HasAny(TextureShuffleChannels_WriteAlpha))
+		{
 			fbmask_a = 0xFF;
+		}
 
 		m_conf.ps.process_rg = process_rg;
 		m_conf.ps.process_ba = process_ba;
 		m_conf.ps.shuffle_across = shuffle_across;
-		
+
 		m_conf.colormask.wr = fbmask_r != 0xFF;
 		m_conf.colormask.wg = fbmask_g != 0xFF;
 		m_conf.colormask.wb = fbmask_b != 0xFF;
@@ -6521,10 +7058,10 @@ void GSRendererHW::EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GS
 
 		if (m_conf.ps.fbmask && enable_fbmask_emulation)
 		{
-			m_conf.cb_ps.FbMask.r = fbmask_r;
-			m_conf.cb_ps.FbMask.g = fbmask_g;
-			m_conf.cb_ps.FbMask.b = fbmask_b;
-			m_conf.cb_ps.FbMask.a = fbmask_a;
+			m_conf.cb_ps.FbMask.r = static_cast<int>(fbmask_r);
+			m_conf.cb_ps.FbMask.g = static_cast<int>(fbmask_g);
+			m_conf.cb_ps.FbMask.b = static_cast<int>(fbmask_b);
+			m_conf.cb_ps.FbMask.a = static_cast<int>(fbmask_a);
 
 			// No overlap with a texture shuffle, so use one barrier.
 			m_conf.require_one_barrier = true;
@@ -6547,9 +7084,13 @@ void GSRendererHW::EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GS
 
 		// Get rid of any clamps, we're basically overriding this.
 		if (m_cached_ctx.CLAMP.WMS > CLAMP_CLAMP)
+		{
 			m_cached_ctx.CLAMP.WMS = m_cached_ctx.CLAMP.WMS == CLAMP_REGION_CLAMP ? CLAMP_CLAMP : CLAMP_REPEAT;
+		}
 		if (m_cached_ctx.CLAMP.WMT > CLAMP_CLAMP)
+		{
 			m_cached_ctx.CLAMP.WMT = m_cached_ctx.CLAMP.WMT == CLAMP_REGION_CLAMP ? CLAMP_CLAMP : CLAMP_REPEAT;
+		}
 
 		m_primitive_covers_without_gaps = rt->m_valid.rintersect(m_r).eq(rt->m_valid) ? NoGapsType::FullCover : NoGapsType::GapsFound;
 	}
@@ -6621,19 +7162,33 @@ bool GSRendererHW::TestChannelShuffle(GSTextureCache::Target* src)
 	return m_channel_shuffle;
 }
 
-__ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool test_only, GSTextureCache::Target* rt)
+PCSX2_RELEASE_INLINE u32 GSRendererHW::EmulateChannelShuffle(const GSTextureCache::Target* const src, const bool test_only, GSTextureCache::Target* const rt)
 {
+	if (!test_only && !rt)
+	{
+		m_channel_shuffle = false;
+		return ChannelFetch_NONE;
+	}
+	if (!test_only && !src)
+	{
+		GL_INS("HW: ERROR: Missing source target for channel shuffle, skipping HLE.");
+		m_channel_shuffle = false;
+		return ChannelFetch_NONE;
+	}
+
 	if (src && src->m_texture->IsDepthLike() && !src->m_32_bits_fmt)
 	{
 		// So far 2 games hit this code path. Urban Chaos and Tales of Abyss
 		// UC: will copy depth to green channel
 		// ToA: will copy depth to alpha channel
-		if ((m_cached_ctx.FRAME.FBMSK & 0x00FF0000) == 0x00FF0000)
+		if ((m_cached_ctx.FRAME.FBMSK & 0x00FF0000u) == 0x00FF0000)
 		{
 			// Green channel is masked
 			GL_INS("HW: HLE Shuffle Tales Of Abyss");
 			if (test_only)
+			{
 				return ChannelFetch_RGB;
+			}
 
 			m_conf.ps.tales_of_abyss_hle = 1;
 		}
@@ -6641,46 +7196,85 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 		{
 			GL_INS("HW: HLE Shuffle Urban Chaos");
 			if (test_only)
+			{
 				return ChannelFetch_RGB;
+			}
 
 			m_conf.ps.urban_chaos_hle = 1;
 		}
 	}
-	else if (m_cached_ctx.CLAMP.WMS == 3 && ((m_cached_ctx.CLAMP.MAXU & 0x8) == 8))
+	else if (m_cached_ctx.CLAMP.WMS == 3 && ((m_cached_ctx.CLAMP.MAXU & 0x8u) == 8))
 	{
-		const ChannelFetch channel_select = ((m_cached_ctx.CLAMP.WMT != 3 && (m_vertex->buff[m_index->buff[0]].V & 0x20) == 0) || (m_cached_ctx.CLAMP.WMT == 3 && ((m_cached_ctx.CLAMP.MAXV & 0x2) == 0))) ? ChannelFetch_BLUE : ChannelFetch_ALPHA;
+		const ChannelFetch channel_select = ((m_cached_ctx.CLAMP.WMT != 3 && (m_vertex->buff[m_index->buff[0]].V & 0x20u) == 0) || (m_cached_ctx.CLAMP.WMT == 3 && ((m_cached_ctx.CLAMP.MAXV & 0x2u) == 0))) ? ChannelFetch_BLUE : ChannelFetch_ALPHA;
 
 		// MGS3/Kill Zone
 		if (test_only)
+		{
 			return channel_select;
+		}
 
 		GL_INS("HW: %s channel", (channel_select == ChannelFetch_BLUE) ? "blue" : "alpha");
 
 		m_conf.ps.channel = channel_select;
 	}
-	else if (m_cached_ctx.CLAMP.WMS == 3 && ((m_cached_ctx.CLAMP.MINU & 0x8) == 0))
+	else if (m_cached_ctx.CLAMP.WMS == 3 && ((m_cached_ctx.CLAMP.MINU & 0x8u) == 0))
 	{
 		// Read either Red or Green. Let's check the V coordinate. 0-1 is likely top so
 		// red. 2-3 is likely bottom so green (actually depends on texture base pointer offset)
-		const bool green = (m_cached_ctx.CLAMP.WMT == 3 && ((m_cached_ctx.CLAMP.MAXV & 0x2) == 2)) || (PRIM->FST && (m_vertex->buff[0].V & 32));
-		if (green && (m_cached_ctx.FRAME.FBMSK & 0x00FFFFFF) == 0x00FFFFFF)
+		const bool green = (m_cached_ctx.CLAMP.WMT == 3 && ((m_cached_ctx.CLAMP.MAXV & 0x2u) == 2)) || (PRIM->FST && (m_vertex->buff[0].V & 32u));
+		if (green && (m_cached_ctx.FRAME.FBMSK & 0x00FFFFFFu) == 0x00FFFFFF)
 		{
 			// Typically used in Terminator 3
-			const int blue_mask = m_cached_ctx.FRAME.FBMSK >> 24;
+			const int blue_mask = static_cast<int>(m_cached_ctx.FRAME.FBMSK >> 24u);
 			int blue_shift = -1;
 
 			// Note: potentially we could also check the value of the clut
 			switch (blue_mask)
 			{
-				case 0xFF: pxAssert(0);      break;
-				case 0xFE: blue_shift = 1; break;
-				case 0xFC: blue_shift = 2; break;
-				case 0xF8: blue_shift = 3; break;
-				case 0xF0: blue_shift = 4; break;
-				case 0xE0: blue_shift = 5; break;
-				case 0xC0: blue_shift = 6; break;
-				case 0x80: blue_shift = 7; break;
-				default:                   break;
+				case 0xFF:
+				{
+					pxAssert(0);
+					break;
+				}
+				case 0xFE:
+				{
+					blue_shift = 1;
+					break;
+				}
+				case 0xFC:
+				{
+					blue_shift = 2;
+					break;
+				}
+				case 0xF8:
+				{
+					blue_shift = 3;
+					break;
+				}
+				case 0xF0:
+				{
+					blue_shift = 4;
+					break;
+				}
+				case 0xE0:
+				{
+					blue_shift = 5;
+					break;
+				}
+				case 0xC0:
+				{
+					blue_shift = 6;
+					break;
+				}
+				case 0x80:
+				{
+					blue_shift = 7;
+					break;
+				}
+				default:
+				{
+					break;
+				}
 			}
 
 			if (blue_shift >= 0)
@@ -6690,7 +7284,9 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 
 				GL_INS("HW: Green/Blue channel (%d, %d)", blue_shift, green_shift);
 				if (test_only)
+				{
 					return ChannelFetch_GXBY;
+				}
 
 				m_conf.cb_ps.ChannelShuffle = GSVector4i(blue_mask, blue_shift, green_mask, green_shift);
 				m_conf.ps.channel = ChannelFetch_GXBY;
@@ -6700,7 +7296,9 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 			{
 				GL_INS("HW: Green channel (wrong mask) (fbmask %x)", blue_mask);
 				if (test_only)
+				{
 					return ChannelFetch_GREEN;
+				}
 
 				m_conf.ps.channel = ChannelFetch_GREEN;
 			}
@@ -6709,7 +7307,9 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 		{
 			GL_INS("HW: Green channel");
 			if (test_only)
+			{
 				return ChannelFetch_GREEN;
+			}
 
 			m_conf.ps.channel = ChannelFetch_GREEN;
 		}
@@ -6718,7 +7318,9 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 			// Pop
 			GL_INS("HW: Red channel");
 			if (test_only)
+			{
 				return ChannelFetch_RED;
+			}
 
 			m_conf.ps.channel = ChannelFetch_RED;
 		}
@@ -6732,8 +7334,8 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 		ChannelFetch channel = ChannelFetch_NONE;
 		const GSLocalMemory::psm_t& t_psm = GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM];
 		const GSLocalMemory::psm_t& f_psm = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM];
-		GSVector4i block_offset = GSVector4i(min_uv.x / t_psm.bs.x, min_uv.y / t_psm.bs.y).xyxy();
-		GSVector4i m_r_block_offset = GSVector4i((m_r.x & (f_psm.pgs.x - 1)) / f_psm.bs.x, (m_r.y & (f_psm.pgs.y - 1)) / f_psm.bs.y);
+		const GSVector4i block_offset = GSVector4i(min_uv.x / t_psm.bs.x, min_uv.y / t_psm.bs.y).xyxy();
+		const GSVector4i m_r_block_offset = GSVector4i((m_r.x & (f_psm.pgs.x - 1)) / f_psm.bs.x, (m_r.y & (f_psm.pgs.y - 1)) / f_psm.bs.y);
 
 		// Adjust it back to the page boundary
 		min_uv.x -= block_offset.x * t_psm.bs.x;
@@ -6745,25 +7347,35 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 		//	block_offset.eq(m_r_block_offset))
 		{
 			if (min_uv.eq(GSVector4i::cxpr(0, 0, 0, 0)))
+			{
 				channel = ChannelFetch_RED;
+			}
 			else if (min_uv.eq(GSVector4i::cxpr(0, 2, 0, 0)))
+			{
 				channel = ChannelFetch_GREEN;
+			}
 			else if (min_uv.eq(GSVector4i::cxpr(8, 0, 0, 0)))
+			{
 				channel = ChannelFetch_BLUE;
+			}
 			else if (min_uv.eq(GSVector4i::cxpr(8, 2, 0, 0)))
+			{
 				channel = ChannelFetch_ALPHA;
+			}
 		}
 
 		if (channel != ChannelFetch_NONE)
 		{
 #ifdef ENABLE_OGL_DEBUG
-			static constexpr const char* channel_names[] = { "Red", "Green", "Blue", "Alpha" };
+			static constexpr const char* channel_names[] = {"Red", "Green", "Blue", "Alpha"};
 			GL_INS("HW: %s channel from min UV: r={%d,%d=>%d,%d} min uv = %d,%d", channel_names[static_cast<u32>(channel - 1)],
 				m_r.x, m_r.y, m_r.z, m_r.w, min_uv.x, min_uv.y);
 #endif
 
 			if (test_only)
+			{
 				return channel;
+			}
 
 			m_conf.ps.channel = channel;
 		}
@@ -6773,7 +7385,9 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 				m_r.x, m_r.y, m_r.z, m_r.w, min_uv.x, min_uv.y);
 
 			if (test_only)
+			{
 				return ChannelFetch_NONE;
+			}
 
 			m_channel_shuffle = false;
 			return false;
@@ -6815,7 +7429,9 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 		{
 			// We've probably gotten a fake number, so just reset it, it'll be updated again later.
 			if (rt->m_last_draw >= s_n)
+			{
 				rt->ResizeValidity(GSVector4i::zero());
+			}
 
 			m_channel_shuffle_width = src->m_TEX0.TBW;
 		}
@@ -6834,12 +7450,14 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 		// A good two test games for this is Ghost in the Shell (no region clamp) and Tekken 5 (offset clamp on shadows)
 		if (rt && rt->m_TEX0.TBP0 == m_cached_ctx.FRAME.Block())
 		{
-			const bool req_offset = (m_cached_ctx.CLAMP.WMS != 3 || (m_cached_ctx.CLAMP.MAXU & ~0xF) == 0) &&
-			                        (m_cached_ctx.CLAMP.WMT != 3 || (m_cached_ctx.CLAMP.MAXV & ~0x3) == 0);
+			const bool req_offset = (m_cached_ctx.CLAMP.WMS != 3 || (m_cached_ctx.CLAMP.MAXU & ~0xFu) == 0) &&
+			                        (m_cached_ctx.CLAMP.WMT != 3 || (m_cached_ctx.CLAMP.MAXV & ~0x3u) == 0);
 			//DevCon.Warning("HW: Draw %lld offset %d", s_n, frame_page_offset);
 			// Offset the frame but clear the draw offset
 			if (req_offset)
+			{
 				m_cached_ctx.FRAME.FBP += frame_page_offset;
+			}
 		}
 
 		m_in_target_draw |= frame_page_offset > 0;
@@ -6863,7 +7481,7 @@ __ri u32 GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool t
 		// If we're doing per page copying, then set the valid 1 frame ahead if we're continuing, as this will save the target lookup making a new target for the new row.
 		const u32 frame_offset = m_cached_ctx.FRAME.Block() + (IsPageCopy() ? 0x20 : 0);
 		GSVector4i new_valid = rt->m_valid;
-		int offset_height = static_cast<int>((((frame_offset - rt->m_TEX0.TBP0) >> 5) / rt->m_TEX0.TBW) * frame_psm.pgs.y) + frame_psm.pgs.y;
+		int offset_height = static_cast<int>((((frame_offset - rt->m_TEX0.TBP0) >> 5u) / rt->m_TEX0.TBW) * frame_psm.pgs.y) + frame_psm.pgs.y;
 
 		const int get_next_ctx = (m_state_flush_reason == CONTEXTCHANGE) ? m_env.PRIM.CTXT : m_backed_up_ctx;
 		const GSDrawingContext& next_ctx = m_env.CTXT[get_next_ctx];
@@ -6896,7 +7514,7 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		// PABE: Check condition early as an optimization, no blending when As < 128.
 		// For Cs*As + Cd*(1 - As) if As is 128 then blending can be disabled as well.
 		const bool PABE_skip = m_draw_env->PABE.PABE &&
-			((GetAlphaMinMax().max < 128) || (GetAlphaMinMax().max == 128 && ALPHA.A == 0 && ALPHA.B == 1 && ALPHA.C == 0 && ALPHA.D == 1));
+		                       ((GetAlphaMinMax().max < 128) || (GetAlphaMinMax().max == 128 && ALPHA.A == 0 && ALPHA.B == 1 && ALPHA.C == 0 && ALPHA.D == 1));
 
 		// No blending or coverage anti-aliasing so early exit
 		if (PABE_skip || !(NeedsBlending() || IsCoverageAlpha()))
@@ -6936,13 +7554,19 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		if (!PRIM->TME || m_cached_ctx.TEX0.TFX == TFX_MODULATE || m_vt.m_max.c.a == 0)
 		{
 			if (m_conf.ps.blend_a == 0)
+			{
 				m_conf.ps.blend_a = 2;
+			}
 
 			if (m_conf.ps.blend_b == 0)
+			{
 				m_conf.ps.blend_b = 2;
+			}
 
 			if (m_conf.ps.blend_d == 0)
+			{
 				m_conf.ps.blend_d = 2;
+			}
 		}
 	}
 	if (m_conf.ps.blend_c == 1)
@@ -6996,7 +7620,9 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		// A == B
 		// (A - B) * C, result will be 0.0f so set A B to Cs, C to As
 		if (m_conf.ps.blend_a != m_conf.ps.blend_b)
+		{
 			m_conf.ps.blend_d = m_conf.ps.blend_a;
+		}
 		m_conf.ps.blend_a = 0;
 		m_conf.ps.blend_b = 0;
 		m_conf.ps.blend_c = 0;
@@ -7008,8 +7634,7 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		m_conf.ps.blend_a = 0;
 		m_conf.ps.blend_b = 0;
 	}
-	else if (COLCLAMP.CLAMP && m_conf.ps.blend_a == 2
-		&& (m_conf.ps.blend_d == 2 || (m_conf.ps.blend_b == m_conf.ps.blend_d && (alpha_high_one || alpha_c1_high_min_one))))
+	else if (COLCLAMP.CLAMP && m_conf.ps.blend_a == 2 && (m_conf.ps.blend_d == 2 || (m_conf.ps.blend_b == m_conf.ps.blend_d && (alpha_high_one || alpha_c1_high_min_one))))
 	{
 		// CLAMP 1, negative result will be clamped to 0.
 		// Condition 1:
@@ -7048,7 +7673,9 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		m_conf.require_one_barrier |= true;
 	}
 	else
+	{
 		blend_ad_alpha_masked = false;
+	}
 
 	const u8 blend_index = static_cast<u8>(((m_conf.ps.blend_a * 3 + m_conf.ps.blend_b) * 3 + m_conf.ps.blend_c) * 3 + m_conf.ps.blend_d);
 	HWBlend blend = GSDevice::GetBlend(blend_index);
@@ -7056,7 +7683,9 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 
 	// Re set alpha, it was modified, must be done after index calculation
 	if (blend_ad_alpha_masked)
+	{
 		m_conf.ps.blend_c = ALPHA.C;
+	}
 
 	// HW blend can handle Cd output.
 	bool color_dest_blend = !!(blend_flag & BLEND_CD);
@@ -7066,10 +7695,10 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 
 	// HW blend can handle it, no need for sw or hw colclip, Cd*Alpha or Cd*(1 - Alpha) where Alpha <= 128.
 	bool color_dest_blend2 = !PABE && ((m_conf.ps.blend_a == 1 && m_conf.ps.blend_b == 2 && m_conf.ps.blend_d == 2) || (m_conf.ps.blend_a == 2 && m_conf.ps.blend_b == 1 && m_conf.ps.blend_d == 1)) &&
-		(alpha_eq_less_one || (alpha_c1_eq_less_max_one && new_rt_alpha_scale));
+	                         (alpha_eq_less_one || (alpha_c1_eq_less_max_one && new_rt_alpha_scale));
 	// HW blend can handle it, no need for sw or hw colclip, Cs*Alpha + Cd*(1 - Alpha) or Cd*Alpha + Cs*(1 - Alpha) where Alpha <= 128.
 	bool blend_zero_to_one_range = !PABE && ((m_conf.ps.blend_a == 0 && m_conf.ps.blend_b == 1 && m_conf.ps.blend_d == 1) || (blend_flag & BLEND_MIX3)) &&
-		(alpha_eq_less_one || (alpha_c1_eq_less_max_one && new_rt_alpha_scale));
+	                               (alpha_eq_less_one || (alpha_c1_eq_less_max_one && new_rt_alpha_scale));
 
 	// Do the multiplication in shader for blending accumulation: Cs*As + Cd or Cs*Af + Cd
 	bool accumulation_blend = !!(blend_flag & BLEND_ACCU);
@@ -7077,7 +7706,9 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 	// Ones that use (1 + Alpha) can't guarante the mixed sw+hw blending this enables will give an identical result to sw due to clamping
 	// But enable for everything else that involves dst color
 	if (alpha_eq_one && (m_conf.ps.blend_a != m_conf.ps.blend_d) && blend.dst != GSDevice::CONST_ZERO)
+	{
 		accumulation_blend = true;
+	}
 
 	// Blending doesn't require barrier, or sampling of the rt
 	const bool blend_non_recursive = !!(blend_flag & BLEND_NO_REC);
@@ -7115,35 +7746,42 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 	bool sw_blending = false;
 	// Try to lower sw blend on dx11, try to use blend multipass if possible on basic blend.
 	const bool blend_multipass_group = blend_multi_pass_support && !features.texture_barrier &&
-		(bmix1_multi_pass1 || bmix1_multi_pass2 || bmix3_multi_pass || (blend_flag & (BLEND_HW3 | BLEND_HW4 | BLEND_HW5 | BLEND_HW6 | BLEND_HW7 | BLEND_HW8 | BLEND_HW9)));
+	                                   (bmix1_multi_pass1 || bmix1_multi_pass2 || bmix3_multi_pass || (blend_flag & (BLEND_HW3 | BLEND_HW4 | BLEND_HW5 | BLEND_HW6 | BLEND_HW7 | BLEND_HW8 | BLEND_HW9)));
 
 	const bool barriers_supported = features.feedback_loops();
 	const bool blend_requires_barrier =
 		// We don't want the cases to be enabled if barriers aren't supported so limit it to no overlap.
 		(no_prim_overlap || barriers_supported)
 		// Impossible blending.
-		&& ((blend_flag & BLEND_A_MAX)
-		// Blend can be done in a single draw, and we already need a barrier.
-		// On fbfetch, one barrier is like full barrier.
-		|| (one_barrier && (no_prim_overlap || features.framebuffer_fetch))
-		// Blending with alpha > 1 will be wrong, except BLEND_HW2.
-		|| (!(blend_flag & BLEND_HW2) && !blend_multipass_group && (alpha_c2_high_one || alpha_c0_high_max_one) && no_prim_overlap)
-		// Ad blends are completely wrong without sw blend (Ad is 0.5 not 1 for 128). We can spare a barrier for it.
-		|| (blend_ad && !blend_multipass_group && no_prim_overlap && !new_rt_alpha_scale));
+	    && ((blend_flag & BLEND_A_MAX)
+			   // Blend can be done in a single draw, and we already need a barrier.
+			   // On fbfetch, one barrier is like full barrier.
+	           || (one_barrier && (no_prim_overlap || features.framebuffer_fetch))
+	           // Blending with alpha > 1 will be wrong, except BLEND_HW2.
+	           || (!(blend_flag & BLEND_HW2) && !blend_multipass_group && (alpha_c2_high_one || alpha_c0_high_max_one) && no_prim_overlap)
+	           // Ad blends are completely wrong without sw blend (Ad is 0.5 not 1 for 128). We can spare a barrier for it.
+	           || (blend_ad && !blend_multipass_group && no_prim_overlap && !new_rt_alpha_scale));
 
 	switch (GSConfig.AccurateBlendingUnit)
 	{
 		case AccBlendLevel::Maximum:
+		{
 			sw_blending |= true;
 			accumulation_blend &= !barriers_supported || (GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 32);
 			[[fallthrough]];
+		}
 		case AccBlendLevel::Full:
+		{
 			sw_blending |= m_conf.ps.blend_a != m_conf.ps.blend_b && alpha_c0_high_max_one;
 			[[fallthrough]];
+		}
 		case AccBlendLevel::High:
+		{
 			sw_blending |= (alpha_c1_high_max_one || alpha_c1_high_no_rta_correct) || (m_conf.ps.blend_a != m_conf.ps.blend_b && alpha_c2_high_one);
 			[[fallthrough]];
+		}
 		case AccBlendLevel::Medium:
+		{
 			// Initial idea was to enable accurate blending for sprite rendering to handle
 			// correctly post-processing effect. Some games (ZoE) use tons of sprites as particles.
 			// In order to keep it fast, let's limit it to smaller draw call.
@@ -7151,8 +7789,10 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 			// We don't want the cases to be enabled if barriers aren't supported so limit it to no overlap.
 			sw_blending &= (no_prim_overlap || barriers_supported);
 			[[fallthrough]];
+		}
 		case AccBlendLevel::Basic:
 		default:
+		{
 			// Prefer sw blend if possible.
 			color_dest_blend &= !m_conf.ps.dither;
 			color_dest_blend2 &= !(prefer_sw_blend || m_conf.ps.dither);
@@ -7166,10 +7806,13 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 			blend_mix &= !sw_blending;
 			sw_blending |= blend_mix;
 			[[fallthrough]];
+		}
 		case AccBlendLevel::Minimum:
+		{
 			// Enable sw blending for non recursive mode.
 			sw_blending |= blend_non_recursive;
 			break;
+		}
 	}
 
 	const bool force_sw_blending =
@@ -7180,10 +7823,10 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		// If we are doing depth feedback with a second RT we must use SW blending to avoid
 		// mixing dual source blending with multiple render targets.
 		(m_conf.ps.IsFeedbackLoopDepth() && !features.depth_feedback) ||
-		
+
 		// Force SW blending with barriers.
 		GSConfig.UseDebugBlend;
-	
+
 	if (force_sw_blending)
 	{
 		sw_blending = true;
@@ -7233,11 +7876,11 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		{
 			// The fastest algo that requires a single pass
 			GL_INS("HW: COLCLIP Free mode ENABLED");
-			m_conf.ps.colclip  = 1;
-			sw_blending        = true;
+			m_conf.ps.colclip = 1;
+			sw_blending = true;
 			// Disable the colclip hw algo
 			accumulation_blend = false;
-			blend_mix          = false;
+			blend_mix = false;
 			m_conf.colclip_mode = (has_colclip_texture && !NextDrawColClip()) ? GSHWDrawConfig::ColClipMode::ResolveOnly : GSHWDrawConfig::ColClipMode::NoModify;
 		}
 		else if (accumulation_blend)
@@ -7289,10 +7932,10 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 			{
 				// PABE sw blend:
 				// Disable hw/sw mix and do pure sw blend with reading the framebuffer.
-				color_dest_blend   = false;
+				color_dest_blend = false;
 				accumulation_blend = false;
-				blend_mix          = false;
-				m_conf.ps.pabe     = 1;
+				blend_mix = false;
+				m_conf.ps.pabe = 1;
 
 				// hw colclip mode should be disabled when doing sw blend, swap with sw colclip.
 				if (m_conf.ps.colclip_hw)
@@ -7318,7 +7961,6 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		// Blend output will be Cd, disable hw/sw blending.
 		m_conf.blend = {};
 		m_conf.ps.blend_a = m_conf.ps.blend_b = m_conf.ps.blend_c = m_conf.ps.blend_d = 0;
-		sw_blending = false; // DATE_PRIMID
 
 		// Output is Cd, set rgb write to 0.
 		m_conf.colormask.wrgba &= 0x8;
@@ -7329,7 +7971,7 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 		{
 			const bool afail_fb_only = m_cached_ctx.TEST.AFAIL == AFAIL_FB_ONLY;
 			const bool full_cover = rt->m_valid.rintersect(m_r).eq(rt->m_valid) && m_primitive_covers_without_gaps == NoGapsType::FullCover &&
-				!(date_options.enabled || !afail_fb_only || !IsDepthAlwaysPassing());
+			                        !(date_options.enabled || !afail_fb_only || !IsDepthAlwaysPassing());
 
 			// Restrict this to only when we're overwriting the whole target.
 			new_rt_alpha_scale = full_cover;
@@ -7341,7 +7983,9 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 	{
 		// Require the fix alpha vlaue
 		if (m_conf.ps.blend_c == 2)
+		{
 			m_conf.cb_ps.TA_MaxDepth_Af.a = static_cast<float>(AFIX) / 128.0f;
+		}
 
 		if (accumulation_blend)
 		{
@@ -7350,11 +7994,17 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 
 			// Remove Cd from sw blend, it's handled in hw
 			if (m_conf.ps.blend_a == 1)
+			{
 				m_conf.ps.blend_a = 2;
+			}
 			if (m_conf.ps.blend_b == 1)
+			{
 				m_conf.ps.blend_b = 2;
+			}
 			if (m_conf.ps.blend_d == 1)
+			{
 				m_conf.ps.blend_d = 2;
+			}
 
 			if (m_conf.ps.blend_a == 2)
 			{
@@ -7457,11 +8107,17 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 			// No need to set a_masked bit for blend_ad_alpha_masked case
 			const bool blend_non_recursive_one_barrier = blend_non_recursive && blend_ad_alpha_masked;
 			if (blend_non_recursive_one_barrier)
+			{
 				m_conf.require_one_barrier |= true;
+			}
 			else if (features.feedback_loops())
+			{
 				m_conf.require_full_barrier |= !blend_non_recursive;
+			}
 			else
+			{
 				m_conf.require_one_barrier |= !blend_non_recursive;
+			}
 		}
 	}
 	else
@@ -7477,7 +8133,7 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 			const bool afail_always_fb_alpha = m_cached_ctx.TEST.AFAIL == AFAIL_FB_ONLY || (m_cached_ctx.TEST.AFAIL == AFAIL_RGB_ONLY && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].trbpp != 32);
 			const bool always_passing_alpha = !m_cached_ctx.TEST.ATE || afail_always_fb_alpha || (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ATST_ALWAYS);
 			const bool full_cover = rt->m_valid.rintersect(m_r).eq(rt->m_valid) && m_primitive_covers_without_gaps == NoGapsType::FullCover &&
-				!(date_options.primid || date_options.barrier || !always_passing_alpha || !IsDepthAlwaysPassing());
+			                        !(date_options.primid || date_options.barrier || !always_passing_alpha || !IsDepthAlwaysPassing());
 
 			if (!full_cover)
 			{
@@ -7631,7 +8287,7 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 			// Remove second color output when unused. Works around bugs in some drivers (e.g. Intel).
 			m_conf.blend_multi_pass.no_color1 = !m_conf.blend_multi_pass.enable ||
 			                                    (!GSDevice::IsDualSourceBlendFactor(m_conf.blend_multi_pass.blend.src_factor) &&
-			                                     !GSDevice::IsDualSourceBlendFactor(m_conf.blend_multi_pass.blend.dst_factor));
+													!GSDevice::IsDualSourceBlendFactor(m_conf.blend_multi_pass.blend.dst_factor));
 		}
 
 		if (!m_conf.blend_multi_pass.enable && blend_flag & BLEND_HW1)
@@ -7647,11 +8303,7 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 			m_conf.ps.blend_hw = static_cast<u8>(HWBlendType::SRC_DOUBLE);
 		}
 
-		if (m_conf.ps.blend_c == 2 && (m_conf.ps.blend_hw == static_cast<u8>(HWBlendType::SRC_ALPHA_DST_FACTOR)
-			|| m_conf.ps.blend_hw == static_cast<u8>(HWBlendType::SRC_HALF_ONE_DST_FACTOR)
-			|| m_conf.ps.blend_hw == static_cast<u8>(HWBlendType::SRC_INV_DST_BLEND_HALF)
-			|| m_conf.ps.blend_hw == static_cast<u8>(HWBlendType::INV_SRC_DST_BLEND_HALF)
-			|| m_conf.blend_multi_pass.blend_hw == static_cast<u8>(HWBlendType::SRC_ALPHA_DST_FACTOR)))
+		if (m_conf.ps.blend_c == 2 && (m_conf.ps.blend_hw == static_cast<u8>(HWBlendType::SRC_ALPHA_DST_FACTOR) || m_conf.ps.blend_hw == static_cast<u8>(HWBlendType::SRC_HALF_ONE_DST_FACTOR) || m_conf.ps.blend_hw == static_cast<u8>(HWBlendType::SRC_INV_DST_BLEND_HALF) || m_conf.ps.blend_hw == static_cast<u8>(HWBlendType::INV_SRC_DST_BLEND_HALF) || m_conf.blend_multi_pass.blend_hw == static_cast<u8>(HWBlendType::SRC_ALPHA_DST_FACTOR)))
 		{
 			m_conf.cb_ps.TA_MaxDepth_Af.a = static_cast<float>(AFIX) / 128.0f;
 		}
@@ -7667,7 +8319,9 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 
 	// Notify the shader that it needs to invert rounding
 	if (m_conf.blend.op == GSDevice::OP_REV_SUBTRACT)
+	{
 		m_conf.ps.round_inv = 1;
+	}
 
 	// DATE_PRIMID interact very badly with sw blending. DATE_PRIMID uses the primitiveID to find the primitive
 	// that write the bad alpha value. Sw blending will force the draw to run primitive by primitive
@@ -7686,11 +8340,13 @@ void GSRendererHW::EmulateBlending(int rt_alpha_min, int rt_alpha_max, DATEOptio
 
 // In certain cases using a ROV with depth or color will force the other one
 // because of how color and depth interact via testing.
-__fi void GSRendererHW::GetForcedROVUsage(bool& rov_color, bool& rov_depth)
+PCSX2_FORCE_INLINE void GSRendererHW::GetForcedROVUsage(bool& rov_color, bool& rov_depth)
 {
 	// Cannot force if both are already enabled or disabled.
 	if (rov_color == rov_depth)
+	{
 		return;
+	}
 
 	// Force color ROV if depth ROV is used.
 	if (rov_depth)
@@ -7711,13 +8367,13 @@ __fi void GSRendererHW::GetForcedROVUsage(bool& rov_color, bool& rov_depth)
 
 	// If we use color ROV with discard or the pixel shader writes to depth,
 	// we cannot use early depth stencil, so must use depth ROV with feedback.
-	
+
 	// Separate flag for DATE since they are many methods and the interaction with ROV is not clear.
 	const bool date = m_cached_ctx.TEST.DATE;
 
 	// Alpha test might require depth feedback once we configure ROV.
 	const bool atst_needs_depth = m_cached_ctx.TEST.ATE &&
-		(m_cached_ctx.TEST.AFAIL == AFAIL_FB_ONLY || m_cached_ctx.TEST.AFAIL == AFAIL_RGB_ONLY);
+	                              (m_cached_ctx.TEST.AFAIL == AFAIL_FB_ONLY || m_cached_ctx.TEST.AFAIL == AFAIL_RGB_ONLY);
 
 	if (rov_color && (m_conf.ps.HasShaderDiscard() || m_conf.ps.HasDepthOutput() || date || atst_needs_depth))
 	{
@@ -7731,7 +8387,9 @@ void GSRendererHW::DetermineROVUsage(GSTextureCache::Target* rt, GSTextureCache:
 	const GSDevice::FeatureSupport& features = g_gs_device->Features();
 
 	if (!(GSConfig.HWROV && features.rov))
+	{
 		return;
+	}
 
 	GL_PUSH("HW: ROV Setup");
 
@@ -7778,13 +8436,15 @@ void GSRendererHW::DetermineROVUsage(GSTextureCache::Target* rt, GSTextureCache:
 
 	// In certain cases, ROV in color or depth will force ROV in the other for correctness.
 	if (rt && ds)
+	{
 		GetForcedROVUsage(use_rov_color, use_rov_depth);
+	}
 
 	// Get the number of barriers that would be used with the current config.
-	u32 barriers = 1; 
+	u32 barriers = 1;
 	if (full_barrier)
 	{
-		if (m_drawlist.size() > 0)
+		if (!m_drawlist.empty())
 		{
 			barriers = static_cast<u32>(m_drawlist.size()); // Already computed
 		}
@@ -7809,7 +8469,7 @@ void GSRendererHW::DetermineROVUsage(GSTextureCache::Target* rt, GSTextureCache:
 			s_n, rt ? rt->m_texture : nullptr, ds ? ds->m_texture : nullptr, barriers);
 		return;
 	}
-	
+
 	if (activate)
 	{
 		GL_ROV("ROV activated: Draw=%05lld | C=%016p | D=%016p | BAR=%d | C=[%d=>%d] | D=[%d=>%d].",
@@ -7849,9 +8509,11 @@ void GSRendererHW::ConfigureROV(bool color_rov, bool depth_rov)
 		if (m_conf.colormask.wrgba != 0 && m_conf.colormask.wrgba != 0xF)
 		{
 			if (!m_conf.ps.fbmask)
+			{
 				m_conf.cb_ps.FbMask = GSVector4i::zero();
+			}
 			const GSVector4i fbmask = GSVector4i(m_conf.colormask.wr ? 0 : 0xFF, m_conf.colormask.wg ? 0 : 0xFF,
-			                                     m_conf.colormask.wb ? 0 : 0xFF, m_conf.colormask.wa ? 0 : 0xFF);
+				m_conf.colormask.wb ? 0 : 0xFF, m_conf.colormask.wa ? 0 : 0xFF);
 			m_conf.ps.fbmask = true;
 			m_conf.cb_ps.FbMask |= fbmask;
 			GL_INS("ROV: FbMask={R=%x, G=%x, B=%x, A=%x}",
@@ -7868,7 +8530,9 @@ void GSRendererHW::ConfigureROV(bool color_rov, bool depth_rov)
 			m_conf.ps.blend_d = m_optimized_blend.D;
 
 			if (m_conf.ps.blend_c == ALPHA_C_FIX)
+			{
 				m_conf.cb_ps.TA_MaxDepth_Af.a = m_optimized_blend.FIX / 128.0f;
+			}
 
 			// Disable HW or mixed blend or multipass blend
 			m_conf.blend = {};
@@ -7934,7 +8598,8 @@ void GSRendererHW::ConfigureROV(bool color_rov, bool depth_rov)
 		if (m_cached_ctx.TEST.ATE && m_conf.alpha_test != GSHWDrawConfig::AlphaTestMode::KEEP)
 		{
 			GL_INS("ROV: Using SW feedback alpha test%s", m_conf.alpha_second_pass.enable ?
-				" and disabling alpha second pass" : "");
+															  " and disabling alpha second pass" :
+															  "");
 
 			m_conf.alpha_test = GSHWDrawConfig::AlphaTestMode::FEEDBACK;
 
@@ -7977,32 +8642,44 @@ void GSRendererHW::ConvertTextureTypeROVSingle(GSTextureCache::Target* tgt, bool
 
 	const GSTexture::Usage usage = shader_write ? GSTexture::ShaderWriteTarget : GSTexture::FeedbackTarget;
 	if (GSTexture* new_tex = depth ?
-		(shader_write ?
-			g_gs_device->FetchSurface(usage, old_tex->GetSize(), 1, GSTexture::Format::DepthColor, false, true) :
-			g_gs_device->CreateDepthStencil(old_tex->GetSize(), false, true)) :
-			g_gs_device->FetchSurface(usage, old_tex->GetSize(), 1, GSTexture::Format::Color, false, true))
+	                             (shader_write ?
+										 g_gs_device->FetchSurface(usage, old_tex->GetSize(), 1, GSTexture::Format::DepthColor, false, true) :
+										 g_gs_device->CreateDepthStencil(old_tex->GetSize(), false, true)) :
+	                             g_gs_device->FetchSurface(usage, old_tex->GetSize(), 1, GSTexture::Format::Color, false, true))
 	{
 		switch (old_tex->GetState())
 		{
 			case GSTexture::State::Cleared:
+			{
 				if (depth)
+				{
 					g_gs_device->ClearDepth(new_tex, old_tex->GetClearDepth());
+				}
 				else
+				{
 					g_gs_device->ClearRenderTarget(new_tex, old_tex->GetClearColor());
+				}
 				break;
+			}
 			case GSTexture::State::Invalidated:
+			{
 				g_gs_device->InvalidateRenderTarget(new_tex);
 				break;
+			}
 			case GSTexture::State::Dirty:
+			{
 				g_gs_device->StretchRectAuto(old_tex, new_tex, Nearest);
 
 				// Count stats as part of both standard and ROV.
 				g_perfmon.Put(GSPerfMon::TextureCopiesROV, 1.0);
 				g_perfmon.Put(GSPerfMon::DrawCallsROV, 1.0);
 				break;
+			}
 			default:
+			{
 				pxAssert(false);
 				break;
+			}
 		}
 
 #if PCSX2_DEVBUILD
@@ -8024,9 +8701,13 @@ void GSRendererHW::ConvertTextureTypeROVSingle(GSTextureCache::Target* tgt, bool
 
 		// Fixup the backend config.
 		if (depth)
+		{
 			m_conf.ds = new_tex;
+		}
 		else
+		{
 			m_conf.rt = new_tex;
+		}
 
 		g_gs_device->Recycle(old_tex);
 	}
@@ -8059,26 +8740,32 @@ void GSRendererHW::ConvertTextureTypeROV(GSTextureCache::Target* rt, GSTextureCa
 	}
 }
 
-__ri static constexpr bool IsRedundantClamp(u8 clamp, u32 clamp_min, u32 clamp_max, u32 tsize)
+PCSX2_RELEASE_INLINE static constexpr bool IsRedundantClamp(u8 clamp, u32 clamp_min, u32 clamp_max, u32 tsize)
 {
 	// Don't shader sample when the clamp/repeat is configured to the texture size.
 	const u32 textent = (1u << tsize) - 1u;
 	if (clamp == CLAMP_REGION_CLAMP)
+	{
 		return (clamp_min == 0 && clamp_max >= textent);
+	}
 	else if (clamp == CLAMP_REGION_REPEAT)
+	{
 		return (clamp_max == 0 && clamp_min == textent);
+	}
 	else
+	{
 		return false;
+	}
 }
 
-__ri static constexpr u8 EffectiveClamp(u8 clamp, bool has_region)
+PCSX2_RELEASE_INLINE static constexpr u8 EffectiveClamp(u8 clamp, bool has_region)
 {
 	// When we have extracted the region in the texture, we can use the hardware sampler for repeat/clamp.
 	// (weird flip here because clamp/repeat is inverted for region vs non-region).
 	return (clamp >= CLAMP_REGION_CLAMP && has_region) ? (clamp ^ 3) : clamp;
 }
 
-__ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds, GSTextureCache::Source* tex,
+PCSX2_RELEASE_INLINE void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds, GSTextureCache::Source* tex,
 	const TextureMinMaxResult& tmm, GSDevice::RecycledTexture& src_copy)
 {
 	// don't overwrite the texture when using channel shuffle, but keep the palette
@@ -8112,9 +8799,9 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	// we keep the shader clamp. See #5851 on github, and the note in Draw().
 	[[maybe_unused]] static constexpr const char* clamp_modes[] = {"REPEAT", "CLAMP", "REGION_CLAMP", "REGION_REPEAT"};
 	const bool redundant_wms = IsRedundantClamp(m_cached_ctx.CLAMP.WMS, m_cached_ctx.CLAMP.MINU,
-	                                            m_cached_ctx.CLAMP.MAXU, m_cached_ctx.TEX0.TW);
+		m_cached_ctx.CLAMP.MAXU, m_cached_ctx.TEX0.TW);
 	const bool redundant_wmt = IsRedundantClamp(m_cached_ctx.CLAMP.WMT, m_cached_ctx.CLAMP.MINV,
-	                                            m_cached_ctx.CLAMP.MAXV, m_cached_ctx.TEX0.TH);
+		m_cached_ctx.CLAMP.MAXV, m_cached_ctx.TEX0.TH);
 	const u8 wms = EffectiveClamp(m_cached_ctx.CLAMP.WMS, !tex->m_target && (source_region.HasX() || redundant_wms));
 	const u8 wmt = EffectiveClamp(m_cached_ctx.CLAMP.WMT, !tex->m_target && (source_region.HasY() || redundant_wmt));
 	const bool complex_wms_wmt = !!((wms | wmt) & 2) || target_region;
@@ -8145,8 +8832,8 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 				trilinear = static_cast<u8>(GS_MIN_FILTER::Linear_Mipmap_Linear);
 				trilinear_auto = !tex->m_target && (!need_mipmap || !GSConfig.HWMipmap);
 			}
+			break;
 		}
-		break;
 
 		case TriFiltering::PS2:
 		case TriFiltering::Automatic:
@@ -8157,12 +8844,14 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 				trilinear = m_context->TEX1.MMIN;
 				trilinear_auto = !tex->m_target && !GSConfig.HWMipmap;
 			}
+			break;
 		}
-		break;
 
 		case TriFiltering::Off:
 		default:
+		{
 			break;
+		}
 	}
 
 	// 1 and 0 are equivalent
@@ -8173,7 +8862,9 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	// just pretend it's not a depth format, since in the texture cache, it's not.
 	// Other games worth testing: Area 51, Burnout
 	if (psm.depth && m_vt.IsLinear() && tex->GetTexture()->IsDepthLike())
+	{
 		GL_INS("HW: WARNING: Depth + bilinear filtering not supported");
+	}
 
 	// Performance note:
 	// 1/ Don't set 0 as it is the default value
@@ -8191,7 +8882,8 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 		// Require a float conversion if the texure is a depth otherwise uses Integral scaling
 		if (psm.depth)
 		{
-			m_conf.ps.depth_fmt = !tex->m_texture->IsDepthLike() ? 3 : tex->m_32_bits_fmt ? 1 : 2;
+			m_conf.ps.depth_fmt = !tex->m_texture->IsDepthLike() ? 3 : tex->m_32_bits_fmt ? 1 :
+			                                                                                2;
 		}
 
 		// Shuffle is a 16 bits format, so aem is always required
@@ -8222,13 +8914,17 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 				const GSVertex* v = &m_vertex->buff[0];
 				if (PRIM->FST)
 				{
-					const int x1_frac = ((v[1].XYZ.X - m_context->XYOFFSET.OFX) & 0xf);
-					const int y1_frac = ((v[1].XYZ.Y - m_context->XYOFFSET.OFY) & 0xf);
+					const int x1_frac = static_cast<int>(((v[1].XYZ.X - m_context->XYOFFSET.OFX) & 0xfu));
+					const int y1_frac = static_cast<int>(((v[1].XYZ.Y - m_context->XYOFFSET.OFY) & 0xfu));
 
 					if (!(x1_frac & 8))
+					{
 						m_conf.cb_vs.texture_offset.x = (1.0f - ((0.5f / (tex->m_unscaled_size.x * tex->m_scale)) * tex->m_unscaled_size.x)) * 8.0f;
+					}
 					if (!(y1_frac & 8))
+					{
 						m_conf.cb_vs.texture_offset.y = (1.0f - ((0.5f / (tex->m_unscaled_size.y * tex->m_scale)) * tex->m_unscaled_size.y)) * 8.0f;
+					}
 				}
 			}
 		}
@@ -8258,11 +8954,17 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 		{
 			// FIXME Potentially improve fmt field in GSLocalMemory
 			if (m_cached_ctx.TEX0.PSM == PSMT4HL)
+			{
 				m_conf.ps.pal_fmt = 1;
+			}
 			else if (m_cached_ctx.TEX0.PSM == PSMT4HH)
+			{
 				m_conf.ps.pal_fmt = 2;
+			}
 			else
+			{
 				m_conf.ps.pal_fmt = 3;
+			}
 
 			// Alpha channel of the RT is reinterpreted as an index. Star
 			// Ocean 3 uses it to emulate a stencil buffer.  It is a very
@@ -8293,18 +8995,22 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 				const GSVertex* v = &m_vertex->buff[0];
 				if (PRIM->FST)
 				{
-					const int x1_frac = ((v[1].XYZ.X - m_context->XYOFFSET.OFX) & 0xf);
-					const int y1_frac = ((v[1].XYZ.Y - m_context->XYOFFSET.OFY) & 0xf);
+					const int x1_frac = static_cast<int>(((v[1].XYZ.X - m_context->XYOFFSET.OFX) & 0xfu));
+					const int y1_frac = static_cast<int>(((v[1].XYZ.Y - m_context->XYOFFSET.OFY) & 0xfu));
 
 					if (!(x1_frac & 8))
+					{
 						m_conf.cb_vs.texture_offset.x = (1.0f - ((0.5f / (tex->m_unscaled_size.x * tex->m_scale)) * tex->m_unscaled_size.x)) * 8.0f;
+					}
 					if (!(y1_frac & 8))
+					{
 						m_conf.cb_vs.texture_offset.y = (1.0f - ((0.5f / (tex->m_unscaled_size.y * tex->m_scale)) * tex->m_unscaled_size.y)) * 8.0f;
+					}
 				}
 				else if (m_vt.m_eq.q)
 				{
-					const float tw = static_cast<float>(1 << m_cached_ctx.TEX0.TW);
-					const float th = static_cast<float>(1 << m_cached_ctx.TEX0.TH);
+					const float tw = static_cast<float>(static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW}));
+					const float th = static_cast<float>(static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH}));
 					const float q = v[0].RGBAQ.Q;
 
 					m_conf.cb_vs.texture_offset.x = 0.5f * q / tw;
@@ -8314,7 +9020,7 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 		}
 
 		if (m_vt.m_primclass == GS_SPRITE_CLASS && m_index->tail >= 4 && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp >= 16 &&
-			((tex->m_from_target_TEX0.PSM & 0x30) == 0x30 || GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pal > 0))
+			((tex->m_from_target_TEX0.PSM & 0x30u) == 0x30 || GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pal > 0))
 		{
 			HandleManualDeswizzle();
 		}
@@ -8350,10 +9056,10 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	m_conf.ps.ltf = bilinear && shader_emulated_sampler;
 	m_conf.ps.point_sampler = g_gs_device->Features().broken_point_sampler && GSConfig.GPUPaletteConversion && !target_region && (!bilinear || shader_emulated_sampler);
 
-	const int tw = static_cast<int>(1 << m_cached_ctx.TEX0.TW);
-	const int th = static_cast<int>(1 << m_cached_ctx.TEX0.TH);
-	const int miptw = 1 << tex->m_TEX0.TW;
-	const int mipth = 1 << tex->m_TEX0.TH;
+	const int tw = static_cast<int>(static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW}));
+	const int th = static_cast<int>(static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH}));
+	const int miptw = static_cast<int>(1u << u32{tex->m_TEX0.TW});
+	const int mipth = static_cast<int>(1u << u64{tex->m_TEX0.TH});
 
 	const GSVector4 WH(static_cast<float>(tw), static_cast<float>(th), miptw * scale, mipth * scale);
 
@@ -8400,9 +9106,9 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 		// Bigger problem when WH is 1024x1024 and the target is only small.
 		// This "fixes" a lot of the rainbow garbage in games when upscaling (and xenosaga shadows + VP2 forest seem quite happy).
 		// Note that this is done on the original texture scale, during upscales it can mess up otherwise.
-		const GSVector4 region_clamp_offset = ((GSConfig.UserHacks_HalfPixelOffset == GSHalfPixelOffset::Native && tex->GetScale() > 1.0f) && !m_channel_shuffle) ? 
-												(GSVector4::cxpr(1.0f, 1.0f, 0.1f, 0.1f) + (GSVector4::cxpr(0.1f, 0.1f, 0.0f, 0.0f) * tex->GetScale())) :
-		                                         GSVector4::cxpr(0.5f, 0.5f, 0.1f, 0.1f);
+		const GSVector4 region_clamp_offset = ((GSConfig.UserHacks_HalfPixelOffset == GSHalfPixelOffset::Native && tex->GetScale() > 1.0f) && !m_channel_shuffle) ?
+		                                          (GSVector4::cxpr(1.0f, 1.0f, 0.1f, 0.1f) + (GSVector4::cxpr(0.1f, 0.1f, 0.0f, 0.0f) * tex->GetScale())) :
+		                                          GSVector4::cxpr(0.5f, 0.5f, 0.1f, 0.1f);
 
 		const GSVector4 region_clamp = (GSVector4(clamp) + region_clamp_offset) / WH.xyxy();
 		if (wms >= CLAMP_REGION_CLAMP)
@@ -8459,7 +9165,9 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 		m_conf.ps.sw_aniso = anisotropic ? GSConfig.MaxAnisotropy : 0;
 		m_conf.sampler.triln = trilinear;
 		if (anisotropic && !trilinear_manual)
+		{
 			m_conf.ps.automatic_lod = 1;
+		}
 	}
 
 	// clamp to base level if we're not providing or generating mipmaps
@@ -8467,7 +9175,7 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	m_conf.sampler.lodclamp = !(trilinear_manual || trilinear_auto);
 }
 
-__ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
+PCSX2_RELEASE_INLINE void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
 	const GSTextureCache::Source* tex, const TextureMinMaxResult& tmm, GSTextureCache::SourceRegion& source_region,
 	bool& target_region, GSVector2i& unscaled_size, float& scale, GSDevice::RecycledTexture& src_copy)
 {
@@ -8476,7 +9184,7 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 	const int frame_diff = rt ? static_cast<int>(m_cached_ctx.FRAME.Block() - rt->m_TEX0.TBP0) : 0;
 
 	// Needs to be called everywhere we return early except tex is fb, or read only depth.
-	auto HandleBarrierHazard = [&](bool src_empty) -> bool {
+	const auto HandleBarrierHazard = [&](bool src_empty) -> bool {
 		// Feedback loops conditions explained:
 		// RT: If texture barrier/multidraw fb copy is not supported we do an rt copy anyway in device
 		// which is why we allow the conditions to pass with one barrier.
@@ -8487,9 +9195,13 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 		{
 			m_conf.tex_hazard = GSHWDrawConfig::TEX_HAZARD_RT;
 			if (m_prim_overlap == PRIM_OVERLAP_NO || src_empty || m_channel_shuffle || !g_gs_device->Features().feedback_loops())
+			{
 				m_conf.require_one_barrier = true;
+			}
 			else
+			{
 				m_conf.require_full_barrier = true;
+			}
 
 			return true;
 		}
@@ -8506,9 +9218,13 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 			{
 				m_conf.tex_hazard = GSHWDrawConfig::TEX_HAZARD_DEPTH;
 				if (m_prim_overlap == PRIM_OVERLAP_NO || src_empty || m_channel_shuffle)
+				{
 					m_conf.require_one_barrier = true;
+				}
 				else
+				{
 					m_conf.require_full_barrier = true;
+				}
 
 				return true;
 			}
@@ -8534,9 +9250,13 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 				m_conf.tex = nullptr;
 				m_conf.ps.tex_is_fb = true;
 				if (m_prim_overlap == PRIM_OVERLAP_NO || !g_gs_device->Features().feedback_loops())
+				{
 					m_conf.require_one_barrier = true;
+				}
 				else
+				{
 					m_conf.require_full_barrier = true;
+				}
 
 				unscaled_size = rt->GetUnscaledSize();
 				scale = rt->GetScale();
@@ -8582,7 +9302,7 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 			if (!m_channel_shuffle)
 			{
 				const GSVector4i src_box_rect = GSVector4i(m_vt.m_min.t.x, m_vt.m_min.t.y, m_vt.m_max.t.x, m_vt.m_max.t.y);
-				const GSVector4i src_rect = src_box_rect + source_region.GetRect(rt->GetUnscaledSize().x, rt->GetUnscaledSize().y).xyxy();
+				const GSVector4i src_rect = src_box_rect + source_region.GetRect(ds->GetUnscaledSize().x, ds->GetUnscaledSize().y).xyxy();
 
 				// If the two don't overlap, there's no need to copy.
 				if (m_r.rintersect(src_rect).rempty())
@@ -8608,7 +9328,9 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 			const int frame_page_v = m_r.y / GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs.y;
 
 			if (tex_diff == frame_diff && tex_page_h == frame_page_h && tex_page_v == frame_page_v)
+			{
 				return;
+			}
 
 			src_target = tex->m_from_target;
 		}
@@ -8619,7 +9341,9 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 		}
 	}
 	else
+	{
 		src_target = tex->m_from_target;
+	}
 
 	// We need to copy. Try to cut down the source range as much as possible so we don't copy texels we're not reading.
 	const GSVector2i& src_unscaled_size = src_target->GetUnscaledSize();
@@ -8635,8 +9359,7 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 		if (m_channel_shuffle)
 		{
 			// Just make it the size of the RT, since it will be making a new target every draw (most likely) it saves making 130 new targets and drown
-			copy_size.x = rt->m_unscaled_size.x;
-			copy_size.y = rt->m_unscaled_size.y;
+			copy_size = rt ? rt->GetUnscaledSize() : src_unscaled_size;
 			copy_range.x = copy_range.y = 0;
 			copy_range.z = std::min(m_r.width() + 1, copy_size.x);
 			copy_range.w = std::min(m_r.height() + 1, copy_size.y);
@@ -8657,7 +9380,7 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 			const int clamp_vertical_page_offset = m_cached_ctx.CLAMP.WMT == CLAMP_REGION_REPEAT ? (m_cached_ctx.CLAMP.MAXV / GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pgs.y) : 0;
 			const int page_offset = ((m_cached_ctx.TEX0.TBP0 - src_target->m_TEX0.TBP0) >> 5) + clamp_horizontal_page_offset + clamp_vertical_page_offset;
 			const GSVector2i draw_offset = GSVector2i((static_cast<int>(m_vt.m_min.t.x) / GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pgs.x) * GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs.x,
-											(static_cast<int>(m_vt.m_min.t.y) / GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pgs.y) * GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs.y);
+				(static_cast<int>(m_vt.m_min.t.y) / GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pgs.y) * GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs.y);
 			const int horizontal_offset = ((page_offset % src_target->m_TEX0.TBW) * GSLocalMemory::m_psm[src_target->m_TEX0.PSM].pgs.x) + draw_offset.x;
 			const int vertical_offset = ((page_offset / src_target->m_TEX0.TBW) * GSLocalMemory::m_psm[src_target->m_TEX0.PSM].pgs.y) + draw_offset.y;
 
@@ -8711,21 +9434,29 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 	else
 	{
 		// If we're using TW/TH-based sizing, take the size from TEX0, not the target.
-		const GSVector2i tex_size = GSVector2i(1 << m_cached_ctx.TEX0.TW, 1 << m_cached_ctx.TEX0.TH);
+		const GSVector2i tex_size = GSVector2i(static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW}), static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH}));
 		copy_size.x = std::min(tex_size.x, src_unscaled_size.x);
 		copy_size.y = std::min(tex_size.y, src_unscaled_size.y);
 
 		// Use the texture min/max to get the copy range if not reinterpreted.
 		if (m_texture_shuffle || m_channel_shuffle)
+		{
 			copy_range = GSVector4i::loadh(copy_size);
+		}
 		else
+		{
 			copy_range = tmm.coverage;
+		}
 
 		// Texture size above might be invalid (Timesplitters 2), extend if needed.
 		if (m_cached_ctx.CLAMP.WMS >= CLAMP_REGION_CLAMP && copy_range.z > copy_size.x)
+		{
 			copy_size.x = src_unscaled_size.x;
+		}
 		if (m_cached_ctx.CLAMP.WMT >= CLAMP_REGION_CLAMP && copy_range.w > copy_size.y)
+		{
 			copy_size.y = src_unscaled_size.y;
+		}
 
 		// Apply target region offset.
 		// TODO: Shrink the output texture to only the copy size.
@@ -8795,7 +9526,7 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 		// Can't use box filtering on depth (yet), or fractional scales.
 		if (src_target->m_texture->IsDepthStencil() || std::floor(src_target->GetScale()) != src_target->GetScale())
 		{
-			GSVector4 src_rect = GSVector4(tmm.coverage) / GSVector4(GSVector4i::loadh(src_unscaled_size).zwzw());
+			const GSVector4 src_rect = GSVector4(tmm.coverage) / GSVector4(GSVector4i::loadh(src_unscaled_size).zwzw());
 			const GSVector4 dst_rect = GSVector4(tmm.coverage);
 			g_gs_device->StretchRectAuto(src_target->m_texture, src_rect, src_copy.get(), dst_rect, Nearest);
 		}
@@ -8848,7 +9579,9 @@ bool GSRendererHW::CanUseTexIsFB(const GSTextureCache::Target* rt, const GSTextu
 	if (tex->GetRegion().HasX() || tex->GetRegion().HasY())
 	{
 		if (m_cached_ctx.FRAME.Block() != m_cached_ctx.TEX0.TBP0)
+		{
 			return false;
+		}
 	}
 
 	// If it's a channel shuffle, tex-is-fb should be fine.
@@ -8863,10 +9596,14 @@ bool GSRendererHW::CanUseTexIsFB(const GSTextureCache::Target* rt, const GSTextu
 	{
 		// We can't do tex is FB if the source and destination aren't pointing to the same bit of texture.
 		if (floor(abs(m_vt.m_min.t.y) + tex->m_region.GetMinY()) != floor(abs(m_vt.m_min.p.y)))
+		{
 			return false;
+		}
 
 		if (abs(floor(abs(m_vt.m_min.t.x) + tex->m_region.GetMinX()) - floor(abs(m_vt.m_min.p.x))) > 16)
+		{
 			return false;
+		}
 
 		GL_CACHE("HW: Enabling tex-is-fb for texture shuffle.");
 		return true;
@@ -8968,50 +9705,52 @@ bool GSRendererHW::CanUseTexIsFB(const GSTextureCache::Target* rt, const GSTextu
 
 void GSRendererHW::GetAlphaTestConfigPS(const u32 atst, const u8 aref, const bool invert_test, PS_ATST& ps_atst_out, float& aref_out)
 {
-	static const u32 inverted_atst[] = {
-		ATST_ALWAYS,
-		ATST_NEVER,
-		ATST_GEQUAL,
-		ATST_GREATER,
-		ATST_NOTEQUAL,
-		ATST_LESS,
-		ATST_LEQUAL,
-		ATST_EQUAL
-	};
-
 	constexpr float small_val = 0x100p-23f;
+	aref_out = static_cast<float>(aref);
 
-	switch (invert_test ? inverted_atst[atst] : atst)
+	switch (atst)
 	{
 		case ATST_LESS:
+		{
 			aref_out = static_cast<float>(aref) - small_val;
-			ps_atst_out = PS_ATST::LEQUAL;
+			ps_atst_out = invert_test ? PS_ATST::GEQUAL : PS_ATST::LEQUAL;
 			break;
+		}
 		case ATST_LEQUAL:
+		{
 			aref_out = static_cast<float>(aref) - small_val + 1.0f;
-			ps_atst_out = PS_ATST::LEQUAL;
+			ps_atst_out = invert_test ? PS_ATST::GEQUAL : PS_ATST::LEQUAL;
 			break;
+		}
 		case ATST_GEQUAL:
+		{
 			aref_out = static_cast<float>(aref) - small_val;
-			ps_atst_out = PS_ATST::GEQUAL;
+			ps_atst_out = invert_test ? PS_ATST::LEQUAL : PS_ATST::GEQUAL;
 			break;
+		}
 		case ATST_GREATER:
+		{
 			aref_out = static_cast<float>(aref) - small_val + 1.0f;
-			ps_atst_out = PS_ATST::GEQUAL;
+			ps_atst_out = invert_test ? PS_ATST::LEQUAL : PS_ATST::GEQUAL;
 			break;
+		}
 		case ATST_EQUAL:
-			aref_out = static_cast<float>(aref);
-			ps_atst_out = PS_ATST::EQUAL;
+		{
+			ps_atst_out = invert_test ? PS_ATST::NOTEQUAL : PS_ATST::EQUAL;
 			break;
+		}
 		case ATST_NOTEQUAL:
-			aref_out = static_cast<float>(aref);
-			ps_atst_out = PS_ATST::NOTEQUAL;
+		{
+			ps_atst_out = invert_test ? PS_ATST::EQUAL : PS_ATST::NOTEQUAL;
 			break;
+		}
 		case ATST_NEVER:
 		case ATST_ALWAYS:
 		default:
+		{
 			ps_atst_out = PS_ATST::NONE;
 			break;
+		}
 	}
 }
 
@@ -9034,15 +9773,19 @@ void GSRendererHW::EmulateAlphaTest(DATEOptions& date_options)
 
 	u32 atst = m_cached_ctx.TEST.ATST;
 	u32 afail = m_cached_ctx.TEST.GetAFAIL(m_cached_ctx.FRAME.PSM);
-	u8 aref = m_cached_ctx.TEST.AREF;
+	const u8 aref = m_cached_ctx.TEST.AREF;
 	const bool zwe = m_cached_ctx.DepthWrite();
 
 	// First make some simplifications.
 	if (afail == AFAIL_RGB_ONLY && !m_conf.colormask.wa)
+	{
 		afail = AFAIL_FB_ONLY;
+	}
 
 	if (!zwe && !m_conf.colormask.wrgba)
+	{
 		atst = ATST_NEVER;
+	}
 
 	if ((afail == AFAIL_FB_ONLY && !zwe) ||
 		(afail == AFAIL_RGB_ONLY && !m_conf.colormask.wa && !zwe) ||
@@ -9115,7 +9858,7 @@ void GSRendererHW::EmulateAlphaTest(DATEOptions& date_options)
 
 	// Determine whether the feedback methods require a single pass.
 	const bool feedback_one_pass = simple_fb_only || simple_rgb_only || simple_zb_only;
-	
+
 	// If we already have the required barriers for the accurate feedback path.
 	const bool free_barrier_feedback =
 		((m_conf.require_one_barrier && feedback_one_pass) || m_conf.require_full_barrier) &&
@@ -9139,7 +9882,7 @@ void GSRendererHW::EmulateAlphaTest(DATEOptions& date_options)
 	// in requiring barriers if they are not already required.
 	const bool prefer_two_pass = !(free_fbfetch_feedback || free_barrier_feedback) &&
 	                             (simple_fb_only || simple_rgb_only || simple_zb_only);
-	
+
 	if (prefer_feedback && !prefer_two_pass && !avoid_feedback)
 	{
 		// Use RT and/or depth sampling for accurate AFAIL in the shader.
@@ -9161,7 +9904,9 @@ void GSRendererHW::EmulateAlphaTest(DATEOptions& date_options)
 
 			// Let the pipeline know we need depth feedback with RGB_ONLY.
 			if (afail == AFAIL_RGB_ONLY)
+			{
 				m_conf.ps.afail = PS_AFAIL::RGB_ONLY_SW_Z;
+			}
 		}
 		else
 		{
@@ -9197,7 +9942,9 @@ void GSRendererHW::EmulateAlphaTest(DATEOptions& date_options)
 		if (date_options.enabled && !date_options.barrier && features.primitive_id)
 		{
 			if (!date_options.primid)
+			{
 				GL_INS("Alpha test: Swap stencil DATE for PrimID, due to AFAIL");
+			}
 
 			date_options.stencil_one = false;
 			date_options.primid = true;
@@ -9359,7 +10106,9 @@ void GSRendererHW::EmulateAlphaTestSecondPass()
 
 	// If the alpha test prevents all writes, abort the draw.
 	if (!(m_conf.colormask.wrgba || m_conf.depth.zwe))
+	{
 		m_conf.alpha_test = GSHWDrawConfig::AlphaTestMode::ABORT_DRAW;
+	}
 }
 
 // Setup barriers and/or SW depth testing for depth feedback.
@@ -9375,7 +10124,7 @@ void GSRendererHW::ConfigureDepthFeedback(bool rov_depth)
 			m_conf.require_one_barrier |= (m_prim_overlap == PRIM_OVERLAP_NO);
 			m_conf.require_full_barrier |= (m_prim_overlap != PRIM_OVERLAP_NO);
 		}
-		
+
 		// We need to do SW depth testing if it's used.
 		if (m_cached_ctx.DepthRead())
 		{
@@ -9390,15 +10139,21 @@ void GSRendererHW::CleanupDraw(bool invalidate_temp_src)
 {
 	// Remove any RT source.
 	if (invalidate_temp_src)
+	{
 		g_texture_cache->InvalidateTemporarySource();
+	}
 	// Restore Scissor.
 	m_context->UpdateScissor();
 
 	// Restore offsets.
-	if ((m_context->FRAME.U32[0] ^ m_cached_ctx.FRAME.U32[0]) & 0x3f3f01ff)
+	if ((m_context->FRAME.U32[0] ^ m_cached_ctx.FRAME.U32[0]) & 0x3f3f01ffu)
+	{
 		m_context->offset.fb = m_mem.GetOffset(m_context->FRAME.Block(), m_context->FRAME.FBW, m_context->FRAME.PSM);
-	if ((m_context->ZBUF.U32[0] ^ m_cached_ctx.ZBUF.U32[0]) & 0x3f0001ff)
+	}
+	if ((m_context->ZBUF.U32[0] ^ m_cached_ctx.ZBUF.U32[0]) & 0x3f0001ffu)
+	{
 		m_context->offset.zb = m_mem.GetOffset(m_context->ZBUF.Block(), m_context->FRAME.FBW, m_context->ZBUF.PSM);
+	}
 }
 
 void GSRendererHW::ResetStates()
@@ -9408,8 +10163,16 @@ void GSRendererHW::ResetStates()
 	memset(static_cast<void*>(&m_conf), 0, reinterpret_cast<const char*>(&m_conf.cb_vs) - reinterpret_cast<const char*>(&m_conf));
 }
 
-__ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Target* ds, GSTextureCache::Source* tex, const TextureMinMaxResult& tmm)
+PCSX2_RELEASE_INLINE void GSRendererHW::DrawPrims(const DrawTargetInputs& targets, GSTextureCache::Source* const tex, const TextureMinMaxResult& tmm)
 {
+	GSTextureCache::Target* const rt = targets.render_target;
+	GSTextureCache::Target* const ds = targets.depth_target;
+	if (!rt && !ds)
+	{
+		return;
+	}
+	const GSTextureCache::Target& active_target = rt ? *rt : *ds;
+
 #ifdef ENABLE_OGL_DEBUG
 	const GSVector4i area_out = GSVector4i(m_vt.m_min.p.upld(m_vt.m_max.p)).rintersect(m_context->scissor.in);
 	const GSVector4i area_in = GSVector4i(m_vt.m_min.t.upld(m_vt.m_max.t));
@@ -9445,7 +10208,9 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	// vertex list (it will interact with PrimitiveOverlap and accurate
 	// blending)
 	if (m_channel_shuffle && tex && tex->m_from_target)
+	{
 		EmulateChannelShuffle(tex->m_from_target, false, rt);
+	}
 
 	// Upscaling hack to avoid various line/grid issues
 	MergeSprite(tex);
@@ -9466,7 +10231,9 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	}
 
 	if (EmulateDATEEarlyFail(date_options, rt))
+	{
 		return;
+	}
 
 	const int afail_type = m_cached_ctx.TEST.GetAFAIL(m_cached_ctx.FRAME.PSM);
 	if (m_cached_ctx.TEST.ATE && ((afail_type != AFAIL_FB_ONLY && afail_type != AFAIL_RGB_ONLY) || !NeedsBlending() || !IsUsingAsInBlend()))
@@ -9497,9 +10264,9 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 
 	// We defer updating the alpha scaled flag until after the texture setup if we're scaling as part of the draw,
 	// because otherwise we'll treat tex-is-fb as a scaled source, when it's not yet.
-	bool can_scale_rt_alpha = false;
-	bool new_scale_rt_alpha = false;
-	DetermineAlphaScaling(rt, tex, req_src_update, rt_new_alpha_max, can_scale_rt_alpha, new_scale_rt_alpha);
+	const AlphaScalingResult alpha_scaling = rt ? DetermineAlphaScaling(*rt, {.sampled_source = tex, .source_to_update = req_src_update ? tex : nullptr}, rt_new_alpha_max) : AlphaScalingResult{};
+	const bool can_scale_rt_alpha = alpha_scaling.can_scale_rt_alpha;
+	bool new_scale_rt_alpha = alpha_scaling.new_scale_rt_alpha;
 
 	GSDevice::RecycledTexture tex_copy;
 	if (tex)
@@ -9508,7 +10275,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	}
 	else
 	{
-		const float scale_factor = rt ? rt->GetScale() : ds->GetScale();
+		const float scale_factor = active_target.GetScale();
 		m_conf.cb_ps.ScaleFactor = GSVector4(scale_factor * (1.0f / 16.0f), 1.0f / scale_factor, scale_factor, 0.0f);
 
 		m_conf.ps.tfx = 4;
@@ -9537,7 +10304,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 			const bool afail_always_fb_alpha = m_cached_ctx.TEST.AFAIL == AFAIL_FB_ONLY || (m_cached_ctx.TEST.AFAIL == AFAIL_RGB_ONLY && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].trbpp != 32);
 			const bool always_passing_alpha = !m_cached_ctx.TEST.ATE || afail_always_fb_alpha || (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST == ATST_ALWAYS);
 			const bool full_cover = rt->m_valid.rintersect(m_r).eq(rt->m_valid) && m_primitive_covers_without_gaps == NoGapsType::FullCover &&
-				!(date_options.enabled || !always_passing_alpha || !IsDepthAlwaysPassing());
+			                        !(date_options.enabled || !always_passing_alpha || !IsDepthAlwaysPassing());
 
 			// Restrict this to only when we're overwriting the whole target.
 			new_scale_rt_alpha = full_cover || rt->m_last_draw >= s_n;
@@ -9547,11 +10314,11 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	// Similar to IsRTWritten(), check if the rt will change.
 	const bool no_rt = !rt || m_conf.colormask.wrgba == 0;
 	const bool no_ds = !ds ||
-		// Depth will be written through the RT.
-		(!no_rt && m_cached_ctx.FRAME.FBP == m_cached_ctx.ZBUF.ZBP && !PRIM->TME && m_cached_ctx.ZBUF.ZMSK == 0 &&
-			(m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk) == 0 && m_cached_ctx.TEST.ZTE) ||
-		// No color or Z being written.
-		(no_rt && m_cached_ctx.ZBUF.ZMSK != 0);
+	                   // Depth will be written through the RT.
+	                   (!no_rt && m_cached_ctx.FRAME.FBP == m_cached_ctx.ZBUF.ZBP && !PRIM->TME && m_cached_ctx.ZBUF.ZMSK == 0 &&
+						   (m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk) == 0 && m_cached_ctx.TEST.ZTE) ||
+	                   // No color or Z being written.
+	                   (no_rt && m_cached_ctx.ZBUF.ZMSK != 0);
 
 	if (no_rt && no_ds)
 	{
@@ -9560,10 +10327,14 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	}
 
 	if ((m_conf.ps.tex_is_fb && rt && rt->m_rt_alpha_scale) || (tex && tex->m_from_target && tex->m_target_direct && tex->m_from_target->m_rt_alpha_scale))
+	{
 		m_conf.ps.rta_source_correction = 1;
+	}
 
 	if (req_src_update && tex->m_texture != rt->m_texture)
+	{
 		tex->m_texture = rt->m_texture;
+	}
 
 	if (rt)
 	{
@@ -9583,10 +10354,9 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 	GSDevice::RecycledTexture temp_ds; // If we're doing stencil DATE and we don't have a depth buffer, we need to allocate a temporary one.
 	EmulateDATEGetConfig(date_options, new_scale_rt_alpha, temp_ds);
 
-	const GSTextureCache::Target* rt_or_ds = rt ? rt : ds;
-	const float rtscale = rt_or_ds->GetScale();
-	const GSVector2i rtsize = rt_or_ds->GetTexture()->GetSize();
-	const GSVector2i rt_unscaled_size = rt_or_ds->GetUnscaledSize();
+	const float rtscale = active_target.GetScale();
+	const GSVector2i rtsize = active_target.GetTexture()->GetSize();
+	const GSVector2i rt_unscaled_size = active_target.GetUnscaledSize();
 
 	const float texscale = tex ? tex->GetScale() : 0.0f;
 	const GSVector2i texsize = tex ? tex->GetTexture()->GetSize() : GSVector2i(0, 0);
@@ -9645,7 +10415,7 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 
 	const GSVector4i tex_region = tex ? tex->GetRegionRect() : GSVector4i::zero();
 	m_conf.samplearea = m_channel_shuffle ? scissor :
-		GSVector4i::loadh(texsize).rintersect(ComputeBoundingBoxTex(texsize, tmm.coverage, tex_region, texscale));
+	                                        GSVector4i::loadh(texsize).rintersect(ComputeBoundingBoxTex(texsize, tmm.coverage, tex_region, texscale));
 
 	m_conf.scissor = (date_options.enabled && !date_options.barrier) ? m_conf.drawarea : scissor;
 
@@ -9669,26 +10439,32 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 
 		g_gs_device->BeginDSAsRT(m_conf.ds, m_conf.drawarea);
 	}
-	
+
 	if (GSConfig.SaveHWConfig && GSConfig.ShouldDump(s_n, g_perfmon.GetFrame()))
 	{
 		GSHWDrawConfig::DumpConfig(GetDrawDumpPath("%05d_hwconfig.txt", s_n), m_conf);
 	}
 
 	if (!m_channel_shuffle_width)
+	{
 		g_gs_device->RenderHW(m_conf);
+	}
 	else
+	{
 		m_last_rt = rt;
+	}
 
 	// Copyless DS as RT doesn't require caching the copy between draws.
 	if (g_gs_device->Features().copyless_ds_as_rt && g_gs_device->IsDSAsRTActive())
+	{
 		g_gs_device->EndDSAsRT();
+	}
 }
 
 // If the EE uploaded a new CLUT since the last draw, use that.
 bool GSRendererHW::HasEEUpload(GSVector4i r)
 {
-	for (auto iter = m_draw_transfers.begin(); iter != m_draw_transfers.end(); ++iter)
+	for (std::vector<GSUploadQueue>::iterator iter = m_draw_transfers.begin(); iter != m_draw_transfers.end(); ++iter)
 	{
 		if (iter->draw == (s_n - 1) && iter->blit.DBP == m_cached_ctx.TEX0.TBP0 && GSUtil::HasSharedBits(iter->blit.DPSM, m_cached_ctx.TEX0.PSM))
 		{
@@ -9709,7 +10485,9 @@ bool GSRendererHW::HasEEUpload(GSVector4i r)
 				rect = g_texture_cache->ComputeSurfaceOffset(sok).b2a_offset;
 			}
 			if (rect.rintersect(r).eq(r))
+			{
 				return true;
+			}
 		}
 	}
 	return false;
@@ -9719,42 +10497,58 @@ GSRendererHW::CLUTDrawTestResult GSRendererHW::PossibleCLUTDraw()
 {
 	// No shuffles.
 	if (m_channel_shuffle || m_texture_shuffle)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Keep the draws simple, no alpha testing, blending, mipmapping, Z writes, and make sure it's flat.
 	const bool fb_only = m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.GetAFAIL(m_cached_ctx.FRAME.PSM) == AFAIL_FB_ONLY && m_cached_ctx.TEST.ATST == ATST_NEVER;
 
 	// No Z writes, unless it's points, then it's quite likely to be a palette and they left it on.
 	if (!m_cached_ctx.ZBUF.ZMSK && !fb_only && !(m_vt.m_primclass == GS_POINT_CLASS))
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Make sure it's flat.
 	if (m_vt.m_eq.z != 0x1)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// No mipmapping, please never be any mipmapping...
 	if (m_context->TEX1.MXL)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Writing to the framebuffer for output. We're not interested. - Note: This stops NFS HP2 Busted screens working, but they're glitchy anyway
 	// what NFS HP2 really needs is a kind of shuffle with mask, 32bit target is interpreted as 16bit and masked.
 	if ((m_regs->DISP[0].DISPFB.Block() == m_cached_ctx.FRAME.Block()) || (m_regs->DISP[1].DISPFB.Block() == m_cached_ctx.FRAME.Block()) ||
 		(m_process_texture && ((m_regs->DISP[0].DISPFB.Block() == m_cached_ctx.TEX0.TBP0) || (m_regs->DISP[1].DISPFB.Block() == m_cached_ctx.TEX0.TBP0)) && !(m_mem.m_clut.IsInvalid() & 2)))
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Ignore large render targets, make sure it's staying in page width.
 	if (m_process_texture && (m_cached_ctx.FRAME.FBW != 1 && m_cached_ctx.TEX0.TBW == m_cached_ctx.FRAME.FBW))
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Hopefully no games draw a CLUT with a CLUT, that would be evil, most likely a channel shuffle.
 	if (m_process_texture && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pal > 0)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	const GSLocalMemory::psm_t& psm = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM];
 
 	// Make sure the CLUT formats are matching.
 	if (GSLocalMemory::m_psm[m_mem.m_clut.GetCLUTCPSM()].bpp != psm.bpp)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Max size for a CLUT/Current page size.
 	constexpr float min_clut_width = 7.0f;
@@ -9764,7 +10558,9 @@ GSRendererHW::CLUTDrawTestResult GSRendererHW::PossibleCLUTDraw()
 
 	// If the coordinates aren't starting within the page, it's likely not a CLUT draw.
 	if (floor(m_vt.m_min.p.x) < 0 || floor(m_vt.m_min.p.y) < 0 || floor(m_vt.m_min.p.x) > page_width || floor(m_vt.m_min.p.y) > page_height)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Make sure it's a division of 8 in width to avoid bad draws. Points will go from 0-7 inclusive, but sprites etc will do 0-16 exclusive.
 	int draw_divder_match = false;
@@ -9775,19 +10571,22 @@ GSRendererHW::CLUTDrawTestResult GSRendererHW::PossibleCLUTDraw()
 		draw_divder_match = ((m_vt.m_primclass == GS_POINT_CLASS) ? ((static_cast<int>(m_vt.m_max.p.x + 1) & ~1) == valid_sizes[i]) : (static_cast<int>(m_vt.m_max.p.x) == valid_sizes[i]));
 
 		if (draw_divder_match)
+		{
 			break;
+		}
 	}
 	// Make sure it's kinda CLUT sized, at least. Be wary, it can draw a line at a time (Guitar Hero - Metallica)
 	// Driver Parallel Lines draws a bunch of CLUT's at once, ending up as a 64x256 draw, very annoying.
 	const float draw_width = (m_vt.m_max.p.x - m_vt.m_min.p.x);
 	const float draw_height = (m_vt.m_max.p.y - m_vt.m_min.p.y);
-	const bool valid_size = ((draw_width >= min_clut_width || draw_height >= min_clut_height))
-		&& (((draw_width < page_width && draw_height <= page_height) || (draw_width == page_width)) && draw_divder_match); // Make sure draw is multiples of 8 wide (AC5 midetection).
-	
+	const bool valid_size = ((draw_width >= min_clut_width || draw_height >= min_clut_height)) && (((draw_width < page_width && draw_height <= page_height) || (draw_width == page_width)) && draw_divder_match); // Make sure draw is multiples of 8 wide (AC5 midetection).
+
 	// Make sure the draw hits the next CLUT and it's marked as invalid (kind of a sanity check).
 	// We can also allow draws which are of a sensible size within the page, as they could also be CLUT draws (or gradients for the CLUT).
 	if (!valid_size)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	if (m_process_texture)
 	{
@@ -9798,7 +10597,9 @@ GSRendererHW::CLUTDrawTestResult GSRendererHW::PossibleCLUTDraw()
 		if (GSConfig.UserHacks_GPUTargetCLUTMode != GSGPUTargetCLUTMode::Disabled)
 		{
 			if (HasEEUpload(r))
+			{
 				return CLUTDrawTestResult::CLUTDrawOnCPU;
+			}
 
 			GSTextureCache::Target* tgt = g_texture_cache->FindOverlappingTarget(
 				m_cached_ctx.TEX0.TBP0, m_cached_ctx.TEX0.TBW, m_cached_ctx.TEX0.PSM, r);
@@ -9824,7 +10625,9 @@ GSRendererHW::CLUTDrawTestResult GSRendererHW::PossibleCLUTDraw()
 		else
 		{
 			if (HasEEUpload(r))
+			{
 				return CLUTDrawTestResult::CLUTDrawOnCPU;
+			}
 		}
 
 		GIFRegBITBLTBUF BITBLTBUF = {};
@@ -9848,29 +10651,45 @@ GSRendererHW::CLUTDrawTestResult GSRendererHW::PossibleCLUTDrawAggressive()
 {
 	// Avoid any shuffles.
 	if (m_channel_shuffle || m_texture_shuffle)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Keep the draws simple, no alpha testing, blending, mipmapping, Z writes, and make sure it's flat.
 	if (m_cached_ctx.TEST.ATE)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	if (NeedsBlending())
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	if (m_context->TEX1.MXL)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	if (m_cached_ctx.FRAME.FBW != 1)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	if (!m_cached_ctx.ZBUF.ZMSK)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	if (m_vt.m_eq.z != 0x1)
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
-	if (!((m_vt.m_primclass == GS_POINT_CLASS || m_vt.m_primclass == GS_LINE_CLASS) || ((m_mem.m_clut.GetCLUTCBP() >> 5) >= m_cached_ctx.FRAME.FBP && (m_cached_ctx.FRAME.FBP + 1U) >= (m_mem.m_clut.GetCLUTCBP() >> 5) && m_vt.m_primclass == GS_SPRITE_CLASS)))
+	if (!((m_vt.m_primclass == GS_POINT_CLASS || m_vt.m_primclass == GS_LINE_CLASS) || ((m_mem.m_clut.GetCLUTCBP() >> 5u) >= m_cached_ctx.FRAME.FBP && (m_cached_ctx.FRAME.FBP + 1U) >= (m_mem.m_clut.GetCLUTCBP() >> 5u) && m_vt.m_primclass == GS_SPRITE_CLASS)))
+	{
 		return CLUTDrawTestResult::NotCLUTDraw;
+	}
 
 	// Avoid invalidating anything here, we just want to avoid the thing being drawn on the GPU.
 	return CLUTDrawTestResult::CLUTDrawOnCPU;
@@ -9883,23 +10702,33 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 	const int level = GSConfig.UserHacks_CPUSpriteRenderLevel;
 
 	if (bw == 0)
+	{
 		return false;
+	}
 
 	// We don't ever want to do this when we have a depth buffer, and only for textured sprites.
 	if (no_rt || !no_ds || (level == 0 && !draw_sprite_tex))
+	{
 		return false;
+	}
 
 	// Check the size threshold. Spider-man 2 uses a FBW of 32 for some silly reason...
 	if (m_cached_ctx.FRAME.FBW > static_cast<u32>(bw) && m_cached_ctx.FRAME.FBW != 32)
+	{
 		return false;
+	}
 
 	// We shouldn't be using mipmapping, and this shouldn't be a blended draw.
 	if (level < 2 && (IsMipMapActive() || !IsOpaque()))
+	{
 		return false;
+	}
 
 	// Middle of a shuffle, don't SW it.
 	if (m_split_texture_shuffle_pages)
+	{
 		return false;
+	}
 
 	// Make sure this isn't something we've actually rendered to (e.g. a texture shuffle).
 	if (PRIM->TME)
@@ -9910,24 +10739,28 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 			// If we also have the destination target and it's all valid data and it needs blending, then we can't SW render it as we will nuke valid information.
 			if (!IsOpaque())
 			{
-				GSTextureCache::Target* dst_target = g_texture_cache->GetTargetWithSharedBits(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.PSM);
+				const GSTextureCache::Target* const dst_target = g_texture_cache->GetTargetWithSharedBits(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.PSM);
 
-				if (dst_target && dst_target->m_dirty.empty() && ((!(GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & 0x7)) || dst_target->m_valid_rgb) &&
-					((!(GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & 0x8)) || (dst_target->m_valid_alpha_low && dst_target->m_valid_alpha_high)))
+				if (dst_target && dst_target->m_dirty.empty() && ((!(GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & 0x7u)) || dst_target->m_valid_rgb) &&
+					((!(GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & 0x8u)) || (dst_target->m_valid_alpha_low && dst_target->m_valid_alpha_high)))
+				{
 					return false;
+				}
 			}
 
 			const bool need_aem_color = GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp <= 24 && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pal == 0 && ((NeedsBlending() && m_context->ALPHA.C == 0) || IsDiscardingDstAlpha()) && m_cached_ctx.TEXA.AEM;
 			const u32 color_mask = (m_vt.m_max.c > GSVector4i::zero()).mask();
-			const bool texture_function_color = m_cached_ctx.TEX0.TFX == TFX_DECAL || (color_mask & 0xFFF) || (m_cached_ctx.TEX0.TFX > TFX_DECAL && (color_mask & 0xF000));
-			const bool texture_function_alpha = m_cached_ctx.TEX0.TFX != TFX_MODULATE || (color_mask & 0xF000);
+			const bool texture_function_color = m_cached_ctx.TEX0.TFX == TFX_DECAL || (color_mask & 0xFFFu) || (m_cached_ctx.TEX0.TFX > TFX_DECAL && (color_mask & 0xF000u));
+			const bool texture_function_alpha = m_cached_ctx.TEX0.TFX != TFX_MODULATE || (color_mask & 0xF000u);
 			const u32 fm_mask = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk;
-			const bool req_color = (texture_function_color && (!PRIM->ABE || GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp < 16 || (NeedsBlending() && IsUsingCsInBlend())) && (m_cached_ctx.FRAME.FBMSK & (fm_mask & 0x00FFFFFF)) != (fm_mask & 0x00FFFFFF)) || need_aem_color;
+			const bool req_color = (texture_function_color && (!PRIM->ABE || GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp < 16 || (NeedsBlending() && IsUsingCsInBlend())) && (m_cached_ctx.FRAME.FBMSK & (fm_mask & 0x00FFFFFFu)) != (fm_mask & 0x00FFFFFFu)) || need_aem_color;
 			const bool alpha_used = (GSUtil::GetChannelMask(m_context->TEX0.PSM) == 0x8 || (m_context->TEX0.TCC && texture_function_alpha)) && ((NeedsBlending() && IsUsingAsInBlend()) || (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.ATST > ATST_ALWAYS) || (m_cached_ctx.FRAME.FBMSK & (fm_mask & 0xFF000000)) != (fm_mask & 0xFF000000));
-			const bool req_alpha = (GSUtil::GetChannelMask(m_context->TEX0.PSM) & 0x8) && alpha_used;
+			const bool req_alpha = (GSUtil::GetChannelMask(m_context->TEX0.PSM) & 0x8u) && alpha_used;
 
 			if ((req_color && !src_target->m_valid_rgb) || (req_alpha && (!src_target->m_valid_alpha_low || !src_target->m_valid_alpha_high)))
+			{
 				return true;
+			}
 
 			bool req_readback = false;
 			// If the EE has written over our sample area, we're fine to do this on the CPU, despite the target.
@@ -9938,7 +10771,7 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 				const u32 start_bp = GSLocalMemory::GetStartBlockAddress(m_cached_ctx.TEX0.TBP0, m_cached_ctx.TEX0.TBW, m_cached_ctx.TEX0.PSM, tr);
 				const u32 end_bp = GSLocalMemory::GetEndBlockAddress(m_cached_ctx.TEX0.TBP0, m_cached_ctx.TEX0.TBW, m_cached_ctx.TEX0.PSM, tr);
 
-				for (GSDirtyRect& rc : src_target->m_dirty)
+				for (const GSDirtyRect& rc : src_target->m_dirty)
 				{
 					const GSVector4i dirty_rect = rc.GetDirtyRect(src_target->m_TEX0, false);
 					const u32 dirty_start_bp = GSLocalMemory::GetStartBlockAddress(src_target->m_TEX0.TBP0, src_target->m_TEX0.TBW, src_target->m_TEX0.PSM, dirty_rect);
@@ -9951,15 +10784,17 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 							return true;
 						}
 						else if (GSUtil::HasSameSwizzleBits(m_cached_ctx.TEX0.PSM, src_target->m_TEX0.PSM) || m_primitive_covers_without_gaps == NoGapsType::FullCover)
+						{
 							return false;
+						}
 					}
 				}
 			}
 			else
 			{
 				// If the target isn't dirty we might have valid data, so let's check their areas overlap, if so we need to read it back for SW.
-				GSVector4i src_rect = GSVector4i(m_vt.m_min.t.x, m_vt.m_min.t.y, m_vt.m_max.t.x, m_vt.m_max.t.y);
-				GSVector4i area = g_texture_cache->TranslateAlignedRectByPage(src_target, m_cached_ctx.TEX0.TBP0, m_cached_ctx.TEX0.PSM, m_cached_ctx.TEX0.TBW, src_rect, false);
+				const GSVector4i src_rect = GSVector4i(m_vt.m_min.t.x, m_vt.m_min.t.y, m_vt.m_max.t.x, m_vt.m_max.t.y);
+				const GSVector4i area = g_texture_cache->TranslateAlignedRectByPage(src_target, m_cached_ctx.TEX0.TBP0, m_cached_ctx.TEX0.PSM, m_cached_ctx.TEX0.TBW, src_rect, false);
 				req_readback = !area.rintersect(src_target->m_drawn_since_read).eq(GSVector4i::zero());
 			}
 			// Make sure it actually makes sense to use this target as a source, given the formats, and it wouldn't just sample as garbage.
@@ -9968,7 +10803,9 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 				(!src_target->m_32_bits_fmt || GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp != 16))
 			{
 				if (req_readback)
+				{
 					g_texture_cache->Read(src_target, src_target->m_drawn_since_read);
+				}
 				return true;
 			}
 
@@ -9977,15 +10814,17 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 	}
 	const u32 frame_mask = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk;
 	const u32 alpha_mask = ((m_cached_ctx.FRAME.FBMSK & frame_mask) & 0xFF000000);
-	const u32 rgb_mask = ((m_cached_ctx.FRAME.FBMSK & frame_mask) & 0x00FFFFFF);
-	const bool difficult_fbmsk = m_cached_ctx.FRAME.FBMSK != 0 && (GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16 || (alpha_mask != 0 && alpha_mask != (GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk & 0xFF000000)) || 
-																	(rgb_mask != 0 && rgb_mask != (GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk & 0x00FFFFFF)));
+	const u32 rgb_mask = ((m_cached_ctx.FRAME.FBMSK & frame_mask) & 0x00FFFFFFu);
+	const bool difficult_fbmsk = m_cached_ctx.FRAME.FBMSK != 0 && (GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16 || (alpha_mask != 0 && alpha_mask != (GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk & 0xFF000000)) ||
+																	  (rgb_mask != 0 && rgb_mask != (GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk & 0x00FFFFFFu)));
 	if (difficult_fbmsk || (PRIM->ABE && m_vt.m_eq.rgba == 0xffff && !m_context->ALPHA.IsOpaque(GetAlphaMinMax().min, GetAlphaMinMax().max)))
 	{
-		GSTextureCache::Target* rt = g_texture_cache->GetTargetWithSharedBits(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.PSM);
+		const GSTextureCache::Target* rt = g_texture_cache->GetTargetWithSharedBits(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.PSM);
 
 		if (!rt || (!rt->m_dirty.empty() && rt->m_dirty.GetTotalRect(rt->m_TEX0, rt->m_unscaled_size).rintersect(m_r).eq(m_r)))
+		{
 			return true;
+		}
 
 		rt = nullptr;
 		return false;
@@ -9997,7 +10836,7 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 
 void GSRendererHW::SetNewFRAME(u32 bp, u32 bw, u32 psm)
 {
-	m_cached_ctx.FRAME.FBP = bp >> 5;
+	m_cached_ctx.FRAME.FBP = bp >> 5u;
 	m_cached_ctx.FRAME.FBW = bw;
 	m_cached_ctx.FRAME.PSM = psm;
 	m_context->offset.fb = m_mem.GetOffset(bp, bw, psm);
@@ -10005,7 +10844,7 @@ void GSRendererHW::SetNewFRAME(u32 bp, u32 bw, u32 psm)
 
 void GSRendererHW::SetNewZBUF(u32 bp, u32 psm)
 {
-	m_cached_ctx.ZBUF.ZBP = bp >> 5;
+	m_cached_ctx.ZBUF.ZBP = bp >> 5u;
 	m_cached_ctx.ZBUF.PSM = psm;
 	m_context->offset.zb = m_mem.GetOffset(bp, m_cached_ctx.FRAME.FBW, psm);
 }
@@ -10016,13 +10855,15 @@ bool GSRendererHW::DetectStripedDoubleClear(bool& no_rt, bool& no_ds)
 		std::abs(static_cast<int>(m_cached_ctx.FRAME.FBP) - static_cast<int>(m_cached_ctx.ZBUF.ZBP)) == 1;
 	const bool z_is_frame = (m_cached_ctx.FRAME.FBP == m_cached_ctx.ZBUF.ZBP || (m_cached_ctx.FRAME.FBW > 1 && single_page_offset)) && // GT4O Public Beta
 	                        !m_cached_ctx.ZBUF.ZMSK &&
-	                        (m_cached_ctx.FRAME.PSM & 0x30) != (m_cached_ctx.ZBUF.PSM & 0x30) &&
-	                        (m_cached_ctx.FRAME.PSM & 0xF) == (m_cached_ctx.ZBUF.PSM & 0xF) && m_vt.m_eq.z == 1 &&
+	                        (m_cached_ctx.FRAME.PSM & 0x30u) != (m_cached_ctx.ZBUF.PSM & 0x30u) &&
+	                        (m_cached_ctx.FRAME.PSM & 0xFu) == (m_cached_ctx.ZBUF.PSM & 0xFu) && m_vt.m_eq.z == 1 &&
 	                        m_vertex->buff[1].XYZ.Z == m_vertex->buff[1].RGBAQ.U32[0];
 
 	// Z and color must be constant and the same and must be drawing strips.
 	if (!z_is_frame || m_vt.m_eq.rgba != 0xFFFF)
+	{
 		return false;
+	}
 
 	const GSVector2i page_size = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs;
 	const int strip_size = ((single_page_offset) ? page_size.x : (page_size.x / 2));
@@ -10035,7 +10876,7 @@ bool GSRendererHW::DetectStripedDoubleClear(bool& no_rt, bool& no_ds)
 	int vertex_offset = 0;
 	int last_vertex = m_vertex->buff[0].XYZ.X;
 	const u32 tail = m_vertex->tail;
-	GSVertexBuff& vtx_buff = *m_vertex;
+	const GSVertexBuff& vtx_buff = *m_vertex;
 
 	for (u32 i = 1; i < tail; i++)
 	{
@@ -10044,21 +10885,29 @@ bool GSRendererHW::DetectStripedDoubleClear(bool& no_rt, bool& no_ds)
 
 		// Found a gap which is much bigger, no point continuing to scan.
 		if (vertex_offset > strip_size)
+		{
 			break;
+		}
 	}
 
 	const bool is_strips = vertex_offset == strip_size;
 
 	if (!is_strips)
+	{
 		return false;
+	}
 
 	// Half a page extra width is written through Z.
 	// When the FRAME is lower or the same and including offset matches the frame width, it will be set back 64/32 pixels.
 	// When the FRAME is higher, that means ZBUF is ahead behind 1 page, so the beginning will be 1 page in
 	if (m_cached_ctx.FRAME.FBP < m_cached_ctx.ZBUF.ZBP || m_r.x == 0)
+	{
 		m_r.z += vertex_offset;
+	}
 	else
+	{
 		m_r.x -= vertex_offset;
+	}
 
 	GL_INS("HW: DetectStripedDoubleClear(): %d,%d => %d,%d @ FBP %x FBW %u ZBP %x", m_r.x, m_r.y, m_r.z, m_r.w,
 		m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.ZBUF.Block());
@@ -10076,7 +10925,9 @@ bool GSRendererHW::DetectStripedDoubleClear(bool& no_rt, bool& no_ds)
 bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 {
 	if (m_cached_ctx.TEST.ZTST != ZTST_ALWAYS || m_cached_ctx.ZBUF.ZMSK)
+	{
 		return false;
+	}
 
 	// Block when any bits are masked. Too many false positives if we don't.
 	// Siren does a C32+Z24 clear with A masked, GTA:LCS does C32+Z24 but doesn't set FBMSK, leaving half
@@ -10090,26 +10941,36 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 			// Alpha is masked, if the alpha is black anyways, and Z is writing to alpha, then just allow it. Tony Hawk Pro Skater 4 doesn't use the alpha channel but does this messy double clear.
 			if (frame_psm.trbpp == 32 && zbuf_psm.trbpp == 32 && m_vt.m_max.c.a == 0 && m_vt.m_max.p.z < 0x1000000)
 			{
-				GSTextureCache::Target* frame = g_texture_cache->GetExactTarget(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, GSTextureCache::RenderTarget, m_cached_ctx.FRAME.Block());
+				const GSTextureCache::Target* const frame = g_texture_cache->GetExactTarget(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, GSTextureCache::RenderTarget, m_cached_ctx.FRAME.Block());
 
 				if (frame && frame->m_alpha_max > 0)
+				{
 					return false;
+				}
 			}
 			else
+			{
 				return false;
+			}
 		}
 		else
+		{
 			return false;
+		}
 	}
 
 	// Z and color must be constant and the same and both are enabled.
 	if (m_vt.m_eq.rgba != 0xFFFF || !m_vt.m_eq.z || (no_ds != no_rt))
+	{
 		return false;
+	}
 
 	const u32 write_color = GetConstantDirectWriteMemClearColor();
 	const u32 write_depth = GetConstantDirectWriteMemClearDepth();
 	if (write_color != write_depth)
+	{
 		return false;
+	}
 
 	// Frame and depth pointer can be inverted
 	const bool clear_depth = (m_cached_ctx.FRAME.FBP > m_cached_ctx.ZBUF.ZBP);
@@ -10124,12 +10985,14 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 
 	// If both buffers are side by side we can expect a fast clear in on-going
 	if (half > (base + written_pages) || half <= base)
+	{
 		return false;
+	}
 
 	// CoD: World at War draws a shadow map with RGB masked at the same page as the depth buffer, which is
 	// double-half cleared. For testing, ignore any targets that don't have the bits we're drawing to.
 	const bool req_valid_alpha = ((frame_psm.fmsk & zbuf_psm.fmsk) & 0xFF000000u) != 0;
-	GSTextureCache::Target* half_point = g_texture_cache->GetExactTarget(half << 5, m_cached_ctx.FRAME.FBW, clear_depth ? GSTextureCache::RenderTarget : GSTextureCache::DepthStencil, half << 5);
+	GSTextureCache::Target* half_point = g_texture_cache->GetExactTarget(half << 5u, m_cached_ctx.FRAME.FBW, clear_depth ? GSTextureCache::RenderTarget : GSTextureCache::DepthStencil, half << 5u);
 	if (half_point)
 	{
 		int half_point_pages = 0;
@@ -10138,14 +11001,16 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 		half_point = (half_point && half_point->m_valid_rgb && half_point->HasValidAlpha() == req_valid_alpha && half_point_pages >= static_cast<int>(written_pages)) ? half_point : nullptr;
 	}
 	if (half_point && half_point->m_age <= 1)
+	{
 		return false;
+	}
 
 	// Don't allow double half clear to go through when the number of bits written through FRAME and Z are different.
 	// GTA: LCS does this setup, along with a few other games. Thankfully if it's a zero clear, we'll clear both
 	// separately, and the end result is the same because it gets invalidated. That's better than falsely detecting
 	// double half clears, and ending up with 1024 high render targets which really shouldn't be.
 	if ((!enough_bits && frame_psm.fmt != zbuf_psm.fmt && m_cached_ctx.FRAME.FBMSK != ((zbuf_psm.fmt == 1) ? 0xFF000000u : 0)) ||
-		!GSUtil::HasCompatibleBits(m_cached_ctx.FRAME.PSM & ~0x30, m_cached_ctx.ZBUF.PSM & ~0x30)) // Bit depth is not the same (i.e. 32bit + 16bit).
+		!GSUtil::HasCompatibleBits(m_cached_ctx.FRAME.PSM & ~0x30u, m_cached_ctx.ZBUF.PSM & ~0x30u)) // Bit depth is not the same (i.e. 32bit + 16bit).
 	{
 		GL_INS("HW: DetectDoubleHalfClear(): Inconsistent FRAME [%s, %08x] and ZBUF [%s] formats, not using double-half clear.",
 			GSUtil::GetPSMName(m_cached_ctx.FRAME.PSM), m_cached_ctx.FRAME.FBMSK, GSUtil::GetPSMName(m_cached_ctx.ZBUF.PSM));
@@ -10178,21 +11043,25 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 
 	// Shortcut, if it's clearing Z then the clut overlap is not reading Z.
 	if (m_state_flush_reason == CLUTCHANGE && clear_depth)
+	{
 		return false;
+	}
 
 	const int next_ctx = (m_state_flush_reason == CONTEXTCHANGE) ? m_env.PRIM.CTXT : (1 - m_env.PRIM.CTXT);
 
 	// This is likely a full screen, can only really tell if this frame is used in the next draw, and we need to check if the height fills the next scissor.
 	if (m_env.CTXT[next_ctx].FRAME.FBP == m_cached_ctx.FRAME.FBP && m_env.CTXT[next_ctx].FRAME.FBW == m_cached_ctx.FRAME.FBW && m_r.width() == static_cast<int>(m_cached_ctx.FRAME.FBW * 64) && m_r.height() >= static_cast<int>(m_env.CTXT[next_ctx].SCISSOR.SCAY1 + 1))
+	{
 		return false;
+	}
 
 	// Try peeking ahead to confirm whether this is a "normal" clear, where the two buffers just happen to be
 	// bang up next to each other, or a double half clear. The two are really difficult to differentiate.
 	// Have to check both contexts, because God of War 2 likes to do this in-between setting TRXDIR, which
 	// causes a flush, and we don't have the next context backed up index set.
-	bool horizontal = std::abs(static_cast<int>(m_cached_ctx.FRAME.FBP) - static_cast<int>(m_cached_ctx.ZBUF.ZBP)) == (m_cached_ctx.FRAME.FBW >> 1);
+	bool horizontal = std::abs(static_cast<int>(m_cached_ctx.FRAME.FBP) - static_cast<int>(m_cached_ctx.ZBUF.ZBP)) == (m_cached_ctx.FRAME.FBW >> 1u);
 	const bool possible_next_clear = !m_env.PRIM.TME && !(m_env.SCANMSK.MSK & 2) && !m_env.CTXT[next_ctx].TEST.ATE && !m_env.CTXT[next_ctx].TEST.DATE &&
-		(!m_env.CTXT[next_ctx].TEST.ZTE || m_env.CTXT[next_ctx].TEST.ZTST == ZTST_ALWAYS);
+	                                 (!m_env.CTXT[next_ctx].TEST.ZTE || m_env.CTXT[next_ctx].TEST.ZTST == ZTST_ALWAYS);
 
 	const bool next_draw_match = m_env.CTXT[next_ctx].FRAME.FBP == m_cached_ctx.FRAME.FBP && m_env.CTXT[next_ctx].ZBUF.ZBP == m_cached_ctx.ZBUF.ZBP;
 
@@ -10229,9 +11098,13 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 			}
 			// If the full size is an odd width and it's trying to do half (in the case of FF7 DoC it goes from 7 to 4), we need to recalculate our end check.
 			if ((m_cached_ctx.FRAME.FBW * 2) == (tgt->m_TEX0.TBW + 1))
+			{
 				end_block = GSLocalMemory::GetUnwrappedEndBlockAddress(tgt->m_TEX0.TBP0, tgt->m_TEX0.TBW + 1, tgt->m_TEX0.PSM, target_rect);
+			}
 			else
+			{
 				end_block = GSLocalMemory::GetUnwrappedEndBlockAddress(tgt->m_TEX0.TBP0, (m_cached_ctx.FRAME.FBW == (tgt->m_TEX0.TBW / 2)) ? tgt->m_TEX0.TBW : m_cached_ctx.FRAME.FBW, tgt->m_TEX0.PSM, target_rect);
+			}
 
 			// Siren double half clears horizontally with half FBW instead of vertically.
 			// We could use the FBW here, but using the rectangle seems a bit safer, because changing FBW
@@ -10239,7 +11112,7 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 			const GSVector4 vr = GSVector4(m_r.rintersect(tgt->m_valid)) / GSVector4(tgt->m_valid);
 			horizontal = (vr.z < vr.w);
 		}
-		else if (((m_env.CTXT[next_ctx].FRAME.FBW + 1) & ~1) == m_cached_ctx.FRAME.FBW * 2)
+		else if (((m_env.CTXT[next_ctx].FRAME.FBW + 1u) & ~1u) == m_cached_ctx.FRAME.FBW * 2u)
 		{
 			horizontal = true;
 		}
@@ -10279,7 +11152,9 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 		// It's highly unlikely that it will actually require a > 600 high framebuffer, but check with the display height first.
 		const int display_height = PCRTCDisplays.GetResolution().y;
 		if ((display_height != 0 && height >= (display_height - 1)) || height > 300)
+		{
 			return false;
+		}
 
 		m_r.w = ((half - base) / m_cached_ctx.FRAME.FBW) * frame_psm.pgs.y;
 		m_r.w += m_r.y + height;
@@ -10313,12 +11188,16 @@ bool GSRendererHW::DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_m
 	// This function handles the case where the game points FRAME and ZBP at the same page, and both FRAME and Z
 	// write the same bits. A few games do this, including Flatout 2, DMC3, Ratchet & Clank, Gundam, and Superman.
 	if (m_cached_ctx.FRAME.FBP != m_cached_ctx.ZBUF.ZBP || m_cached_ctx.ZBUF.ZMSK)
+	{
 		return false;
+	}
 
 	// Frame and Z aren't writing any overlapping bits.
 	// We can't check for exactly the same bitmask, because some games do C32 FRAME with Z24, and no FBMSK.
 	if (((~m_cached_ctx.FRAME.FBMSK & fm_mask) & GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmsk) == 0)
+	{
 		return false;
+	}
 
 	// Frame and Z have different bit depths and we're doing a zero clear. We don't care about page alignment here.
 	// If we don't disable one or the other, the texture cache could get corrupted on target lookup.
@@ -10338,7 +11217,9 @@ bool GSRendererHW::DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_m
 	// We can't check page alignment on the size entirely, because Ratchet does 256x127 clears...
 	// Test cases: Devil May Cry 3, Tom & Jerry.
 	if ((m_r.x & 63) != 0 || (m_r.z & 63) != 0)
+	{
 		return false;
+	}
 
 	// Compute how many bits are actually written through FRAME. Normally we'd use popcnt, but we still have to
 	// support SSE4.1. If we somehow don't have a contiguous FBMSK, we're in trouble anyway...
@@ -10368,7 +11249,9 @@ bool GSRendererHW::DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_m
 bool GSRendererHW::TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Target* ds, bool preserve_rt_color, bool preserve_depth)
 {
 	if (m_vt.m_eq.rgba != 0xFFFF || !m_vt.m_eq.z)
+	{
 		return false;
+	}
 
 	bool skip = true;
 	if (rt)
@@ -10378,15 +11261,15 @@ bool GSRendererHW::TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Ta
 			const u32 c = GetConstantDirectWriteMemClearColor();
 			u32 clear_c = c;
 			const bool has_alpha = GSLocalMemory::m_psm[rt->m_TEX0.PSM].trbpp != 24;
-			const bool alpha_one_or_less = has_alpha && (c >> 24) <= 0x80;
+			const bool alpha_one_or_less = has_alpha && (c >> 24u) <= 0x80;
 			GL_INS("HW: TryTargetClear(): RT at %x <= %08X", rt->m_TEX0.TBP0, c);
 
 			if (rt->m_rt_alpha_scale || alpha_one_or_less)
 			{
 				if (alpha_one_or_less)
 				{
-					const u32 new_alpha = std::min((c >> 24) * 2U, 255U);
-					clear_c = (clear_c & 0xFFFFFF) | (new_alpha << 24);
+					const u32 new_alpha = std::min((c >> 24u) * 2U, 255U);
+					clear_c = (clear_c & 0xFFFFFFu) | (new_alpha << 24u);
 					rt->m_rt_alpha_scale = true;
 				}
 				else
@@ -10400,8 +11283,8 @@ bool GSRendererHW::TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Ta
 
 			if (has_alpha)
 			{
-				rt->m_alpha_max = c >> 24;
-				rt->m_alpha_min = c >> 24;
+				rt->m_alpha_max = static_cast<int>(c >> 24u);
+				rt->m_alpha_min = static_cast<int>(c >> 24u);
 			}
 
 			if (!rt->m_32_bits_fmt)
@@ -10427,8 +11310,8 @@ bool GSRendererHW::TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Ta
 			GL_INS("HW: TryTargetClear(): DS at %x <= %f", ds->m_TEX0.TBP0, d);
 			g_gs_device->ClearDepth(ds->m_texture, d);
 			ds->m_dirty.clear();
-			ds->m_alpha_max = z >> 24;
-			ds->m_alpha_min = z >> 24;
+			ds->m_alpha_max = static_cast<int>(z >> 24u);
+			ds->m_alpha_min = static_cast<int>(z >> 24u);
 
 			if (GSLocalMemory::m_psm[ds->m_TEX0.PSM].bpp == 16)
 			{
@@ -10449,16 +11332,20 @@ bool GSRendererHW::TryGSMemClear(bool no_rt, bool preserve_rt, bool invalidate_r
 	bool no_ds, bool preserve_z, bool invalidate_z, u32 ds_end_bp)
 {
 	if (m_primitive_covers_without_gaps == NoGapsType::GapsFound)
+	{
 		return false;
+	}
 
 	// Limit the hack to a single full buffer clear. Some games might use severals column to clear a screen
 	// but hopefully it will be enough.
 	if (m_r.width() < ((static_cast<int>(m_cached_ctx.FRAME.FBW) - 1) * 64))
+	{
 		return false;
+	}
 
 	if (!no_rt && (!preserve_rt || (IsOpaque() && m_cached_ctx.FRAME.FBMSK)))
 	{
-		ClearGSLocalMemory(m_context->offset.fb, m_r, GetConstantDirectWriteMemClearColor());
+		ClearGSLocalMemory(m_context->offset.fb, m_r, GetConstantDirectWriteMemClearColor(), LocalMemoryClearTarget::Color);
 
 		if (invalidate_rt && !preserve_rt)
 		{
@@ -10489,7 +11376,7 @@ bool GSRendererHW::TryGSMemClear(bool no_rt, bool preserve_rt, bool invalidate_r
 
 	if (!no_ds && !preserve_z)
 	{
-		ClearGSLocalMemory(m_context->offset.zb, m_r, m_vertex->buff[1].XYZ.Z);
+		ClearGSLocalMemory(m_context->offset.zb, m_r, m_vertex->buff[1].XYZ.Z, LocalMemoryClearTarget::Depth);
 
 		if (invalidate_z)
 		{
@@ -10514,9 +11401,9 @@ bool GSRendererHW::TryGSMemClear(bool no_rt, bool preserve_rt, bool invalidate_r
 	return ((invalidate_rt || no_rt) && (invalidate_z || no_ds));
 }
 
-void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, u32 vert_color)
+void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, const u32 clear_value, const LocalMemoryClearTarget target)
 {
-	GL_INS("HW: ClearGSLocalMemory(): %08X %d,%d => %d,%d @ BP %x BW %u %s", vert_color, r.x, r.y, r.z, r.w, off.bp(),
+	GL_INS("HW: ClearGSLocalMemory(): %08X %d,%d => %d,%d @ BP %x BW %u %s", clear_value, r.x, r.y, r.z, r.w, off.bp(),
 		off.bw(), GSUtil::GetPSMName(off.psm()));
 
 	const u32 psm = (off.psm() == PSMCT32 && m_cached_ctx.FRAME.FBMSK == 0xFF000000u) ? PSMCT24 : off.psm();
@@ -10526,7 +11413,56 @@ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, 
 	const int right = r.right;
 	const int bottom = r.bottom;
 	int top = r.top;
-	u32 drawing_mask = GSLocalMemory::m_psm[psm].depth ? 0x0 : m_cached_ctx.FRAME.FBMSK;
+	u32 write_value = clear_value;
+	u32 drawing_mask = 0;
+	u16 packed_value16 = 0;
+	switch (target)
+	{
+		case LocalMemoryClearTarget::Color:
+		{
+			drawing_mask = m_cached_ctx.FRAME.FBMSK;
+			packed_value16 = static_cast<u16>(((clear_value >> 16u) & 0x8000u) | ((clear_value >> 9u) & 0x7C00u) |
+											  ((clear_value >> 6u) & 0x3E0u) | ((clear_value >> 3u) & 0x1Fu));
+			break;
+		}
+
+		case LocalMemoryClearTarget::Depth:
+		{
+			switch (format)
+			{
+				case GSLocalMemory::PSM_FMT_32:
+				{
+					break;
+				}
+
+				case GSLocalMemory::PSM_FMT_24:
+				{
+					write_value = std::min(clear_value, 0x00FFFFFFu);
+					break;
+				}
+
+				case GSLocalMemory::PSM_FMT_16:
+				{
+					write_value = std::min(clear_value, 0x0000FFFFu);
+					break;
+				}
+
+				default:
+				{
+					GL_INS("HW: ERROR: Invalid depth clear format %d.", format);
+					return;
+				}
+			}
+			packed_value16 = static_cast<u16>(write_value & 0xFFFFu);
+			break;
+		}
+
+		default:
+		{
+			GL_INS("HW: ERROR: Invalid local memory clear target.");
+			return;
+		}
+	}
 
 	// Process the page aligned region first, then fall back to anything which is not.
 	// Since pages are linear in memory, we can do it basically with a vector memset.
@@ -10540,124 +11476,153 @@ void GSRendererHW::ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, 
 		const u32 pixels_per_page = pgs.x * pgs.y;
 		const int page_aligned_bottom = (bottom & ~(pgs.y - 1));
 
-		if (format == GSLocalMemory::PSM_FMT_32)
+		switch (format)
 		{
-			const GSVector4i vcolor = GSVector4i(vert_color & ~drawing_mask);
-			const u32 iterations_per_page = (pages_wide * pixels_per_page) / 4;
-			const GSVector4i mask = GSVector4i(drawing_mask);
-			pxAssert((off.bp() & (GS_BLOCKS_PER_PAGE - 1)) == 0);
-			for (u32 current_page = off.bp() >> 5; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
+			case GSLocalMemory::PSM_FMT_32:
 			{
-				current_page &= (GS_MAX_PAGES - 1);
-				GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + current_page * GS_PAGE_SIZE);
-				GSVector4i* const ptr_end = ptr + iterations_per_page;
-				if (drawing_mask)
+				const GSVector4i vcolor = GSVector4i(std::bit_cast<s32>(write_value & ~drawing_mask));
+				const u32 iterations_per_page = (pages_wide * pixels_per_page) / 4;
+				const GSVector4i mask = GSVector4i(std::bit_cast<s32>(drawing_mask));
+				pxAssert((off.bp() & (GS_BLOCKS_PER_PAGE - 1)) == 0);
+				for (u32 current_page = off.bp() >> 5u; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
 				{
+					current_page &= (GS_MAX_PAGES - 1);
+					GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + static_cast<std::size_t>(current_page) * GS_PAGE_SIZE);
+					const GSVector4i* const ptr_end = ptr + iterations_per_page;
+					if (drawing_mask)
+					{
+						while (ptr != ptr_end)
+						{
+							*ptr = (*ptr & mask) | vcolor;
+							ptr++;
+						}
+					}
+					else
+					{
+						while (ptr != ptr_end)
+						{
+							*(ptr++) = vcolor;
+						}
+					}
+				}
+				break;
+			}
+			case GSLocalMemory::PSM_FMT_24:
+			{
+				const GSVector4i mask = GSVector4i::xff000000() | GSVector4i(std::bit_cast<s32>(drawing_mask));
+				const GSVector4i vcolor = GSVector4i(std::bit_cast<s32>((write_value & 0x00ffffffu) & ~drawing_mask));
+				const u32 iterations_per_page = (pages_wide * pixels_per_page) / 4;
+				pxAssert((off.bp() & (GS_BLOCKS_PER_PAGE - 1)) == 0);
+				for (u32 current_page = off.bp() >> 5u; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
+				{
+					current_page &= (GS_MAX_PAGES - 1);
+					GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + static_cast<std::size_t>(current_page) * GS_PAGE_SIZE);
+					const GSVector4i* const ptr_end = ptr + iterations_per_page;
 					while (ptr != ptr_end)
 					{
 						*ptr = (*ptr & mask) | vcolor;
 						ptr++;
 					}
 				}
-				else
-				{
-					while (ptr != ptr_end)
-						*(ptr++) = vcolor;
-				}
+				break;
 			}
-		}
-		else if (format == GSLocalMemory::PSM_FMT_24)
-		{
-			const GSVector4i mask = GSVector4i::xff000000() | GSVector4i(drawing_mask);
-			const GSVector4i vcolor = GSVector4i((vert_color & 0x00ffffffu) & ~drawing_mask);
-			const u32 iterations_per_page = (pages_wide * pixels_per_page) / 4;
-			pxAssert((off.bp() & (GS_BLOCKS_PER_PAGE - 1)) == 0);
-			for (u32 current_page = off.bp() >> 5; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
+			case GSLocalMemory::PSM_FMT_16:
 			{
-				current_page &= (GS_MAX_PAGES - 1);
-				GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + current_page * GS_PAGE_SIZE);
-				GSVector4i* const ptr_end = ptr + iterations_per_page;
-				while (ptr != ptr_end)
+				const u16 converted_color = packed_value16;
+				const u16 converted_mask = ((drawing_mask >> 16u) & 0x8000u) | ((drawing_mask >> 9u) & 0x7C00u) |
+				                           ((drawing_mask >> 6u) & 0x3E0u) | ((drawing_mask >> 3u) & 0x1Fu);
+				const GSVector4i vcolor = GSVector4i::broadcast16(static_cast<u16>(u32{converted_color} & ~u32{converted_mask}));
+				const GSVector4i mask = GSVector4i::broadcast16(converted_mask);
+				const u32 iterations_per_page = (pages_wide * pixels_per_page) / 8;
+				pxAssert((off.bp() & (GS_BLOCKS_PER_PAGE - 1)) == 0);
+				for (u32 current_page = off.bp() >> 5u; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
 				{
-					*ptr = (*ptr & mask) | vcolor;
-					ptr++;
-				}
-			}
-		}
-		else if (format == GSLocalMemory::PSM_FMT_16)
-		{
-			const u16 converted_color = ((vert_color >> 16) & 0x8000) | ((vert_color >> 9) & 0x7C00) |
-			                            ((vert_color >> 6) & 0x7E0) | ((vert_color >> 3) & 0x1F);
-			const u16 converted_mask = ((drawing_mask >> 16) & 0x8000) | ((drawing_mask >> 9) & 0x7C00) |
-			                           ((drawing_mask >> 6) & 0x7E0) | ((drawing_mask >> 3) & 0x1F);
-			const GSVector4i vcolor = GSVector4i::broadcast16(converted_color);
-			const GSVector4i mask = GSVector4i::broadcast16(converted_mask);
-			const u32 iterations_per_page = (pages_wide * pixels_per_page) / 8;
-			pxAssert((off.bp() & (GS_BLOCKS_PER_PAGE - 1)) == 0);
-			for (u32 current_page = off.bp() >> 5; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
-			{
-				current_page &= (GS_MAX_PAGES - 1);
-				GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + current_page * GS_PAGE_SIZE);
-				GSVector4i* const ptr_end = ptr + iterations_per_page;
-				if (converted_mask)
-				{
-					while (ptr != ptr_end)
+					current_page &= (GS_MAX_PAGES - 1);
+					GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + static_cast<std::size_t>(current_page) * GS_PAGE_SIZE);
+					const GSVector4i* const ptr_end = ptr + iterations_per_page;
+					if (converted_mask)
 					{
-						*ptr = (*ptr & mask) | vcolor;
-						ptr++;
+						while (ptr != ptr_end)
+						{
+							*ptr = (*ptr & mask) | vcolor;
+							ptr++;
+						}
+					}
+					else
+					{
+						while (ptr != ptr_end)
+						{
+							*(ptr++) = vcolor;
+						}
 					}
 				}
-				else
-				{
-					while (ptr != ptr_end)
-						*(ptr++) = vcolor;
-				}
+				break;
+			}
+			default:
+			{
+				break;
 			}
 		}
 	}
 
-	if (format == GSLocalMemory::PSM_FMT_32)
+	switch (format)
 	{
-		const u32 mask = drawing_mask;
-		const u32 vcolor = vert_color & ~mask;
-		// Based on WritePixel32
-		u32* vm = m_mem.vm32();
-		for (int y = top; y < bottom; y++)
+		case GSLocalMemory::PSM_FMT_32:
 		{
-			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
+			const u32 mask = drawing_mask;
+			const u32 vcolor = write_value & ~mask;
+			// Based on WritePixel32
+			u32* vm = m_mem.vm32();
+			for (int y = top; y < bottom; y++)
+			{
+				const GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
 
-			for (int x = left; x < right; x++)
-				vm[pa.value(x)] = vcolor | (vm[pa.value(x)] & mask);
+				for (int x = left; x < right; x++)
+				{
+					vm[pa.value(x)] = vcolor | (vm[pa.value(x)] & mask);
+				}
+			}
+			break;
 		}
-	}
-	else if (format == GSLocalMemory::PSM_FMT_24)
-	{
-		// Based on WritePixel24
-		u32* vm = m_mem.vm32();
-		const u32 mask = drawing_mask | 0xff000000u;
-		const u32 write_color = (vert_color & 0xffffffu) & ~mask;
-		for (int y = top; y < bottom; y++)
+		case GSLocalMemory::PSM_FMT_24:
 		{
-			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
+			// Based on WritePixel24
+			u32* vm = m_mem.vm32();
+			const u32 mask = drawing_mask | 0xff000000u;
+			const u32 write_color = (write_value & 0xffffffu) & ~mask;
+			for (int y = top; y < bottom; y++)
+			{
+				const GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
 
-			for (int x = left; x < right; x++)
-				vm[pa.value(x)] = (vm[pa.value(x)] & mask) | write_color;
+				for (int x = left; x < right; x++)
+				{
+					vm[pa.value(x)] = (vm[pa.value(x)] & mask) | write_color;
+				}
+			}
+			break;
 		}
-	}
-	else if (format == GSLocalMemory::PSM_FMT_16)
-	{
-		const u16 converted_mask = ((drawing_mask >> 16) & 0x8000) | ((drawing_mask >> 9) & 0x7C00) |
-		                           ((drawing_mask >> 6) & 0x7E0) | ((drawing_mask >> 3) & 0x1F);
-		const u16 converted_color = (((vert_color >> 16) & 0x8000) | ((vert_color >> 9) & 0x7C00) | ((vert_color >> 6) & 0x7E0) | ((vert_color >> 3) & 0x1F)) & ~converted_mask;
-
-		// Based on WritePixel16
-		u16* vm = m_mem.vm16();
-		for (int y = top; y < bottom; y++)
+		case GSLocalMemory::PSM_FMT_16:
 		{
-			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle16).paMulti(0, y);
+			const u16 converted_mask = ((drawing_mask >> 16u) & 0x8000u) | ((drawing_mask >> 9u) & 0x7C00u) |
+			                           ((drawing_mask >> 6u) & 0x3E0u) | ((drawing_mask >> 3u) & 0x1Fu);
+			const u16 converted_color = static_cast<u16>(u32{packed_value16} & ~u32{converted_mask});
 
-			for (int x = left; x < right; x++)
-				vm[pa.value(x)] = converted_color | (vm[pa.value(x)] & converted_mask);
+			// Based on WritePixel16
+			u16* vm = m_mem.vm16();
+			for (int y = top; y < bottom; y++)
+			{
+				const GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle16).paMulti(0, y);
+
+				for (int x = left; x < right; x++)
+				{
+					vm[pa.value(x)] = converted_color | (vm[pa.value(x)] & converted_mask);
+				}
+			}
+			break;
+		}
+		default:
+		{
+			break;
 		}
 	}
 }
@@ -10713,7 +11678,7 @@ bool GSRendererHW::OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Sourc
 				{
 					if (tex->m_region.GetMaxY() == th)
 					{
-						tex->m_region.bits &= ~(0xFFFF0000ULL << 32);
+						tex->m_region.bits &= ~(0xFFFF0000ULL << 32u);
 						tex->m_region.SetY(tex->m_region.GetMinY(), new_height);
 					}
 				}
@@ -10728,7 +11693,6 @@ bool GSRendererHW::OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Sourc
 			// Copy back the texture into the GS mem. I don't know why but it will be
 			// reuploaded again later
 			g_texture_cache->Read(tex, r_texture.rintersect(tex->m_texture->GetRect()));
-
 		}
 		g_texture_cache->InvalidateVideoMemSubTarget(_rt);
 
@@ -10742,26 +11706,26 @@ bool GSRendererHW::OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Sourc
 bool GSRendererHW::AreAnyPixelsDiscarded() const
 {
 	return ((m_draw_env->SCANMSK.MSK & 2) || // skipping rows
-	        (m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.AFAIL != AFAIL_FB_ONLY) || // testing alpha (might discard some pixels)
-	        m_cached_ctx.TEST.DATE); // reading alpha
+			(m_cached_ctx.TEST.ATE && m_cached_ctx.TEST.AFAIL != AFAIL_FB_ONLY) || // testing alpha (might discard some pixels)
+			m_cached_ctx.TEST.DATE); // reading alpha
 }
 
 bool GSRendererHW::IsDiscardingDstColor()
 {
 	return ((!PRIM->ABE || IsOpaque() || m_context->ALPHA.IsBlack()) && // no blending or writing black
-	        !AreAnyPixelsDiscarded() && (m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk) == 0); // no channels masked
+			!AreAnyPixelsDiscarded() && (m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk) == 0); // no channels masked
 }
 
 bool GSRendererHW::IsDiscardingDstRGB()
 {
 	return ((!PRIM->ABE || IsOpaque() || m_context->ALPHA.IsBlack() || !m_context->ALPHA.IsCdInBlend()) && // no blending or writing black
-	        ((m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk) & 0xFFFFFFu) == 0); // RGB isn't masked
+			((m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk) & 0xFFFFFFu) == 0); // RGB isn't masked
 }
 
 bool GSRendererHW::IsDiscardingDstAlpha() const
 {
 	return ((!PRIM->ABE || m_context->ALPHA.C != 1) && // not using Ad
-	        ((m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk) & 0xFF000000u) == 0) && // alpha isn't masked
+			   ((m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk) & 0xFF000000u) == 0) && // alpha isn't masked
 	       (!m_cached_ctx.TEST.ATE || !(m_cached_ctx.TEST.ATST == ATST_NEVER && m_cached_ctx.TEST.AFAIL == AFAIL_RGB_ONLY && m_cached_ctx.FRAME.PSM == PSMCT32)); // No alpha test or no rbg only
 }
 
@@ -10842,33 +11806,41 @@ bool GSRendererHW::TextureCoversWithoutGapsNotEqual()
 int GSRendererHW::IsScalingDraw(GSTextureCache::Source* src, bool no_gaps)
 {
 	if (GSConfig.UserHacks_NativeScaling == GSNativeScaling::Off)
+	{
 		return 0;
+	}
 
 	const GSVector2i draw_size = GSVector2i(m_vt.m_max.p.x - m_vt.m_min.p.x, m_vt.m_max.p.y - m_vt.m_min.p.y);
 	GSVector2i tex_size = GSVector2i(m_vt.m_max.t.x - m_vt.m_min.t.x, m_vt.m_max.t.y - m_vt.m_min.t.y);
 
-	tex_size.x = std::min(tex_size.x, 1 << m_cached_ctx.TEX0.TW);
-	tex_size.y = std::min(tex_size.y, 1 << m_cached_ctx.TEX0.TH);
+	tex_size.x = std::min(tex_size.x, static_cast<int>(1u << u32{m_cached_ctx.TEX0.TW}));
+	tex_size.y = std::min(tex_size.y, static_cast<int>(1u << u64{m_cached_ctx.TEX0.TH}));
 
 	const bool is_target_src = src && src->m_from_target;
 	const bool is_recursive = m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0;
 	// Try to catch cases of stupid draws like Manhunt and Syphon Filter where they sample a single pixel.
 	// Also make sure it's grabbing most of the texture.
 	if (tex_size.x == 0 || tex_size.y == 0 || draw_size.x == 0 || draw_size.y == 0)
+	{
 		return 0;
+	}
 
 	const bool no_resize = (std::abs(draw_size.x - tex_size.x) <= 1 && std::abs(draw_size.y - tex_size.y) <= 1);
 	const bool can_maintain = no_resize || (!is_target_src && m_index->tail == 2);
 
 	if (!src || ((!is_target_src || (src->m_from_target->m_downscaled || GSConfig.UserHacks_NativeScaling > GSNativeScaling::Aggressive)) && can_maintain))
+	{
 		return -1;
+	}
 
 	const GSDrawingContext& next_ctx = m_env.CTXT[m_env.PRIM.CTXT];
 	const bool next_tex0_is_draw = m_env.PRIM.TME && next_ctx.TEX0.TBP0 == m_cached_ctx.FRAME.Block() && next_ctx.TEX1.MMAG == 1;
-	if (!PRIM->TME || (m_context->TEX1.MMAG != 1 && !next_tex0_is_draw) || m_vt.m_primclass < GS_TRIANGLE_CLASS || 
+	if (!PRIM->TME || (m_context->TEX1.MMAG != 1 && !next_tex0_is_draw) || m_vt.m_primclass < GS_TRIANGLE_CLASS ||
 		(is_recursive && !m_r.rintersect(GSVector4i(m_vt.m_min.t.x, m_vt.m_min.t.y, m_vt.m_max.t.x, m_vt.m_max.t.y)).rempty()) || // Same target with overlap.
 		IsMipMapDraw() || GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp <= 8)
+	{
 		return 0;
+	}
 
 	const bool is_smaller = draw_size.x <= (tex_size.x * 0.75f) && draw_size.y <= (tex_size.y * 0.75f);
 	const bool is_smaller_and_writing_back = draw_size.x < tex_size.x && draw_size.y < tex_size.y && next_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0 && next_ctx.TEX0.TBP0 == m_cached_ctx.FRAME.Block();
@@ -10881,7 +11853,9 @@ int GSRendererHW::IsScalingDraw(GSTextureCache::Source* src, bool no_gaps)
 	const bool possible_downscale = m_context->TEX1.MMIN == 1 || !src->m_from_target || src->m_from_target->m_downscaled || GSConfig.UserHacks_NativeScaling > GSNativeScaling::Aggressive || tex_size.x >= tex_size_half.x || tex_size.y >= tex_size_half.y;
 
 	if (is_downscale && (draw_size.x >= PCRTCDisplays.GetResolution().x || !possible_downscale || is_recursive))
+	{
 		return 0;
+	}
 
 	const bool is_upscale = m_cached_ctx.TEX0.TBW <= m_cached_ctx.FRAME.FBW && ((draw_size.x / tex_size.x) >= 4 || (draw_size.y / tex_size.y) >= 4);
 	// DMC does a blit in strips with the scissor to keep it inside page boundaries, so that's not technically full coverage
@@ -10889,8 +11863,7 @@ int GSRendererHW::IsScalingDraw(GSTextureCache::Source* src, bool no_gaps)
 	const bool no_gaps_or_single_sprite = (is_downscale || is_upscale) && (no_gaps || (m_vt.m_primclass == GS_SPRITE_CLASS && SpriteDrawWithoutGaps()));
 
 	const bool dst_discarded = IsDiscardingDstRGB() || IsDiscardingDstAlpha();
-	if (!is_recursive && no_gaps_or_single_sprite && ((is_upscale && !m_context->ALPHA.IsOpaque()) ||
-		(is_downscale && (dst_discarded || (PRIM->ABE && m_context->ALPHA.C == 2 && m_context->ALPHA.FIX == 255)))))
+	if (!is_recursive && no_gaps_or_single_sprite && ((is_upscale && !m_context->ALPHA.IsOpaque()) || (is_downscale && (dst_discarded || (PRIM->ABE && m_context->ALPHA.C == 2 && m_context->ALPHA.FIX == 255)))))
 	{
 		GL_INS("HW: %s draw detected - from %dx%d to %dx%d draw %lld", is_downscale ? "Downscale" : "Upscale", tex_size.x, tex_size.y, draw_size.x, draw_size.y, s_n);
 		return is_upscale ? 2 : 1;
@@ -10900,9 +11873,9 @@ int GSRendererHW::IsScalingDraw(GSTextureCache::Source* src, bool no_gaps)
 	if (m_vt.m_primclass == GS_SPRITE_CLASS && m_index->tail > 2 && !no_gaps_or_single_sprite && m_context->TEX1.MMAG == 1 && is_target_src && (m_cached_ctx.TEST.ZTST == ZTST_ALWAYS || m_cached_ctx.TEST.ZTE == 0) &&
 		!m_context->ALPHA.IsOpaque() && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp)
 	{
-		GSVertex* v = &m_vertex->buff[0];
-		float tw = 1 << src->m_TEX0.TW;
-		float th = 1 << src->m_TEX0.TH;
+		const GSVertex* const v = &m_vertex->buff[0];
+		const float tw = static_cast<float>(1u << u32{src->m_TEX0.TW});
+		const float th = static_cast<float>(1u << u64{src->m_TEX0.TH});
 
 		const int first_u = (PRIM->FST) ? (v[1].U - v[0].U) >> 4 : std::floor(static_cast<int>(tw * v[1].ST.S) - static_cast<int>(tw * v[0].ST.S));
 		const int first_v = (PRIM->FST) ? (v[1].V - v[0].V) >> 4 : std::floor(static_cast<int>(th * v[1].ST.T) - static_cast<int>(th * v[0].ST.T));
@@ -10922,13 +11895,19 @@ int GSRendererHW::IsScalingDraw(GSTextureCache::Source* src, bool no_gaps)
 				const int next_y = (v[i + 1].XYZ.Y - v[i].XYZ.Y) >> 4;
 
 				if (std::abs(draw_size.x - next_x) > 4 || std::abs(draw_size.y - next_y) > 4 || (draw_size.x == next_x && tex_size.x == next_u) || (draw_size.y == next_y && tex_size.y == next_v))
+				{
 					break;
+				}
 
 				if (next_u != first_u || next_v != first_v || next_x != first_x || next_y != first_y)
+				{
 					break;
+				}
 
 				if (i + 2 >= m_index->tail)
+				{
 					return (is_target_src && src->m_from_target->m_downscaled) ? -1 : 2;
+				}
 			}
 		}
 	}
@@ -10941,14 +11920,16 @@ ClearType GSRendererHW::IsConstantDirectWriteMemClear()
 	const bool direct_draw = (m_vt.m_primclass == GS_SPRITE_CLASS) || (m_vt.m_primclass == GS_TRIANGLE_CLASS && (m_index->tail % 6) == 0 && TrianglesAreQuads());
 	// Constant Direct Write without texture/test/blending (aka a GS mem clear)
 	if (direct_draw && !PRIM->TME // Direct write
-		&& !(m_draw_env->SCANMSK.MSK & 2) && !m_cached_ctx.TEST.ATE // no alpha test
-		&& !m_cached_ctx.TEST.DATE // no destination alpha test
-		&& (!m_cached_ctx.TEST.ZTE || m_cached_ctx.TEST.ZTST == ZTST_ALWAYS) // no depth test
-		&& (m_vt.m_eq.rgba == 0xFFFF || m_vertex->next == 2) // constant color write
-		&& (!PRIM->FGE || m_vt.m_min.p.w == 255.0f)) // No fog effect
+	    && !(m_draw_env->SCANMSK.MSK & 2) && !m_cached_ctx.TEST.ATE // no alpha test
+	    && !m_cached_ctx.TEST.DATE // no destination alpha test
+	    && (!m_cached_ctx.TEST.ZTE || m_cached_ctx.TEST.ZTST == ZTST_ALWAYS) // no depth test
+	    && (m_vt.m_eq.rgba == 0xFFFF || m_vertex->next == 2) // constant color write
+	    && (!PRIM->FGE || m_vt.m_min.p.w == 255.0f)) // No fog effect
 	{
 		if ((PRIM->ABE && !m_context->ALPHA.IsOpaque()) || (m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk))
+		{
 			return ClearWithDraw;
+		}
 
 		return NormalClear;
 	}
@@ -10961,18 +11942,26 @@ u32 GSRendererHW::GetConstantDirectWriteMemClearColor() const
 	const u32 vert_index = (m_vt.m_primclass == GS_TRIANGLE_CLASS) ? 2 : 1;
 	u32 vert_color = m_vertex->buff[m_index->buff[vert_index]].RGBAQ.U32[0];
 	if (PRIM->ABE && m_context->ALPHA.IsBlack())
+	{
 		vert_color &= 0xFF000000u;
+	}
 
 	// 24-bit format? Otherwise, FBA sets the high bit in alpha.
 	const u32 cfmt = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmt;
 	if (cfmt == 1)
+	{
 		vert_color &= 0xFFFFFFu;
+	}
 	else
-		vert_color |= m_context->FBA.FBA << 31;
+	{
+		vert_color |= m_context->FBA.FBA << 31u;
+	}
 
 	// Apply mask for 16-bit formats.
 	if (cfmt == 2)
+	{
 		vert_color &= 0x80F8F8F8u;
+	}
 
 	return vert_color;
 }
@@ -10988,11 +11977,15 @@ bool GSRendererHW::IsReallyDithered() const
 	// Must have dither on, not disabled in config, and using 16-bit.
 	const GSDrawingEnvironment* env = m_draw_env;
 	if (!env->DTHE.DTHE || GSConfig.Dithering == 0 || GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmt != 2)
+	{
 		return false;
+	}
 
 	// Dithering is still on, but if the matrix is all-zero, it has no effect.
 	if ((env->DIMX.U64 & UINT64_C(0x7777777777777777)) == 0)
+	{
 		return false;
+	}
 
 	return true;
 }
@@ -11038,7 +12031,7 @@ void GSRendererHW::ReplaceVerticesWithSprite(const GSVector4i& unscaled_rect, co
 	m_vt.m_min.t.y = unscaled_uv_rect.y;
 	m_vt.m_max.t.x = unscaled_uv_rect.z;
 	m_vt.m_max.t.y = unscaled_uv_rect.w;
-	m_vt.m_min.c = GSVector4i(v[0].RGBAQ.U32[0]).u8to32();
+	m_vt.m_min.c = GSVector4i(std::bit_cast<s32>(v[0].RGBAQ.U32[0])).u8to32();
 	m_vt.m_max.c = m_vt.m_min.c;
 	m_vt.m_eq.rgba = 0xFFFF;
 	m_vt.m_eq.z = true;
@@ -11072,7 +12065,7 @@ void GSRendererHW::OffsetDraw(s32 fbp_offset, s32 zbp_offset, s32 xoffset, s32 y
 	const s32 fp_xoffset = xoffset << 4;
 	const s32 fp_yoffset = yoffset << 4;
 
-	GSVertexBuff& vtx_buff = *m_vertex;
+	const GSVertexBuff& vtx_buff = *m_vertex;
 
 	for (u32 i = 0; i < vtx_buff.next; i++)
 	{
@@ -11122,7 +12115,7 @@ GSHWDrawConfig& GSRendererHW::BeginHLEHardwareDraw(
 
 #undef V
 
-	GSTexture* rt_or_ds = rt ? rt : ds;
+	const GSTexture* const rt_or_ds = rt ? rt : ds;
 	config.rt = rt;
 	config.ds = ds;
 	config.tex = tex;
@@ -11223,12 +12216,14 @@ void GSRendererHW::EndHLEHardwareDraw(bool force_copy_on_hazard /* = false */)
 	config.ps.no_color = !config.rt;
 	config.ps.no_color1 = !config.rt || !config.blend.enable ||
 	                      (!GSDevice::IsDualSourceBlendFactor(config.blend.src_factor) &&
-	                       !GSDevice::IsDualSourceBlendFactor(config.blend.dst_factor));
+							  !GSDevice::IsDualSourceBlendFactor(config.blend.dst_factor));
 
 	g_gs_device->RenderHW(m_conf);
 
 	if (copy)
+	{
 		g_gs_device->Recycle(copy);
+	}
 }
 
 std::size_t GSRendererHW::ComputeDrawlistGetSize(float scale)

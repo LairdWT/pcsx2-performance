@@ -361,8 +361,8 @@ bool GSopen(const Pcsx2Config::GSOptions& config, GSRendererType renderer, u8* b
 	{
 		Host::ReportErrorAsync("Error",
 			fmt::format(TRANSLATE_FS("GS", "Failed to create render device. This may be due to your GPU not supporting the "
-			                               "chosen renderer ({}), or because your graphics drivers need to be updated."),
-			            Pcsx2Config::GSOptions::GetRendererName(GSConfig.Renderer)));
+										   "chosen renderer ({}), or because your graphics drivers need to be updated."),
+				Pcsx2Config::GSOptions::GetRendererName(GSConfig.Renderer)));
 		return false;
 	}
 
@@ -713,17 +713,17 @@ void GSgetStats(SmallStringBase& info)
 
 		if (pps >= 170000000)
 		{
-			pps /= _1gb; // Gpps
+			pps /= Size1GiB; // Gpps
 			prefix = 'G';
 		}
 		else if (pps >= 35000000)
 		{
-			pps /= _1mb; // Mpps
+			pps /= Size1MiB; // Mpps
 			prefix = 'M';
 		}
-		else if (pps >= _1kb)
+		else if (pps >= Size1KiB)
 		{
-			pps /= _1kb; // kpps
+			pps /= Size1KiB; // kpps
 			prefix = 'k';
 		}
 
@@ -732,8 +732,8 @@ void GSgetStats(SmallStringBase& info)
 			(int)pm.Get(GSPerfMon::SyncPoint),
 			(int)pm.Get(GSPerfMon::Prim),
 			(int)pm.Get(GSPerfMon::Draw),
-			pm.Get(GSPerfMon::Swizzle) / _1kb,
-			pm.Get(GSPerfMon::Unswizzle) / _1kb,
+			pm.Get(GSPerfMon::Swizzle) / Size1KiB,
+			pm.Get(GSPerfMon::Unswizzle) / Size1KiB,
 			pps, prefix);
 	}
 	else if (GSCurrentRenderer == GSRendererType::Null)
@@ -785,13 +785,13 @@ void GSgetMemoryStats(SmallStringBase& info)
 
 	// Get megabyte values. Round negligible values to 0.1 MB to avoid swamping.
 	const auto get_MB = [](const double bytes) {
-		return (bytes <= 0.0 ? bytes : std::max(0.1, bytes / static_cast<double>(_1mb)));
+		return (bytes <= 0.0 ? bytes : std::max(0.1, bytes / static_cast<double>(Size1MiB)));
 	};
 
 	const auto format_precision = [](const double megabytes) -> std::string {
 		return (megabytes < 10.0 ?
-			fmt::format("{:.1f}", megabytes) :
-			fmt::format("{:.0f}", std::round(megabytes)));
+					fmt::format("{:.1f}", megabytes) :
+					fmt::format("{:.0f}", std::round(megabytes)));
 	};
 
 	const double targets_MB = get_MB(static_cast<double>(g_texture_cache->GetTargetMemoryUsage()));
@@ -944,7 +944,7 @@ void GSSetSoftwareRendering(bool software_renderer, GSInterlaceMode new_interlac
 	{
 		// Config might be SW, and we're switching to HW -> use Auto.
 		const GSRendererType renderer = (software_renderer ? GSRendererType::SW :
-			(GSConfig.Renderer == GSRendererType::SW ? GSRendererType::Auto : GSConfig.Renderer));
+															 (GSConfig.Renderer == GSRendererType::SW ? GSRendererType::Auto : GSConfig.Renderer));
 		if (!GSreopen(false, true, renderer, std::nullopt))
 			pxFailRel("Failed to reopen GS for renderer switch.");
 	}
@@ -1165,14 +1165,14 @@ static void HotkeyAdjustUpscaleMultiplier(const float delta)
 	if (GSCurrentRenderer == GSRendererType::SW || GSCurrentRenderer == GSRendererType::Null)
 	{
 		Host::AddIconOSDMessage("UpscaleMultiplierChanged", ICON_FA_ARROW_UP_RIGHT_FROM_SQUARE,
-								TRANSLATE_STR("GS", "Upscaling can only be changed while using the Hardware Renderer."), Host::OSD_QUICK_DURATION);
+			TRANSLATE_STR("GS", "Upscaling can only be changed while using the Hardware Renderer."), Host::OSD_QUICK_DURATION);
 		return;
 	}
 
 	// Clamp logic mirrors GraphicsSettingsWidget::populateUpscaleMultipliers().
 	float candidate_multiplier = EmuConfig.GS.UpscaleMultiplier + delta;
 	const float max_multiplier = static_cast<float>(std::clamp(GSGetMaxUpscaleMultiplier(g_gs_device->GetMaxTextureSize()),
-													10u, EmuConfig.GS.ExtendedUpscalingMultipliers ? 25u : 12u));
+		10u, EmuConfig.GS.ExtendedUpscalingMultipliers ? 25u : 12u));
 
 	std::string osd_message;
 	if (candidate_multiplier <= 1)
@@ -1188,7 +1188,7 @@ static void HotkeyAdjustUpscaleMultiplier(const float delta)
 	else
 	{
 		osd_message = fmt::format(TRANSLATE_FS("GS", "Upscale multiplier {} to {}x."),
-							  delta > 0 ? TRANSLATE_STR("GS", "increased") : TRANSLATE_STR("GS", "decreased"), candidate_multiplier);
+			delta > 0 ? TRANSLATE_STR("GS", "increased") : TRANSLATE_STR("GS", "decreased"), candidate_multiplier);
 	}
 
 	// Need to calculate our own target resolution. Reading after applying settings is a race condition.
@@ -1198,7 +1198,7 @@ static void HotkeyAdjustUpscaleMultiplier(const float delta)
 
 	//: Leftmost value is an OSD message about the upscale multiplier. Values in parentheses are a resolution width (left) and height (right).
 	Host::AddIconOSDMessage("UpscaleMultiplierChanged", ICON_FA_ARROW_UP_RIGHT_FROM_SQUARE,
-							fmt::format(TRANSLATE_FS("GS", "{} ({} x {})"), osd_message, target_iwidth, target_iheight), Host::OSD_QUICK_DURATION);
+		fmt::format(TRANSLATE_FS("GS", "{} ({} x {})"), osd_message, target_iwidth, target_iheight), Host::OSD_QUICK_DURATION);
 
 	// This is pretty slow. We only really need to flush the TC and recompile shaders.
 	// TODO(Stenzek): Make it faster at some point in the future.
@@ -1256,7 +1256,7 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 			});
 		}},
 	{"GSStartSavingMetricsVariableFrames", TRANSLATE_NOOP("Hotkeys", "Graphics"),
-			TRANSLATE_NOOP("Hotkeys", "Start Saving Performance Metrics (Press & Hold)"),
+		TRANSLATE_NOOP("Hotkeys", "Start Saving Performance Metrics (Press & Hold)"),
 		[](s32 pressed) {
 			MTGS::RunOnGSThread([pressed]() {
 				if (pressed > 0)
@@ -1266,7 +1266,7 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 			});
 		}},
 	{"GSStartSavingMetricsFixedFrames", TRANSLATE_NOOP("Hotkeys", "Graphics"),
-			TRANSLATE_NOOP("Hotkeys", "Start Saving Performance Metrics (Capture Timer)"),
+		TRANSLATE_NOOP("Hotkeys", "Start Saving Performance Metrics (Capture Timer)"),
 		[](s32 pressed) {
 			MTGS::RunOnGSThread([pressed]() {
 				if (pressed > 0 && !GSIsSavingMetrics())
@@ -1375,30 +1375,30 @@ BEGIN_HOTKEY_LIST(g_gs_hotkeys){"Screenshot", TRANSLATE_NOOP("Hotkeys", "Graphic
 			EmuConfig.GS.TVShader = new_shader;
 			MTGS::RunOnGSThread([new_shader]() { GSConfig.TVShader = new_shader; });
 		}},
-		{"CycleBlendingAccuracy", TRANSLATE_NOOP("Hotkeys", "Graphics"), TRANSLATE_NOOP("Hotkeys", "Cycle Blending Accuracy"),
-			[](s32 pressed) {
-				if (pressed)
-					return;
+	{"CycleBlendingAccuracy", TRANSLATE_NOOP("Hotkeys", "Graphics"), TRANSLATE_NOOP("Hotkeys", "Cycle Blending Accuracy"),
+		[](s32 pressed) {
+			if (pressed)
+				return;
 
-				static constexpr std::array<const char*, static_cast<u8>(AccBlendLevel::MaxCount)> s_blending_option_names = {{
-					TRANSLATE_NOOP("Hotkeys_BlendAcc", "Minimum"),
-					TRANSLATE_NOOP("Hotkeys_BlendAcc", "Basic"),
-					TRANSLATE_NOOP("Hotkeys_BlendAcc", "Medium"),
-					TRANSLATE_NOOP("Hotkeys_BlendAcc", "High"),
-					TRANSLATE_NOOP("Hotkeys_BlendAcc", "Full"),
-					TRANSLATE_NOOP("Hotkeys_BlendAcc", "Maximum"),
-				}};
+			static constexpr std::array<const char*, static_cast<u8>(AccBlendLevel::MaxCount)> s_blending_option_names = {{
+				TRANSLATE_NOOP("Hotkeys_BlendAcc", "Minimum"),
+				TRANSLATE_NOOP("Hotkeys_BlendAcc", "Basic"),
+				TRANSLATE_NOOP("Hotkeys_BlendAcc", "Medium"),
+				TRANSLATE_NOOP("Hotkeys_BlendAcc", "High"),
+				TRANSLATE_NOOP("Hotkeys_BlendAcc", "Full"),
+				TRANSLATE_NOOP("Hotkeys_BlendAcc", "Maximum"),
+			}};
 
-				const AccBlendLevel new_blend_mode = static_cast<AccBlendLevel>(
-					(static_cast<u8>(EmuConfig.GS.AccurateBlendingUnit) + 1) % static_cast<u8>(AccBlendLevel::MaxCount));
-				Host::AddKeyedOSDMessage("CycleBlendingAccuracy",
-					fmt::format(
-						TRANSLATE_FS("Hotkeys", "Blending Accuracy set to {}."), s_blending_option_names[static_cast<u8>(new_blend_mode)]),
-					Host::OSD_QUICK_DURATION);
+			const AccBlendLevel new_blend_mode = static_cast<AccBlendLevel>(
+				(static_cast<u8>(EmuConfig.GS.AccurateBlendingUnit) + 1) % static_cast<u8>(AccBlendLevel::MaxCount));
+			Host::AddKeyedOSDMessage("CycleBlendingAccuracy",
+				fmt::format(
+					TRANSLATE_FS("Hotkeys", "Blending Accuracy set to {}."), s_blending_option_names[static_cast<u8>(new_blend_mode)]),
+				Host::OSD_QUICK_DURATION);
 
-				EmuConfig.GS.AccurateBlendingUnit = new_blend_mode;
-				MTGS::RunOnGSThread([new_blend_mode]() { GSConfig.AccurateBlendingUnit = new_blend_mode; });
-			}},
+			EmuConfig.GS.AccurateBlendingUnit = new_blend_mode;
+			MTGS::RunOnGSThread([new_blend_mode]() { GSConfig.AccurateBlendingUnit = new_blend_mode; });
+		}},
 	{"ToggleTextureDumping", TRANSLATE_NOOP("Hotkeys", "Graphics"), TRANSLATE_NOOP("Hotkeys", "Toggle Texture Dumping"),
 		[](s32 pressed) {
 			if (!pressed)

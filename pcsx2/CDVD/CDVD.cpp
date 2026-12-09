@@ -39,9 +39,9 @@ u32 PSXCLK = 36864000;
 
 static constexpr s32 GMT9_OFFSET_SECONDS = 9 * 60 * 60; // 32400
 
-static constexpr u8 monthmap[13] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+static constexpr u8 monthmap[13] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
-static constexpr u8 cdvdParamLength[16] = { 0, 0, 0, 0, 0, 4, 11, 11, 11, 1, 255, 255, 7, 2, 11, 1 };
+static constexpr u8 cdvdParamLength[16] = {0, 0, 0, 0, 0, 4, 11, 11, 11, 1, 255, 255, 7, 2, 11, 1};
 
 static constexpr size_t NVRAM_SIZE = 1024;
 static u8 s_nvram[NVRAM_SIZE];
@@ -49,7 +49,7 @@ static u8 s_nvram[NVRAM_SIZE];
 static constexpr u32 DEFAULT_MECHA_VERSION = 0x00020603;
 static u32 s_mecha_version = 0;
 
-static __fi void SetSCMDResultSize(u8 size) noexcept
+static PCSX2_FORCE_INLINE void SetSCMDResultSize(u8 size) noexcept
 {
 	cdvd.SCMDResultCnt = size;
 	cdvd.SCMDResultPos = 0;
@@ -66,12 +66,16 @@ static void CDVDCancelReadAhead()
 static void CDVDSECTORREADY_INT(u32 eCycle)
 {
 	if (psxRegs.interrupt & (1 << IopEvt_CdvdSectorReady))
+	{
 		return;
+	}
 
 	if (EmuConfig.Speedhacks.fastCDVD)
 	{
 		if (eCycle < Cdvd_FullSeek_Cycles && eCycle > 1)
+		{
 			eCycle *= 0.5f;
+		}
 	}
 
 	PSX_INT(IopEvt_CdvdSectorReady, eCycle);
@@ -84,7 +88,9 @@ static void CDVDREAD_INT(u32 eCycle)
 	if (EmuConfig.Speedhacks.fastCDVD)
 	{
 		if (eCycle < Cdvd_FullSeek_Cycles && eCycle > 1)
+		{
 			eCycle *= 0.5f;
+		}
 	}
 
 	PSX_INT(IopEvt_CdvdRead, eCycle);
@@ -93,9 +99,13 @@ static void CDVDREAD_INT(u32 eCycle)
 static void CDVD_INT(int eCycle)
 {
 	if (eCycle == 0)
+	{
 		cdvdActionInterrupt();
+	}
 	else
+	{
 		PSX_INT(IopEvt_Cdvd, eCycle);
+	}
 }
 
 // Sets the cdvd IRQ and the reason for the IRQ, and signals the IOP for a branch
@@ -108,7 +118,9 @@ static void cdvdSetIrq(uint id = (1 << Irq_CommandComplete))
 		psxSetNextBranchDelta(20);
 	}
 	else
+	{
 		DevCon.Warning("CDVD trying to double issue IRQ %x", id);
+	}
 
 	cdvd.IntrStat |= id;
 	cdvd.AbortRequested = false;
@@ -118,12 +130,18 @@ static int mg_BIToffset(u8* buffer)
 {
 	int i, ofs = 0x20;
 	for (i = 0; i < GetBufferU16(&buffer[0], 0x1A); i++)
+	{
 		ofs += 0x10;
+	}
 
 	if (GetBufferU16(&buffer[0], 0x18) & 1)
+	{
 		ofs += buffer[ofs];
+	}
 	if ((GetBufferU16(&buffer[0], 0x18) & 0xF000) == 0)
+	{
 		ofs += 8;
+	}
 
 	return ofs + 0x20;
 }
@@ -142,7 +160,9 @@ static void cdvdCreateNewNVM()
 	// Also write PStwo region defaults
 	const NVMLayout* nvmLayout = getNvmLayout();
 	if (((BiosVersion >> 8) == 2) && ((BiosVersion & 0xff) != 10)) // bios >= 200, except of 0x210 for PSX2 DESR
+	{
 		std::memcpy(&s_nvram[nvmLayout->regparams], PStwoRegionDefaults[BiosRegion], 12);
+	}
 
 	static constexpr u8 ILinkID_Data[8] = {0x00, 0xAC, 0xFF, 0xFF, 0xFF, 0xFF, 0xB9, 0x86};
 	std::memcpy(&s_nvram[nvmLayout->ilinkId], ILinkID_Data, sizeof(ILinkID_Data));
@@ -159,7 +179,7 @@ static void cdvdCreateNewNVM()
 
 static std::string cdvdGetNVRAMPath()
 {
-	return Path::ReplaceExtension(BiosPath, "nvm");
+	return Path::ReplaceExtension(Path::ExtensionReplacement{.path = BiosPath, .new_extension = "nvm"});
 }
 
 void cdvdLoadNVRAM()
@@ -188,7 +208,7 @@ void cdvdLoadNVRAM()
 	}
 
 	// Also load the mechacon version while we're here.
-	const std::string mecfile = Path::ReplaceExtension(BiosPath, "mec");
+	const std::string mecfile = Path::ReplaceExtension(Path::ExtensionReplacement{.path = BiosPath, .new_extension = "mec"});
 	fp = FileSystem::OpenManagedCFileTryIgnoreCase(mecfile.c_str(), "rb", &error);
 	if (!fp || std::fread(&s_mecha_version, sizeof(s_mecha_version), 1, fp.get()) != 1)
 	{
@@ -199,7 +219,9 @@ void cdvdLoadNVRAM()
 		fp.reset();
 		fp = FileSystem::OpenManagedCFileTryIgnoreCase(mecfile.c_str(), "wb");
 		if (!fp || std::fwrite(&s_mecha_version, sizeof(s_mecha_version), 1, fp.get()) != 1)
+		{
 			Host::ReportErrorAsync("Error", "Failed to write MEC file. Check your BIOS setup/permission settings.");
+		}
 	}
 	DEV_LOG("Mechacon version: 0x{:08X}", s_mecha_version);
 }
@@ -250,7 +272,9 @@ static void cdvdReadNVM(u8* dst, int offset, int bytes)
 	}
 
 	if (to_read > 0) [[likely]]
+	{
 		std::memcpy(dst, &s_nvram[offset], to_read);
+	}
 }
 
 static void cdvdWriteNVM(const u8* src, int offset, int bytes)
@@ -263,7 +287,9 @@ static void cdvdWriteNVM(const u8* src, int offset, int bytes)
 	}
 
 	if (to_write > 0) [[likely]]
+	{
 		std::memcpy(&s_nvram[offset], src, to_write);
+	}
 }
 
 static void cdvdReadConsoleID(u8* id)
@@ -327,7 +353,9 @@ s32 cdvdReadConfig(u8* config)
 	}
 	// check if block index is in bounds
 	else if (cdvd.CBlockIndex >= cdvd.CNumBlocks)
+	{
 		return 1;
+	}
 	else if (
 		((cdvd.COffset == 0) && (cdvd.CBlockIndex >= 4)) ||
 		((cdvd.COffset == 1) && (cdvd.CBlockIndex >= 2)) ||
@@ -366,12 +394,16 @@ s32 cdvdWriteConfig(const u8* config)
 {
 	// make sure its in write mode && the block index is in bounds
 	if ((cdvd.CReadWrite != 1) || (cdvd.CBlockIndex >= cdvd.CNumBlocks))
+	{
 		return 1;
+	}
 	else if (
 		((cdvd.COffset == 0) && (cdvd.CBlockIndex >= 4)) ||
 		((cdvd.COffset == 1) && (cdvd.CBlockIndex >= 2)) ||
 		((cdvd.COffset == 2) && (cdvd.CBlockIndex >= 7)))
+	{
 		return 0;
+	}
 
 	// get config data
 	const NVMLayout* nvmLayout = getNvmLayout();
@@ -395,7 +427,9 @@ static bool cdvdUncheckedLoadDiscElf(ElfObject* elfo, IsoReader& isor, const std
 	// Strip out cdrom: prefix, and any leading slashes.
 	size_t start_pos = (elfpath[5] == '0') ? 7 : 6;
 	while (start_pos < elfpath.size() && (elfpath[start_pos] == '\\' || elfpath[start_pos] == '/'))
+	{
 		start_pos++;
+	}
 
 	// Strip out any version information. Some games use ;2 (MLB2k6), others put multiple versions in
 	// (Syphon Filter Omega Strain). The PS2 BIOS appears to ignore the suffix entirely, so we'll do
@@ -415,7 +449,9 @@ static bool cdvdUncheckedLoadDiscElf(ElfObject* elfo, IsoReader& isor, const std
 	size_t length = elfpath.length() - start_pos;
 	const size_t semi_pos = elfpath.find(';', start_pos);
 	if (semi_pos != std::string::npos)
+	{
 		length = semi_pos - start_pos;
+	}
 
 	std::string iso_filename(elfpath.substr(start_pos, length));
 	DevCon.WriteLn(fmt::format("cdvdLoadElf(): '{}' -> '{}' in ISO.", elfpath, iso_filename));
@@ -440,7 +476,9 @@ bool cdvdLoadElf(ElfObject* elfo, const std::string_view elfpath, bool isPSXElf,
 	{
 		IsoReader isor;
 		if (!isor.Open(error))
+		{
 			return false;
+		}
 
 		return cdvdLoadDiscElf(elfo, isor, elfpath, isPSXElf, error);
 	}
@@ -454,7 +492,9 @@ bool cdvdLoadElf(ElfObject* elfo, const std::string_view elfpath, bool isPSXElf,
 bool cdvdLoadDiscElf(ElfObject* elfo, IsoReader& isor, const std::string_view elfpath, bool isPSXElf, Error* error)
 {
 	if (!elfpath.starts_with("cdrom:") && !elfpath.starts_with("cdrom0:"))
+	{
 		return false;
+	}
 
 	return cdvdUncheckedLoadDiscElf(elfo, isor, elfpath, isPSXElf, error);
 }
@@ -463,7 +503,9 @@ u32 cdvdGetElfCRC(const std::string& path)
 {
 	ElfObject elfo;
 	if (!elfo.OpenFile(path, false, nullptr))
+	{
 		return 0;
+	}
 
 	return elfo.GetCRC();
 }
@@ -476,16 +518,22 @@ static CDVDDiscType GetPS2ElfName(IsoReader& isor, std::string* name, std::strin
 
 	std::vector<u8> data;
 	if (!isor.ReadFile("SYSTEM.CNF", &data, error))
+	{
 		return CDVDDiscType::Other;
+	}
 
 	const std::vector<std::string_view> lines =
 		StringUtil::SplitString(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), '\n');
 	for (size_t lineno = 0; lineno < lines.size(); lineno++)
 	{
 		const std::string_view line = StringUtil::StripWhitespace(lines[lineno]);
-		std::string_view key, value;
-		if (!StringUtil::ParseAssignmentString(line, &key, &value))
+		const std::optional<StringUtil::ParsedAssignment> assignment = StringUtil::ParseAssignmentString(line);
+		if (!assignment.has_value())
+		{
 			continue;
+		}
+		const std::string_view& key = assignment->key;
+		const std::string_view& value = assignment->value;
 
 		// Some games have a character on the last line of the file, don't print the error in those cases.
 		if (value.empty() && (lineno == (lines.size() - 1)))
@@ -537,20 +585,28 @@ static std::string ExecutablePathToSerial(const std::string& path)
 		// cdrom:SCES_123.45;1
 		pos = path.rfind(':');
 		if (pos != std::string::npos)
+		{
 			serial = path.substr(pos + 1);
+		}
 		else
+		{
 			serial = path;
+		}
 	}
 
 	// strip off ; or version number
 	pos = serial.rfind(';');
 	if (pos != std::string::npos)
+	{
 		serial.erase(pos);
+	}
 
 	// check that it matches our expected format.
 	// this maintains the old behavior of PCSX2.
-	if (!StringUtil::WildcardMatch(serial.c_str(), "????_???.??*") &&
-		!StringUtil::WildcardMatch(serial.c_str(), "????""-???.??*")) // double quote because trigraphs
+	if (!StringUtil::WildcardMatch(StringUtil::WildcardMatchInput{.subject = serial.c_str(), .mask = "????_???.??*", .case_sensitivity = StringUtil::CaseSensitivity::Insensitive}) &&
+		!StringUtil::WildcardMatch(StringUtil::WildcardMatchInput{.subject = serial.c_str(), .mask = "????"
+																									 "-???.??*",
+			.case_sensitivity = StringUtil::CaseSensitivity::Insensitive})) // double quote because trigraphs
 	{
 		serial.clear();
 	}
@@ -565,9 +621,13 @@ static std::string ExecutablePathToSerial(const std::string& path)
 		}
 
 		if (serial[pos] == '_')
+		{
 			serial[pos] = '-';
+		}
 		else
+		{
 			serial[pos] = static_cast<char>(std::toupper(serial[pos]));
+		}
 
 		pos++;
 	}
@@ -584,7 +644,9 @@ void cdvdGetDiscInfo(std::string* out_serial, std::string* out_elf_path, std::st
 	std::string elfpath, version, vmode;
 	CDVDDiscType disc_type = CDVDDiscType::Other;
 	if (!isor.Open(&error) || (disc_type = GetPS2ElfName(isor, &elfpath, &version, &vmode, &error)) == CDVDDiscType::Other)
+	{
 		Console.Error(fmt::format("Failed to get ELF name: {}", error.GetDescription()));
+	}
 
 	// Don't bother parsing it if we don't need the CRC.
 	if (out_crc)
@@ -596,9 +658,13 @@ void cdvdGetDiscInfo(std::string* out_serial, std::string* out_elf_path, std::st
 			ElfObject elfo;
 			const bool isPSXElf = (disc_type == CDVDDiscType::PS1Disc);
 			if (!cdvdLoadDiscElf(&elfo, isor, elfpath, isPSXElf, &error))
+			{
 				Console.Error(fmt::format("Failed to load ELF info for {}: {}", elfpath, error.GetDescription()));
+			}
 			else
+			{
 				crc = elfo.GetCRC();
+			}
 		}
 
 		*out_crc = crc;
@@ -607,18 +673,30 @@ void cdvdGetDiscInfo(std::string* out_serial, std::string* out_elf_path, std::st
 	if (out_serial)
 	{
 		if (disc_type != CDVDDiscType::Other)
+		{
 			*out_serial = ExecutablePathToSerial(elfpath);
+		}
 		else
+		{
 			out_serial->clear();
+		}
 	}
 	if (out_elf_path)
+	{
 		*out_elf_path = std::move(elfpath);
+	}
 	if (out_version)
+	{
 		*out_version = std::move(version);
+	}
 	if (out_disc_type)
+	{
 		*out_disc_type = disc_type;
+	}
 	if (out_region)
+	{
 		*out_region = vmode;
+	}
 }
 
 void cdvdReadKey(u8, u16, u32 arg2, u8* key)
@@ -639,16 +717,16 @@ void cdvdReadKey(u8, u16, u32 arg2, u8* key)
 
 		// combine the lower 7 bits of each char
 		// to make the 4 letters fit into a single u32
-		letters = static_cast<s32>((DiscSerial[3] & 0x7F) << 0)  |
-				  static_cast<s32>((DiscSerial[2] & 0x7F) << 7)  |
-				  static_cast<s32>((DiscSerial[1] & 0x7F) << 14) |
-				  static_cast<s32>((DiscSerial[0] & 0x7F) << 21);
+		letters = static_cast<s32>((DiscSerial[3] & 0x7F) << 0) |
+		          static_cast<s32>((DiscSerial[2] & 0x7F) << 7) |
+		          static_cast<s32>((DiscSerial[1] & 0x7F) << 14) |
+		          static_cast<s32>((DiscSerial[0] & 0x7F) << 21);
 	}
 
 	// calculate magic numbers
 	key_0_3 = ((numbers & 0x1FC00) >> 10) | ((0x01FFFFFF & letters) << 7); // numbers = 7F  letters = FFFFFF80
-	key_4 = ((numbers & 0x0001F) << 3) | ((0x0E000000 & letters) >> 25);   // numbers = F8  letters = 07
-	key_14 = ((numbers & 0x003E0) >> 2) | 0x04;                            // numbers = F8  extra   = 04  unused = 03
+	key_4 = ((numbers & 0x0001F) << 3) | ((0x0E000000 & letters) >> 25); // numbers = F8  letters = 07
+	key_14 = ((numbers & 0x003E0) >> 2) | 0x04; // numbers = F8  extra   = 04  unused = 03
 
 	// store key values
 	key[0] = (key_0_3 & 0x000000FF) >> 0;
@@ -691,7 +769,9 @@ s32 cdvdGetToc(void* toc) noexcept
 {
 	s32 ret = CDVD->getTOC(toc);
 	if (ret == -1)
+	{
 		ret = 0x80;
+	}
 	return ret;
 }
 
@@ -699,7 +779,9 @@ s32 cdvdReadSubQ(s32 lsn, cdvdSubQ* subq) noexcept
 {
 	s32 ret = CDVD->readSubQ(lsn, subq);
 	if (ret == -1)
+	{
 		ret = 0x80;
+	}
 	return ret;
 }
 
@@ -730,7 +812,9 @@ static void cdvdUpdateReady(u8 NewReadyStatus) noexcept
 s32 cdvdCtrlTrayOpen()
 {
 	if (cdvd.Status & CDVD_STATUS_TRAY_OPEN)
+	{
 		return 0x80;
+	}
 
 	DevCon.WriteLn(Color_Green, "Open virtual disk tray");
 
@@ -753,7 +837,9 @@ s32 cdvdCtrlTrayOpen()
 s32 cdvdCtrlTrayClose()
 {
 	if (!(cdvd.Status & CDVD_STATUS_TRAY_OPEN))
+	{
 		return 0x80;
+	}
 
 	DevCon.WriteLn(Color_Green, "Close virtual disk tray");
 
@@ -799,15 +885,21 @@ static s32 cdvdReadDvdDualInfo(s32* dualType, u32* layer1Start) noexcept
 static bool cdvdIsDVD() noexcept
 {
 	if (cdvd.DiscType == CDVD_TYPE_DETCTDVDS || cdvd.DiscType == CDVD_TYPE_DETCTDVDD || cdvd.DiscType == CDVD_TYPE_PS2DVD || cdvd.DiscType == CDVD_TYPE_DVDV)
+	{
 		return true;
+	}
 	else
+	{
 		return false;
+	}
 }
 
 static int cdvdTrayStateDetecting()
 {
 	if (cdvd.Tray.trayState == CDVD_DISC_DETECTING)
+	{
 		return CDVD_TYPE_DETCT;
+	}
 
 	if (cdvdIsDVD())
 	{
@@ -817,15 +909,23 @@ static int cdvdTrayStateDetecting()
 		cdvdReadDvdDualInfo(&dualType, &layer1Start);
 
 		if (dualType > 0)
+		{
 			return CDVD_TYPE_DETCTDVDD;
+		}
 		else
+		{
 			return CDVD_TYPE_DETCTDVDS;
+		}
 	}
 
 	if (cdvd.DiscType != CDVD_TYPE_NODISC)
+	{
 		return CDVD_TYPE_DETCTCD;
+	}
 	else
+	{
 		return CDVD_TYPE_DETCT; //Detecting any kind of disc existing
+	}
 }
 static u32 cdvdRotationTime(CDVD_MODE_TYPE mode)
 {
@@ -858,7 +958,9 @@ static u32 cdvdRotationTime(CDVD_MODE_TYPE mode)
 				// Layer 1 needs an offset as it goes back to the middle of the disc
 				cdvdReadDvdDualInfo(&dualType, &layer1Start);
 				if (cdvd.SeekToSector >= layer1Start)
+				{
 					offset = layer1Start;
+				}
 				break;
 			default: // Pretty much every CD format
 				numSectors = 360000;
@@ -895,7 +997,9 @@ static uint cdvdBlockReadTime(CDVD_MODE_TYPE mode) noexcept
 				// Layer 1 needs an offset as it goes back to the middle of the disc
 				cdvdReadDvdDualInfo(&dualType, &layer1Start);
 				if (cdvd.SeekToSector >= layer1Start)
+				{
 					offset = layer1Start;
+				}
 				break;
 			default: // Pretty much every CD format
 				numSectors = 360000;
@@ -935,7 +1039,7 @@ void cdvdReset()
 
 	// Print time zone offset, DST, time format, date format, and system time basis.
 	DevCon.WriteLn(Color_StrongGreen, configParams1.timezoneOffset < 0 ? "Time Zone Offset: GMT%03d:%02d" : "Time Zone Offset: GMT+%02d:%02d",
-				   configParams1.timezoneOffset / 60, std::abs(configParams1.timezoneOffset % 60));
+		configParams1.timezoneOffset / 60, std::abs(configParams1.timezoneOffset % 60));
 
 	// Time zone ID has exactly 128 possible values.
 	if (configParams1.timeZoneID < 0x80)
@@ -952,9 +1056,10 @@ void cdvdReset()
 
 	DevCon.WriteLn(Color_StrongGreen, "DST: %s Time", configParams2.daylightSavings ? "Summer" : "Winter");
 	DevCon.WriteLn(Color_StrongGreen, "Time Format: %s-Hour", configParams2.timeFormat ? "12" : "24");
- 	DevCon.WriteLn(Color_StrongGreen, "Date Format: %s", configParams2.dateFormat ? (configParams2.dateFormat == 2 ? "DD/MM/YYYY" : "MM/DD/YYYY") : "YYYY/MM/DD");
+	DevCon.WriteLn(Color_StrongGreen, "Date Format: %s", configParams2.dateFormat ? (configParams2.dateFormat == 2 ? "DD/MM/YYYY" : "MM/DD/YYYY") : "YYYY/MM/DD");
 	DevCon.WriteLn(Color_StrongGreen, "System Time Basis: %s",
-				   EmuConfig.ManuallySetRealTimeClock ? "Manual RTC" : g_InputRecording.isActive() ? "Default Input Recording Time" : "Operating System Time");
+		EmuConfig.ManuallySetRealTimeClock ? "Manual RTC" : g_InputRecording.isActive() ? "Default Input Recording Time" :
+																						  "Operating System Time");
 
 	std::tm input_tm{};
 	std::tm resulting_tm{};
@@ -1028,8 +1133,8 @@ void cdvdReset()
 
 	// Print time that will appear in the user's BIOS rather than input time.
 	DevCon.WriteLn(Color_StrongGreen, "Resulting System Time: 20%02u-%02u-%02u %02u:%02u:%02u",
-				   resulting_tm.tm_year - 100, resulting_tm.tm_mon + 1, resulting_tm.tm_mday,
-				   resulting_tm.tm_hour, resulting_tm.tm_min, resulting_tm.tm_sec);
+		resulting_tm.tm_year - 100, resulting_tm.tm_mon + 1, resulting_tm.tm_mday,
+		resulting_tm.tm_hour, resulting_tm.tm_min, resulting_tm.tm_sec);
 
 	cdvdCtrlTrayClose();
 }
@@ -1037,11 +1142,15 @@ void cdvdReset()
 bool SaveStateBase::cdvdFreeze()
 {
 	if (!FreezeTag("cdvd"))
+	{
 		return false;
+	}
 
 	Freeze(cdvd);
 	if (!IsOkay())
+	{
 		return false;
+	}
 
 	if (IsLoading())
 	{
@@ -1050,7 +1159,9 @@ bool SaveStateBase::cdvdFreeze()
 		// seek is in progress!)
 
 		if (cdvd.Reading)
+		{
 			cdvd.ReadErr = DoCDVDreadTrack(cdvd.SeekCompleted ? cdvd.CurrentSector : cdvd.SeekToSector, cdvd.ReadMode);
+		}
 	}
 
 	return true;
@@ -1072,7 +1183,9 @@ void cdvdNewDiskCB()
 		cdvdSetIrq(1 << Irq_Eject);
 		// If it really got ejected, the DVD Reader will report Type 0, so no need to simulate ejection
 		if (cdvd.DiscType > 0)
+		{
 			cdvd.Tray.cdvdActionSeconds = 3;
+		}
 	}
 	else if (cdvd.DiscType > 0)
 	{
@@ -1095,9 +1208,13 @@ static void mechaDecryptBytes(u32 madr, int size)
 	for (int i = 0; i < size; ++i, ++curval)
 	{
 		if (doXor)
+		{
 			*curval ^= cdvd.Key[4];
+		}
 		if (doShift)
+		{
 			*curval = (*curval >> shiftAmount) | (*curval << (8 - shiftAmount));
+		}
 	}
 }
 
@@ -1191,7 +1308,9 @@ int cdvdReadSector()
 
 	// decrypt sector's bytes
 	if (cdvd.decSet)
+	{
 		mechaDecryptBytes(HW_DMA3_MADR, cdvd.BlockSize);
+	}
 
 	// Added a clear after memory write .. never seemed to be necessary before but *should*
 	// be more correct. (air)
@@ -1215,7 +1334,7 @@ int cdvdReadSector()
 }
 
 // inlined due to being referenced in only one place.
-__fi void cdvdActionInterrupt()
+PCSX2_FORCE_INLINE void cdvdActionInterrupt()
 {
 	u8 ready_status = CDVD_DRIVE_READY;
 	if (cdvd.AbortRequested)
@@ -1262,12 +1381,12 @@ __fi void cdvdActionInterrupt()
 			cdvdUpdateStatus(CDVD_STATUS_PAUSE);
 			break;
 	}
-	
+
 	cdvd.Action = cdvdAction_None;
 	cdvdSetIrq();
 }
 
-__fi void cdvdSectorReady()
+PCSX2_FORCE_INLINE void cdvdSectorReady()
 {
 	if (cdvd.nextSectorsBuffered < 16)
 	{
@@ -1276,13 +1395,17 @@ __fi void cdvdSectorReady()
 	}
 
 	if (cdvd.nextSectorsBuffered < 16)
+	{
 		CDVDSECTORREADY_INT(cdvd.ReadTime);
+	}
 	else if (!cdvd.Reading)
+	{
 		cdvdUpdateStatus(CDVD_STATUS_PAUSE);
+	}
 }
 
 // inlined due to being referenced in only one place.
-__fi void cdvdReadInterrupt()
+PCSX2_FORCE_INLINE void cdvdReadInterrupt()
 {
 	//Console.WriteLn("cdvdReadInterrupt %x %x %x %x %x", cpuRegs.interrupt, cdvd.Readed, cdvd.Reading, cdvd.nSectors, (HW_DMA3_BCR_H16 * HW_DMA3_BCR_L16) *4);
 
@@ -1357,7 +1480,9 @@ __fi void cdvdReadInterrupt()
 				CDVDREAD_INT(cdvd.ReadTime);
 			}
 			else
+			{
 				ERROR_LOG("CDVD READ ERROR, sector = {}", cdvd.CurrentSector);
+			}
 
 			return;
 		}
@@ -1404,9 +1529,13 @@ __fi void cdvdReadInterrupt()
 			cdvdUpdateReady(CDVD_DRIVE_READY);
 			cdvd.Reading = 0;
 			if (cdvd.nextSectorsBuffered < 16)
+			{
 				cdvdUpdateStatus(CDVD_STATUS_READ);
+			}
 			else
+			{
 				cdvdUpdateStatus(CDVD_STATUS_PAUSE);
+			}
 			//DevCon.Warning("Scheduling interrupt in %d cycles", cdvd.ReadTime - ((cdvd.BlockSize / 4) * 12));
 			// Timing issues on command end
 			// Star Ocean (1.1 Japan) expects the DMA to end and interrupt at least 128 or more cycles before the CDVD command ends.
@@ -1427,9 +1556,13 @@ __fi void cdvdReadInterrupt()
 			return;
 		}
 		if (cdvd.nextSectorsBuffered)
+		{
 			CDVDREAD_INT((cdvd.BlockSize / 4) * 12);
+		}
 		else
+		{
 			CDVDREAD_INT(psxRemainingCycles(IopEvt_CdvdSectorReady) + ((cdvd.BlockSize / 4) * 12));
+		}
 
 		return;
 	}
@@ -1438,9 +1571,13 @@ __fi void cdvdReadInterrupt()
 	cdvd.Reading = 1;
 	cdvd.ReadErr = DoCDVDreadTrack(cdvd.CurrentSector, cdvd.ReadMode);
 	if (cdvd.nextSectorsBuffered)
+	{
 		CDVDREAD_INT((cdvd.BlockSize / 4) * 12);
+	}
 	else
+	{
 		CDVDREAD_INT(psxRemainingCycles(IopEvt_CdvdSectorReady) + ((cdvd.BlockSize / 4) * 12));
+	}
 }
 
 // Returns the number of IOP cycles until the event completes.
@@ -1508,7 +1645,7 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 		CDVD_LOG("CdSeek Begin > Contiguous block without seek - delta=%d sectors", delta);
 
 		// if delta > 0 it will read a new sector so the readInterrupt will account for this.
-		
+
 		isSeeking = false;
 
 		if (cdvd.Action != cdvdAction_Seek)
@@ -1526,7 +1663,7 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 				// based on sector read speeds:
 
 				//seektime = cdvd.ReadTime;
-				if (!cdvd.nextSectorsBuffered)//Buffering time hasn't completed yet so cancel it and simulate the remaining time
+				if (!cdvd.nextSectorsBuffered) //Buffering time hasn't completed yet so cancel it and simulate the remaining time
 				{
 					if (psxRegs.interrupt & (1 << IopEvt_CdvdSectorReady))
 					{
@@ -1539,7 +1676,9 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 					}
 				}
 				else
+				{
 					return (cdvd.BlockSize / 4) * 12;
+				}
 			}
 			else
 			{
@@ -1548,7 +1687,9 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 					CDVDCancelReadAhead();
 				}
 				else
+				{
 					cdvd.nextSectorsBuffered -= delta;
+				}
 			}
 		}
 	}
@@ -1606,7 +1747,7 @@ void cdvdUpdateTrayState()
 						DevCon.WriteLn(Color_Green, "Simulating ejected media");
 					}
 
-				break;
+					break;
 				case CDVD_DISC_EJECT:
 					cdvdCtrlTrayClose();
 					break;
@@ -1639,7 +1780,9 @@ void cdvdVsync()
 	cdvd.RTCcount++;
 	const double verticalFrequency = GetVerticalFrequency();
 	if (cdvd.RTCcount < verticalFrequency)
+	{
 		return;
+	}
 
 	cdvd.RTCcount -= verticalFrequency;
 
@@ -1651,36 +1794,48 @@ void cdvdVsync()
 
 	cdvd.RTC.second++;
 	if (cdvd.RTC.second < 60)
+	{
 		return;
+	}
 	cdvd.RTC.second = 0;
 
 	cdvd.RTC.minute++;
 	if (cdvd.RTC.minute < 60)
+	{
 		return;
+	}
 	cdvd.RTC.minute = 0;
 
 	cdvd.RTC.hour++;
 	if (cdvd.RTC.hour < 24)
+	{
 		return;
+	}
 	cdvd.RTC.hour = 0;
 
 	cdvd.RTC.day++;
 	if (cdvd.RTC.day <= (cdvd.RTC.month == 2 && cdvd.RTC.year % 4 == 0 ? 29 : monthmap[cdvd.RTC.month - 1]))
+	{
 		return;
+	}
 	cdvd.RTC.day = 1;
 
 	cdvd.RTC.month++;
 	if (cdvd.RTC.month <= 12)
+	{
 		return;
+	}
 	cdvd.RTC.month = 1;
 
 	cdvd.RTC.year++;
 	if (cdvd.RTC.year < 100)
+	{
 		return;
+	}
 	cdvd.RTC.year = 0;
 }
 
-static __fi u8 cdvdRead18(void) // SDATAOUT
+static PCSX2_FORCE_INLINE u8 cdvdRead18(void) // SDATAOUT
 {
 	u8 ret = 0;
 
@@ -1688,7 +1843,9 @@ static __fi u8 cdvdRead18(void) // SDATAOUT
 	{
 		cdvd.SCMDResultPos++;
 		if (cdvd.SCMDResultPos >= cdvd.SCMDResultCnt)
+		{
 			cdvd.sDataIn |= 0x40;
+		}
 		ret = cdvd.SCMDResultBuff[cdvd.SCMDResultPos - 1];
 	}
 	CDVD_LOG("cdvdRead18(SDataOut) %x (ResultC=%d, ResultP=%d)", ret, cdvd.SCMDResultCnt, cdvd.SCMDResultPos);
@@ -1761,15 +1918,23 @@ u8 cdvdRead(u8 key)
 			u8 speedCtrl = cdvd.SpindlCtrl & 0x3F;
 
 			if (speedCtrl == 0)
+			{
 				speedCtrl = cdvdIsDVD() ? 3 : 5;
+			}
 
 			if (cdvdIsDVD())
+			{
 				speedCtrl += 0xF;
+			}
 			else
+			{
 				speedCtrl--;
+			}
 
 			if (cdvd.Tray.trayState != CDVD_DISC_ENGAGED || cdvd.Spinning == false)
+			{
 				speedCtrl = 0;
+			}
 
 			CDVD_LOG("cdvdRead13(Speed) %x", speedCtrl);
 			return speedCtrl;
@@ -1996,12 +2161,18 @@ static void cdvdWrite04(u8 rt)
 			const u32 oldSpindleCtrl = cdvd.SpindlCtrl;
 
 			if (cdvd.NCMDParamBuff[9] & 0x3F)
+			{
 				cdvd.SpindlCtrl = cdvd.NCMDParamBuff[9];
+			}
 			else
+			{
 				cdvd.SpindlCtrl = (cdvd.NCMDParamBuff[9] & 0x80) | (cdvdIsDVD() ? 3 : 5); // Max speed for DVD/CD
+			}
 
 			if (cdvd.NCMDParamBuff[9] & CDVD_SPINDLE_NOMINAL)
+			{
 				DevCon.Warning("CDVD: CD Read using Nominal switch from CAV to CLV, unhandled");
+			}
 
 			bool ParamError = false;
 
@@ -2023,7 +2194,9 @@ static void cdvdWrite04(u8 rt)
 						ParamError = true;
 					}
 					else
+					{
 						cdvd.Speed = 12;
+					}
 					break;
 				case 5: // x24
 					if (cdvdIsDVD())
@@ -2032,7 +2205,9 @@ static void cdvdWrite04(u8 rt)
 						ParamError = true;
 					}
 					else
+					{
 						cdvd.Speed = 24;
+					}
 					break;
 				default:
 					Console.Error("Unknown CDVD Read Speed SpindleCtrl=%x", cdvd.SpindlCtrl);
@@ -2091,8 +2266,10 @@ static void cdvdWrite04(u8 rt)
 				cdvd.CurrentSector, cdvd.SeekToSector, cdvd.SectorCnt, cdvd.RetryCntMax, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.ReadMode, cdvd.NCMDParamBuff[10], cdvd.SpindlCtrl);
 
 			if (EmuConfig.CdvdVerboseReads)
+			{
 				Console.WriteLn(Color_Gray, "CDRead: Reading Sector %07d (%03d Blocks of Size %d) at Speed=%dx(%s) Spindle=%x",
 					cdvd.SeekToSector, cdvd.SectorCnt, cdvd.BlockSize, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.SpindlCtrl);
+			}
 
 			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, static_cast<CDVD_MODE_TYPE>(cdvdIsDVD()), !(cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) && (oldSpindleCtrl & CDVD_SPINDLE_CAV)));
 
@@ -2126,12 +2303,18 @@ static void cdvdWrite04(u8 rt)
 			const u32 oldSpindleCtrl = cdvd.SpindlCtrl;
 
 			if (cdvd.NCMDParamBuff[9] & 0x3F)
+			{
 				cdvd.SpindlCtrl = cdvd.NCMDParamBuff[9];
+			}
 			else
+			{
 				cdvd.SpindlCtrl = (cdvd.NCMDParamBuff[9] & 0x80) | 5; // Max speed for CD
+			}
 
 			if (cdvd.NCMDParamBuff[9] & CDVD_SPINDLE_NOMINAL)
+			{
 				DevCon.Warning("CDVD: CDDA Read using Nominal switch from CAV to CLV, unhandled");
+			}
 
 			bool ParamError = false;
 
@@ -2189,10 +2372,12 @@ static void cdvdWrite04(u8 rt)
 				cdvd.CurrentSector, cdvd.SeekToSector, cdvd.SectorCnt, cdvd.RetryCntMax, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.ReadMode, cdvd.NCMDParamBuff[10], cdvd.SpindlCtrl);
 
 			if (EmuConfig.CdvdVerboseReads)
+			{
 				Console.WriteLn(Color_Gray, "CdAudioRead: Reading Sector %07d (%03d Blocks of Size %d) at Speed=%dx(%s) Spindle=%x",
 					cdvd.CurrentSector, cdvd.SectorCnt, cdvd.BlockSize, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.SpindlCtrl);
+			}
 
-			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, MODE_CDROM, !(cdvd.SpindlCtrl& CDVD_SPINDLE_CAV) && (oldSpindleCtrl& CDVD_SPINDLE_CAV)));
+			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, MODE_CDROM, !(cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) && (oldSpindleCtrl & CDVD_SPINDLE_CAV)));
 
 			// Read-ahead by telling CDVD about the track now.
 			// This helps improve performance on actual from-cd emulation
@@ -2222,17 +2407,27 @@ static void cdvdWrite04(u8 rt)
 			const u32 oldSpindleCtrl = cdvd.SpindlCtrl;
 
 			if (cdvd.NCMDParamBuff[8] == 0)
+			{
 				cdvd.RetryCntMax = 0x100;
+			}
 			else
+			{
 				cdvd.RetryCntMax = cdvd.NCMDParamBuff[8];
+			}
 
 			if (cdvd.NCMDParamBuff[9] & 0x3F)
+			{
 				cdvd.SpindlCtrl = cdvd.NCMDParamBuff[9];
+			}
 			else
+			{
 				cdvd.SpindlCtrl = (cdvd.NCMDParamBuff[9] & 0x80) | 3; // Max speed for DVD
+			}
 
 			if (cdvd.NCMDParamBuff[9] & CDVD_SPINDLE_NOMINAL)
+			{
 				DevCon.Warning("CDVD: DVD Read using Nominal switch from CAV to CLV, unhandled");
+			}
 
 			bool ParamError = false;
 
@@ -2254,7 +2449,9 @@ static void cdvdWrite04(u8 rt)
 			}
 
 			if (cdvd.NCMDParamBuff[10] != 0)
+			{
 				ParamError = true;
+			}
 
 			cdvd.ReadMode = CDVD_MODE_2048;
 			cdvd.BlockSize = 2064;
@@ -2284,10 +2481,12 @@ static void cdvdWrite04(u8 rt)
 				cdvd.CurrentSector, cdvd.SeekToSector, cdvd.SectorCnt, cdvd.RetryCntMax, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.ReadMode, cdvd.NCMDParamBuff[10], cdvd.SpindlCtrl);
 
 			if (EmuConfig.CdvdVerboseReads)
+			{
 				Console.WriteLn(Color_Gray, "DvdRead: Reading Sector %07d (%03d Blocks of Size %d) at Speed=%dx(%s) SpindleCtrl=%x",
 					cdvd.SeekToSector, cdvd.SectorCnt, cdvd.BlockSize, cdvd.Speed, (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) ? "CAV" : "CLV", cdvd.SpindlCtrl);
+			}
 
-			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, MODE_DVDROM, !(cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) && (oldSpindleCtrl& CDVD_SPINDLE_CAV)));
+			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, MODE_DVDROM, !(cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) && (oldSpindleCtrl & CDVD_SPINDLE_CAV)));
 
 			// Read-ahead by telling CDVD about the track now.
 			// This helps improve performance on actual from-cd emulation
@@ -2349,7 +2548,7 @@ static void cdvdWrite04(u8 rt)
 	cdvd.NCMDParamCnt = 0;
 }
 
-static __fi void cdvdWrite05(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite05(u8 rt)
 { // NDATAIN
 	CDVD_LOG("cdvdWrite05(NDataIn) %x", rt);
 
@@ -2364,53 +2563,59 @@ static __fi void cdvdWrite05(u8 rt)
 	cdvd.NCMDParamCnt++;
 }
 
-static __fi void cdvdWrite06(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite06(u8 rt)
 { // HOWTO
 	CDVD_LOG("cdvdWrite06(HowTo) %x", rt);
 	cdvd.HowTo = rt;
 }
 
-static __fi void cdvdWrite07(u8 rt) // BREAK
+static PCSX2_FORCE_INLINE void cdvdWrite07(u8 rt) // BREAK
 {
 	CDVD_LOG("cdvdWrite07(Break) %x", rt);
 
 	// If we're already in a Ready state or already Breaking, then do nothing:
 	if (!(cdvd.Ready & CDVD_DRIVE_BUSY) || cdvd.AbortRequested)
+	{
 		return;
+	}
 
 	DbgCon.WriteLn("*PCSX2*: CDVD BREAK %x", rt);
 
 	cdvd.AbortRequested = true;
 }
 
-static __fi void cdvdWrite08(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite08(u8 rt)
 { // INTR_STAT
 	CDVD_LOG("cdvdWrite08(IntrReason) = ACK(%x)", rt);
 	cdvd.IntrStat &= ~rt;
 }
 
-static __fi void cdvdWrite0A(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite0A(u8 rt)
 { // STATUS
 	CDVD_LOG("cdvdWrite0A(Status) %x", rt);
 }
 
-static __fi void cdvdWrite0F(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite0F(u8 rt)
 { // TYPE
 	CDVD_LOG("cdvdWrite0F(Type) %x", rt);
 	DevCon.WriteLn("*PCSX2*: CDVD TYPE %x", rt);
 }
 
-static __fi void cdvdWrite14(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite14(u8 rt)
 {
 	// Rama Or WISI guessed that "2" literally meant 2x but we can get 0x02 or 0xfe for "Standard" or "Fast" it appears. It is unsure what those values are meant to be
 	// Tests with ref suggest this register is write only? - Weirdbeard
 	if (rt == 0xFE)
+	{
 		Console.Warning("*PCSX2*: Unimplemented PS1 mode DISC SPEED = FAST");
+	}
 	else
+	{
 		Console.Warning("*PCSX2*: Unimplemented PS1 mode DISC SPEED = STANDARD");
+	}
 }
 
-static __fi void fail_pol_cal()
+static PCSX2_FORCE_INLINE void fail_pol_cal()
 {
 	Console.Error("[MG] ERROR - Make sure the file is already decrypted!!!");
 	cdvd.SCMDResultBuff[0] = 0x80;
@@ -2504,9 +2709,13 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
 				SetSCMDResultSize(1);
 				//Console.Warning( "CdTrayCtrl, param = %d", cdvd.SCMDParam[0]);
 				if (cdvd.SCMDParamBuff[0] == 0)
+				{
 					cdvd.SCMDResultBuff[0] = cdvdCtrlTrayOpen();
+				}
 				else
+				{
 					cdvd.SCMDResultBuff[0] = cdvdCtrlTrayClose();
+				}
 				break;
 
 			case 0x08: // CdReadRTC (0:8)
@@ -2514,11 +2723,11 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
 				cdvd.SCMDResultBuff[0] = 0;
 				cdvd.SCMDResultBuff[1] = itob(cdvd.RTC.second); //Seconds
 				cdvd.SCMDResultBuff[2] = itob(cdvd.RTC.minute); //Minutes
-				cdvd.SCMDResultBuff[3] = itob(cdvd.RTC.hour);   //Hours
-				cdvd.SCMDResultBuff[4] = 0;                     //Nothing
-				cdvd.SCMDResultBuff[5] = itob(cdvd.RTC.day);    //Day
-				cdvd.SCMDResultBuff[6] = itob(cdvd.RTC.month);  //Month
-				cdvd.SCMDResultBuff[7] = itob(cdvd.RTC.year);   //Year
+				cdvd.SCMDResultBuff[3] = itob(cdvd.RTC.hour); //Hours
+				cdvd.SCMDResultBuff[4] = 0; //Nothing
+				cdvd.SCMDResultBuff[5] = itob(cdvd.RTC.day); //Day
+				cdvd.SCMDResultBuff[6] = itob(cdvd.RTC.month); //Month
+				cdvd.SCMDResultBuff[7] = itob(cdvd.RTC.year); //Year
 				/*Console.WriteLn("RTC Read Sec %x Min %x Hr %x Day %x Month %x Year %x", cdvd.Result[1], cdvd.Result[2],
 				  cdvd.Result[3], cdvd.Result[5], cdvd.Result[6], cdvd.Result[7]);
 				  Console.WriteLn("RTC Read Real Sec %d Min %d Hr %d Day %d Month %d Year %d", cdvd.RTC.second, cdvd.RTC.minute,
@@ -2708,26 +2917,26 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
 				//			break;
 
 			case 0x27: // GetPS1BootParam (0:13) - called only by China region PS2 models
-				{
-					// Return Disc Serial which is passed to PS1DRV and later used to find matching config.
-					SetSCMDResultSize(13);
+			{
+				// Return Disc Serial which is passed to PS1DRV and later used to find matching config.
+				SetSCMDResultSize(13);
 
-					const std::string DiscSerial = VMManager::GetDiscSerial();
-					cdvd.SCMDResultBuff[0] = 0;
-					cdvd.SCMDResultBuff[1] = DiscSerial[0];
-					cdvd.SCMDResultBuff[2] = DiscSerial[1];
-					cdvd.SCMDResultBuff[3] = DiscSerial[2];
-					cdvd.SCMDResultBuff[4] = DiscSerial[3];
-					cdvd.SCMDResultBuff[5] = DiscSerial[4];
-					cdvd.SCMDResultBuff[6] = DiscSerial[5];
-					cdvd.SCMDResultBuff[7] = DiscSerial[6];
-					cdvd.SCMDResultBuff[8] = DiscSerial[7];
-					cdvd.SCMDResultBuff[9] = DiscSerial[9]; // Skipping dot here is required.
-					cdvd.SCMDResultBuff[10] = DiscSerial[10];
-					cdvd.SCMDResultBuff[11] = DiscSerial[11];
-					cdvd.SCMDResultBuff[12] = DiscSerial[12];
-				}
-				break;
+				const std::string DiscSerial = VMManager::GetDiscSerial();
+				cdvd.SCMDResultBuff[0] = 0;
+				cdvd.SCMDResultBuff[1] = DiscSerial[0];
+				cdvd.SCMDResultBuff[2] = DiscSerial[1];
+				cdvd.SCMDResultBuff[3] = DiscSerial[2];
+				cdvd.SCMDResultBuff[4] = DiscSerial[3];
+				cdvd.SCMDResultBuff[5] = DiscSerial[4];
+				cdvd.SCMDResultBuff[6] = DiscSerial[5];
+				cdvd.SCMDResultBuff[7] = DiscSerial[6];
+				cdvd.SCMDResultBuff[8] = DiscSerial[7];
+				cdvd.SCMDResultBuff[9] = DiscSerial[9]; // Skipping dot here is required.
+				cdvd.SCMDResultBuff[10] = DiscSerial[10];
+				cdvd.SCMDResultBuff[11] = DiscSerial[11];
+				cdvd.SCMDResultBuff[12] = DiscSerial[12];
+			}
+			break;
 
 				//		case 0x28: // cdvdman_call150 (1:1) - In V10 Bios
 				//			break;
@@ -2941,7 +3150,9 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
 					for (int i = 0; i < 8; i++)
 					{
 						if (cdvd.mg_buffer[0x1C] & (1 << i))
+						{
 							zoneStr += mg_zones[i];
+						}
 					}
 
 					Console.WriteLn("[MG] ELF_size=0x%X Hdr_size=0x%X unk=0x%X flags=0x%X count=%d zones=%s",
@@ -2966,7 +3177,7 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
 					std::memcpy(&cdvd.mg_kcon[0], &cdvd.mg_buffer[kcon_ofs], 0x10);
 
 					if ((cdvd.mg_buffer[bit_ofs + 5] || cdvd.mg_buffer[bit_ofs + 6] || cdvd.mg_buffer[bit_ofs + 7]) ||
-						(GetBufferU16(&cdvd.mg_buffer[0],bit_ofs + 4) * 16 + bit_ofs + 8 + 16 != GetBufferU16(&cdvd.mg_buffer[0], 0x14)))
+						(GetBufferU16(&cdvd.mg_buffer[0], bit_ofs + 4) * 16 + bit_ofs + 8 + 16 != GetBufferU16(&cdvd.mg_buffer[0], 0x14)))
 					{
 						fail_pol_cal();
 						break;
@@ -3054,7 +3265,7 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
 			case 0x95: // sceMgReadKbit2 - read second half of BIT key
 				SetSCMDResultSize(1 + 8); //in:0
 				cdvd.SCMDResultBuff[0] = 0;
-				memcpy(&cdvd.SCMDResultBuff[1], cdvd.mg_kbit+8, 8);
+				memcpy(&cdvd.SCMDResultBuff[1], cdvd.mg_kbit + 8, 8);
 				break;
 
 			case 0x96: // sceMgReadKcon - read first half of content key
@@ -3082,7 +3293,7 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
 	}
 }
 
-static __fi void cdvdWrite17(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite17(u8 rt)
 { // SDATAIN
 	CDVD_LOG("cdvdWrite17(SDataIn) %x", rt);
 
@@ -3097,13 +3308,13 @@ static __fi void cdvdWrite17(u8 rt)
 	cdvd.SCMDParamCnt++;
 }
 
-static __fi void cdvdWrite18(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite18(u8 rt)
 { // SDATAOUT
 	CDVD_LOG("cdvdWrite18(SDataOut) %x", rt);
 	Console.WriteLn("*PCSX2* SDATAOUT");
 }
 
-static __fi void cdvdWrite3A(u8 rt)
+static PCSX2_FORCE_INLINE void cdvdWrite3A(u8 rt)
 { // DEC-SET
 	CDVD_LOG("cdvdWrite3A(DecSet) %x", rt);
 	cdvd.decSet = rt;
@@ -3140,7 +3351,9 @@ void cdvdWrite(u8 key, u8 rt)
 				Only logging writes different than 0 is enough.
 			*/
 			if (rt != 0)
+			{
 				Console.Warning("8bit write to addr 0x1f402009 = 0x%x", rt);
+			}
 			break;
 		case 0x0A:
 			cdvdWrite0A(rt);

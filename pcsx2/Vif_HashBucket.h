@@ -13,14 +13,14 @@ union nVifBlock
 	// Warning: order depends on the newVifDynaRec code
 	struct
 	{
-		u8 num;        // [00] Num Field
-		u8 upkType;    // [01] Unpack Type [usn1:mask1:upk*4]
-		u16 length;    // [02] Extra: pre computed Length
-		u32 mask;      // [04] Mask Field
-		u8 mode;       // [08] Mode Field
-		u8 aligned;    // [09] Packet Alignment
-		u8 cl;         // [10] CL Field
-		u8 wl;         // [11] WL Field
+		u8 num; // [00] Num Field
+		u8 upkType; // [01] Unpack Type [usn1:mask1:upk*4]
+		u16 length; // [02] Extra: pre computed Length
+		u32 mask; // [04] Mask Field
+		u8 mode; // [08] Mode Field
+		u8 aligned; // [09] Packet Alignment
+		u8 cl; // [10] CL Field
+		u8 wl; // [11] WL Field
 		uptr startPtr; // [12] Start Ptr of RecGen Code
 	};
 
@@ -59,7 +59,7 @@ public:
 
 	~HashBucket() { clear(); }
 
-	__fi nVifBlock* find(const nVifBlock& dataPtr)
+	PCSX2_FORCE_INLINE nVifBlock* find(const nVifBlock& dataPtr)
 	{
 		nVifBlock* chainpos = m_bucket[dataPtr.hash_key];
 

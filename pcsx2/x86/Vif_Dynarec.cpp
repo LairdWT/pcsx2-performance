@@ -13,7 +13,7 @@ void dVifReset(int idx)
 	const size_t offset = idx ? HostMemoryMap::VIF1recOffset : HostMemoryMap::VIF0recOffset;
 	const size_t size = idx ? HostMemoryMap::VIF1recSize : HostMemoryMap::VIF0recSize;
 	nVif[idx].recWritePtr = SysMemory::GetCodePtr(offset);
-	nVif[idx].recEndPtr = nVif[idx].recWritePtr + (size - _256kb);
+	nVif[idx].recEndPtr = nVif[idx].recWritePtr + (size - Size256KiB);
 }
 
 void dVifRelease(int idx)
@@ -27,27 +27,27 @@ VifUnpackSSE_Dynarec::VifUnpackSSE_Dynarec(const nVifStruct& vif_, const nVifBlo
 	, vB(vifBlock_)
 {
 	const int wl = vB.wl ? vB.wl : 256; //0 is taken as 256 (KH2)
-	isFill    = (vB.cl < wl);
-	usn       = (vB.upkType>>5) & 1;
-	doMask    = (vB.upkType>>4) & 1;
-	doMode    = vB.mode & 3;
+	isFill = (vB.cl < wl);
+	usn = (vB.upkType >> 5) & 1;
+	doMask = (vB.upkType >> 4) & 1;
+	doMode = vB.mode & 3;
 	IsAligned = vB.aligned;
-	vCL       = 0;
+	vCL = 0;
 }
 
-__fi void makeMergeMask(u32& x)
+PCSX2_FORCE_INLINE void makeMergeMask(u32& x)
 {
 	x = ((x & 0x40) >> 6) | ((x & 0x10) >> 3) | (x & 4) | ((x & 1) << 3);
 }
 
 #ifdef _WIN32
-__fi void makeMergeMaskAllColumns(u32& x)
+PCSX2_FORCE_INLINE void makeMergeMaskAllColumns(u32& x)
 {
 	x = ((x & 0x40404040) >> 6) | ((x & 0x10101010) >> 3) | (x & 0x04040404) | ((x & 0x01010101) << 3);
 }
 #endif
 
-__fi void VifUnpackSSE_Dynarec::SetMasks(int cS) const
+PCSX2_FORCE_INLINE void VifUnpackSSE_Dynarec::SetMasks(int cS) const
 {
 	//This could have ended up copying the row when there was no row to write.1810080
 	const u32 m0 = vB.mask; //The actual mask example 0x03020100
@@ -64,10 +64,14 @@ __fi void VifUnpackSSE_Dynarec::SetMasks(int cS) const
 	{
 		VIF_LOG("Merging Cols");
 		xMOVAPS(colRegs[0], ptr128[vifPtr + (sptr)offsetof(vifStruct, MaskCol)]);
-		if ((cS >= 2) && (m3 & 0x0000ff00)) xPSHUF.D(colRegs[1], colRegs[0], _v1);
-		if ((cS >= 3) && (m3 & 0x00ff0000)) xPSHUF.D(colRegs[2], colRegs[0], _v2);
-		if ((cS >= 4) && (m3 & 0xff000000)) xPSHUF.D(colRegs[3], colRegs[0], _v3);
-		if ((cS >= 1) && (m3 & 0x000000ff)) xPSHUF.D(colRegs[0], colRegs[0], _v0);
+		if ((cS >= 2) && (m3 & 0x0000ff00))
+			xPSHUF.D(colRegs[1], colRegs[0], _v1);
+		if ((cS >= 3) && (m3 & 0x00ff0000))
+			xPSHUF.D(colRegs[2], colRegs[0], _v2);
+		if ((cS >= 4) && (m3 & 0xff000000))
+			xPSHUF.D(colRegs[3], colRegs[0], _v3);
+		if ((cS >= 1) && (m3 & 0x000000ff))
+			xPSHUF.D(colRegs[0], colRegs[0], _v0);
 	}
 	//if (doMask||doMode) loadRowCol((nVifStruct&)v);
 }
@@ -95,7 +99,7 @@ void VifUnpackSSE_Dynarec::doMaskWrite(const xRegisterSSE& regX) const
 	{
 		mVUmergeRegs(regX, colRegs[cc], m3);
 	}
-	
+
 	if (doMode)
 	{
 		u32 m5 = ~(m2 | m3 | m4) & 0xf;
@@ -244,16 +248,16 @@ void VifUnpackSSE_Dynarec::ProcessMasks()
 
 void VifUnpackSSE_Dynarec::CompileRoutine()
 {
-	const int idx       = v.idx;
-	const int wl        = vB.wl ? vB.wl : 256; // 0 is taken as 256 (KH2)
-	const int upkNum    = vB.upkType & 0xf;
-	const u8& vift      = nVifT[upkNum];
+	const int idx = v.idx;
+	const int wl = vB.wl ? vB.wl : 256; // 0 is taken as 256 (KH2)
+	const int upkNum = vB.upkType & 0xf;
+	const u8& vift = nVifT[upkNum];
 	const int cycleSize = isFill ? vB.cl : wl;
 	const int blockSize = isFill ? wl : vB.cl;
-	const int skipSize  = blockSize - cycleSize;
+	const int skipSize = blockSize - cycleSize;
 
 	uint vNum = vB.num ? vB.num : 256;
-	doMode    = (upkNum == 0xf) ? 0 : doMode; // V4_5 has no mode feature.
+	doMode = (upkNum == 0xf) ? 0 : doMode; // V4_5 has no mode feature.
 	UnpkNoOfIterations = 0;
 	VIF_LOG("Compiling new block, unpack number %x, mode %x, masking %x, vNum %x", upkNum, doMode, doMask, vNum);
 
@@ -321,7 +325,7 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 			nonVolatileRegs[regsUsed - 6] = zeroReg;
 		regsUsed++;
 	}
-	
+
 	regsUsed -= 6;
 	// Backup non-volatile registers if needed
 	if (regsUsed > 0)
@@ -343,7 +347,7 @@ void VifUnpackSSE_Dynarec::CompileRoutine()
 	// Value passed determines # of col regs we need to load
 	SetMasks(isFill ? blockSize : cycleSize);
 
-	
+
 	if (needXmmZero)
 		xXOR.PS(zeroReg, zeroReg);
 
@@ -413,14 +417,14 @@ static u16 dVifComputeLength(uint cl, uint wl, u8 num, bool isFill)
 	if (!isFill)
 	{
 		const uint skipSize = (cl - wl) * 16;
-		const uint blocks   = (num + (wl - 1)) / wl; //Need to round up num's to calculate skip size correctly.
+		const uint blocks = (num + (wl - 1)) / wl; //Need to round up num's to calculate skip size correctly.
 		length += (blocks - 1) * skipSize;
 	}
 
 	return std::min(length, 0xFFFFu);
 }
 
-_vifT __fi nVifBlock* dVifCompile(nVifBlock& block, bool isFill)
+_vifT PCSX2_FORCE_INLINE nVifBlock* dVifCompile(nVifBlock& block, bool isFill)
 {
 	nVifStruct& v = nVif[idx];
 
@@ -442,21 +446,21 @@ _vifT __fi nVifBlock* dVifCompile(nVifBlock& block, bool isFill)
 
 	VifUnpackSSE_Dynarec(v, block).CompileRoutine();
 
-	Perf::vif.RegisterPC(v.recWritePtr, xGetPtr() - v.recWritePtr, block.upkType /* FIXME ideally a key*/);
+	Perf::vif.RegisterPC(Perf::CodeRegion{.data = v.recWritePtr, .size = static_cast<size_t>(xGetPtr() - v.recWritePtr)}, block.upkType /* FIXME ideally a key*/);
 	v.recWritePtr = xGetPtr();
 
 	return &block;
 }
 
-_vifT __fi void dVifUnpack(const u8* data, bool isFill)
+_vifT PCSX2_FORCE_INLINE void dVifUnpack(const u8* data, bool isFill)
 {
 
-	nVifStruct&   v       = nVif[idx];
-	vifStruct&    vif     = MTVU_VifX;
+	nVifStruct& v = nVif[idx];
+	vifStruct& vif = MTVU_VifX;
 	VIFregisters& vifRegs = MTVU_VifXRegs;
 
-	const u8  upkType = (vif.cmd & 0x1f) | (vif.usn << 5);
-	const int doMask  = isFill ? 1 : (vif.cmd & 0x10);
+	const u8 upkType = (vif.cmd & 0x1f) | (vif.usn << 5);
+	const int doMask = isFill ? 1 : (vif.cmd & 0x10);
 
 	nVifBlock block;
 
@@ -496,7 +500,7 @@ _vifT __fi void dVifUnpack(const u8* data, bool isFill)
 		constexpr uint vuMemLimit = idx ? 0x4000 : 0x1000;
 
 		u8* startmem = VU.Mem + (vif.tag.addr & (vuMemLimit - 0x10));
-		u8* endmem   = VU.Mem + vuMemLimit;
+		u8* endmem = VU.Mem + vuMemLimit;
 
 		if ((startmem + b->length) <= endmem) [[likely]]
 		{

@@ -28,7 +28,9 @@ static constexpr int CD_FRAMESIZE_RAW = 2448;
 // --------------------------------------------------------------------------------------
 class InputIsoFile final
 {
-	DeclareNoncopyableObject(InputIsoFile);
+public:
+	InputIsoFile(const InputIsoFile&) = delete;
+	InputIsoFile& operator=(const InputIsoFile&) = delete;
 
 protected:
 	std::string m_filename;
@@ -58,7 +60,7 @@ public:
 
 	isoType GetType() const noexcept { return m_type; }
 	uint GetBlockCount() const noexcept { return m_blocks; }
-	int GetBlockOffset() const  noexcept { return m_blockofs; }
+	int GetBlockOffset() const noexcept { return m_blockofs; }
 
 	const std::string& GetFilename() const
 	{
@@ -84,7 +86,9 @@ protected:
 
 class OutputIsoFile final
 {
-	DeclareNoncopyableObject(OutputIsoFile);
+public:
+	OutputIsoFile(const OutputIsoFile&) = delete;
+	OutputIsoFile& operator=(const OutputIsoFile&) = delete;
 
 protected:
 	std::string m_filename;

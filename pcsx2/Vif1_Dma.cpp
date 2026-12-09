@@ -11,7 +11,7 @@
 
 u32 g_vif1Cycles = 0;
 
-__fi void vif1FLUSH()
+PCSX2_FORCE_INLINE void vif1FLUSH()
 {
 	if (VU0.VI[REG_VPU_STAT].UL & 0x500) // T bit stop or Busy
 	{
@@ -134,7 +134,7 @@ bool _VIF1chain()
 		return VIF1transfer(pMem, vif1ch.qwc * 4, false);
 }
 
-__fi void vif1SetupTransfer()
+PCSX2_FORCE_INLINE void vif1SetupTransfer()
 {
 	tDMA_TAG* ptag;
 
@@ -217,7 +217,7 @@ __fi void vif1SetupTransfer()
 	}
 }
 
-__fi void vif1VUFinish()
+PCSX2_FORCE_INLINE void vif1VUFinish()
 {
 	// Sync up VU1 so we don't errantly wait.
 	while (!THREAD_VU1 && (VU0.VI[REG_VPU_STAT].UL & 0x100))
@@ -274,7 +274,7 @@ __fi void vif1VUFinish()
 	//DevCon.Warning("VU1 state cleared");
 }
 
-__fi void vif1Interrupt()
+PCSX2_FORCE_INLINE void vif1Interrupt()
 {
 	VIF_LOG("vif1Interrupt: %8.8llx chcr %x, done %x, qwc %x", cpuRegs.cycle, vif1ch.chcr._u32, vif1.done, vif1ch.qwc);
 

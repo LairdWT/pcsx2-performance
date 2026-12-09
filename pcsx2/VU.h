@@ -71,7 +71,7 @@ struct REG_VI
 		u8 UC[4];
 	};
 	u32 padding[3]; // needs padding to make them 128bit; VU0 maps VU1's VI regs as 128bits to addr 0x4xx0 in
-		// VU0 mem, with only lower 16 bits valid, and the upper 112bits are hardwired to 0 (cottonvibes)
+	// VU0 mem, with only lower 16 bits valid, and the upper 112bits are hardwired to 0 (cottonvibes)
 };
 
 //#define VUFLAG_BREAKONMFLAG		0x00000001
@@ -217,7 +217,7 @@ extern VURegs vuRegs[2];
 static VURegs& VU0 = vuRegs[0];
 static VURegs& VU1 = vuRegs[1];
 
-// Do not use __fi here because it fires 'multiple definition' error in GCC
+// Do not use PCSX2_FORCE_INLINE here because it fires 'multiple definition' error in GCC
 inline bool VURegs::IsVU1() const { return this == &vuRegs[1]; }
 inline bool VURegs::IsVU0() const { return this == &vuRegs[0]; }
 

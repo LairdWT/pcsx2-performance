@@ -4,6 +4,8 @@
 // TODO: JIT Draw* (flags: depth, texture, color (+iip), scissor)
 
 #include "GS/Renderers/SW/GSRasterizer.h"
+
+#include <bit>
 #include "GS/Renderers/SW/GSDrawScanline.h"
 #include "GS/GSExtra.h"
 #include "PerformanceMetrics.h"
@@ -11,6 +13,7 @@
 
 #include "common/AlignedMalloc.h"
 #include "common/Console.h"
+#include "common/HostSys.h"
 #include "common/StringUtil.h"
 
 #define ENABLE_DRAW_STATS 0
@@ -64,7 +67,7 @@ GSRasterizer::~GSRasterizer()
 	_aligned_free(m_edge.buff);
 }
 
-static void __fi AddScanlineInfo(GSVertexSW* e, int pixels, int left, int top)
+static void PCSX2_FORCE_INLINE AddScanlineInfo(GSVertexSW* e, int pixels, int left, int top)
 {
 	e->_pad.I32[0] = pixels;
 	e->_pad.I32[1] = left;
@@ -297,7 +300,7 @@ void GSRasterizer::DrawPoint(const GSVertexSW* vertex, int vertex_count, const u
 }
 
 // Note: this should only be used for the edge drawing functions.
-__forceinline static GSVertexSW ClampVertex(GSVertexSW v, int zpsm)
+PCSX2_FORCE_INLINE static GSVertexSW ClampVertex(GSVertexSW v, int zpsm)
 {
 	v.c = v.c.sat(255.0f * 128.0f); // RGBA
 
@@ -382,7 +385,7 @@ void GSRasterizer::DrawEdgeTriangle(const GSVertexSW& v0, const GSVertexSW& v1, 
 	const float prestep = step_x ? dxi * (rx0 - x0) : dyi * (ry0 - y0);
 	edge += dedge * GSVector4(prestep);
 	D += static_cast<int>(dD * prestep);
-	
+
 	while (D >= scaleD / 2)
 		StepDependent.template operator()<1>();
 
@@ -440,7 +443,7 @@ void GSRasterizer::DrawEdgeTriangle(const GSVertexSW& v0, const GSVertexSW& v1, 
 
 			e++;
 		}
-		
+
 		if (step_x ? (xi == rxi1) : (yi == ryi1))
 			break;
 
@@ -532,7 +535,7 @@ void GSRasterizer::DrawEdgeLine(const GSVertexSW& v0, const GSVertexSW& v1, cons
 		return;
 
 	const GSVertexSW dedge = dv / GSVector4(std::abs(step_x ? delta_x : delta_y));
-	
+
 	GSVertexSW edge(v0);
 
 	GSVertexSW* RESTRICT e = &m_edge.buff[m_edge.count];
@@ -562,7 +565,7 @@ void GSRasterizer::DrawEdgeLine(const GSVertexSW& v0, const GSVertexSW& v1, cons
 
 	while (D >= scaleD / 2)
 		StepDependent.template operator()<1>();
-	
+
 	while (D < -scaleD / 2)
 		StepDependent.template operator()<-1>();
 
@@ -631,7 +634,7 @@ void GSRasterizer::DrawEdgeTriangle(const GSVertexSW& v0, const GSVertexSW& v1, 
 	const bool step_x = std::abs(dv.p.x) >= std::abs(dv.p.y);
 	const bool pos_x = dv.p.x >= 0.0f;
 	const bool pos_y = dv.p.y >= 0.0f;
-	
+
 	// side == true => outside of triangle is towards top or left.
 	// side == false => outside of triangle is towards bottom or right.
 	const bool side = tl ^ (step_x && (dv.p.y != 0.0f) && (pos_x == pos_y));
@@ -667,15 +670,15 @@ void GSRasterizer::DrawLine(const GSVertexSW* vertex, const u16* index)
 }
 
 static const u8 s_ysort[8][4] =
-{
-	{0, 1, 2, 0}, // y0 <= y1 <= y2
-	{1, 0, 2, 0}, // y1 < y0 <= y2
-	{0, 0, 0, 0},
-	{1, 2, 0, 0}, // y1 <= y2 < y0
-	{0, 2, 1, 0}, // y0 <= y2 < y1
-	{0, 0, 0, 0},
-	{2, 0, 1, 0}, // y2 < y0 <= y1
-	{2, 1, 0, 0}, // y2 < y1 < y0
+	{
+		{0, 1, 2, 0}, // y0 <= y1 <= y2
+		{1, 0, 2, 0}, // y1 < y0 <= y2
+		{0, 0, 0, 0},
+		{1, 2, 0, 0}, // y1 <= y2 < y0
+		{0, 2, 1, 0}, // y0 <= y2 < y1
+		{0, 0, 0, 0},
+		{2, 0, 1, 0}, // y2 < y0 <= y1
+		{2, 1, 0, 0}, // y2 < y1 < y0
 };
 
 #if _M_SSE >= 0x501
@@ -1206,7 +1209,7 @@ void GSRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const GS
 
 		if (dv.p.y >= 0)
 		{
-			top    = tb.extract32<0>(); // max(t, st)
+			top = tb.extract32<0>(); // max(t, st)
 			bottom = tb.extract32<3>(); // min(b, sb)
 
 			if (top >= bottom)
@@ -1219,7 +1222,7 @@ void GSRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const GS
 		}
 		else
 		{
-			top    = tb.extract32<1>(); // max(b, st)
+			top = tb.extract32<1>(); // max(b, st)
 			bottom = tb.extract32<2>(); // min(t, sb)
 
 			if (top >= bottom)
@@ -1296,7 +1299,7 @@ void GSRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const GS
 
 		if ((dv.p >= GSVector4::zero()).mask() & 1)
 		{
-			left  = lr.extract32<0>(); // max(l, sl)
+			left = lr.extract32<0>(); // max(l, sl)
 			right = lr.extract32<3>(); // min(r, sr)
 
 			if (left >= right)
@@ -1309,7 +1312,7 @@ void GSRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const GS
 		}
 		else
 		{
-			left  = lr.extract32<1>(); // max(r, sl)
+			left = lr.extract32<1>(); // max(r, sl)
 			right = lr.extract32<2>(); // min(l, sr)
 
 			if (left >= right)
@@ -1431,7 +1434,8 @@ void GSRasterizer::Flush(const GSVertexSW* vertex, const u16* index, const GSVer
 
 void GSRasterizer::DrawScanline(int pixels, int left, int top, const GSVertexSW& scan)
 {
-	if ((m_scanmsk_value & 2) && (m_scanmsk_value & 1) == (top & 1)) return;
+	if ((m_scanmsk_value & 2) && (m_scanmsk_value & 1) == (top & 1))
+		return;
 	m_pixels.actual += pixels;
 	m_pixels.total += ((left + pixels + (PIXELS_PER_LOOP - 1)) & ~(PIXELS_PER_LOOP - 1)) - (left & ~(PIXELS_PER_LOOP - 1));
 	//m_pixels.total += ((left + pixels + (PIXELS_PER_LOOP - 1)) & ~(PIXELS_PER_LOOP - 1)) - left;
@@ -1443,7 +1447,8 @@ void GSRasterizer::DrawScanline(int pixels, int left, int top, const GSVertexSW&
 
 void GSRasterizer::DrawEdge(int pixels, int left, int top, const GSVertexSW& scan)
 {
-	if ((m_scanmsk_value & 2) && (m_scanmsk_value & 1) == (top & 1)) return;
+	if ((m_scanmsk_value & 2) && (m_scanmsk_value & 1) == (top & 1))
+		return;
 	m_pixels.actual += 1;
 	m_pixels.total += PIXELS_PER_LOOP - 1;
 
@@ -1634,15 +1639,14 @@ void GSRasterizerList::PrintStats()
 }
 
 #define INIT4(x0, x1, x2, x3, x4) static_cast<DrawEdgeTrianglePtr>(&GSRasterizer::DrawEdgeTriangle<x0, x1, x2, x3, x4>)
-#define INIT3(x0, x1, x2, x3) { INIT4(x0, x1, x2, x3, false)    , INIT4(x0, x1, x2, x3, true) } 
-#define INIT2(x0, x1, x2)     { INIT3(x0, x1, x2, false)        , INIT3(x0, x1, x2, true)     } 
-#define INIT1(x0, x1)         { INIT2(x0, x1, false)            , INIT2(x0, x1, true)         }
-#define INIT0(x0)             { INIT1(x0, false)                , INIT1(x0, true)             }
+#define INIT3(x0, x1, x2, x3) {INIT4(x0, x1, x2, x3, false), INIT4(x0, x1, x2, x3, true)}
+#define INIT2(x0, x1, x2) {INIT3(x0, x1, x2, false), INIT3(x0, x1, x2, true)}
+#define INIT1(x0, x1) {INIT2(x0, x1, false), INIT2(x0, x1, true)}
+#define INIT0(x0) {INIT1(x0, false), INIT1(x0, true)}
 
 const GSRasterizer::DrawEdgeTrianglePtr GSRasterizer::m_draw_edge_triangle[2][2][2][2][2] = {
 	INIT0(false),
-	INIT0(true)
-};
+	INIT0(true)};
 
 #undef INIT0
 #undef INIT1
@@ -1651,14 +1655,13 @@ const GSRasterizer::DrawEdgeTrianglePtr GSRasterizer::m_draw_edge_triangle[2][2]
 #undef INIT4
 
 #define INIT3(x0, x1, x2, x3) static_cast<DrawEdgeLinePtr>(&GSRasterizer::DrawEdgeLine<x0, x1, x2, x3>)
-#define INIT2(x0, x1, x2)     { INIT3(x0, x1, x2, false)        , INIT3(x0, x1, x2, true)     } 
-#define INIT1(x0, x1)         { INIT2(x0, x1, false)            , INIT2(x0, x1, true)         }
-#define INIT0(x0)             { INIT1(x0, false)                , INIT1(x0, true)             }
+#define INIT2(x0, x1, x2) {INIT3(x0, x1, x2, false), INIT3(x0, x1, x2, true)}
+#define INIT1(x0, x1) {INIT2(x0, x1, false), INIT2(x0, x1, true)}
+#define INIT0(x0) {INIT1(x0, false), INIT1(x0, true)}
 
 const GSRasterizer::DrawEdgeLinePtr GSRasterizer::m_draw_edge_line[2][2][2][2] = {
 	INIT0(false),
-	INIT0(true)
-};
+	INIT0(true)};
 
 #undef INIT0
 #undef INIT1

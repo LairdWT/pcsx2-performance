@@ -9,39 +9,44 @@
 
 #include <thread>
 
-#define MTVU_LOG(...) do{} while(0)
+#define MTVU_LOG(...) \
+	do \
+	{ \
+	} while (0)
 //#define MTVU_LOG DevCon.WriteLn
 
 // Notes:
 // - This class should only be accessed from the EE thread...
 // - buffer_size must be power of 2
 // - ring-buffer has no complete pending packets when read_pos==write_pos
-class VU_Thread final {
-	static const s32 buffer_size = (_1mb * 16) / sizeof(s32);
+class VU_Thread final
+{
+	static const s32 buffer_size = (Size1MiB * 16) / sizeof(s32);
 
 	u32 buffer[buffer_size];
 	// Note: keep atomic on separate cache line to avoid CPU conflict
-	alignas(__cachelinesize) std::atomic<int> m_ato_read_pos; // Only modified by VU thread
-	alignas(__cachelinesize) std::atomic<int> m_ato_write_pos;    // Only modified by EE thread
-	alignas(__cachelinesize) int  m_read_pos; // temporary read pos (local to the VU thread)
-	int  m_write_pos; // temporary write pos (local to the EE thread)
+	alignas(HostCacheLineSize) std::atomic<int> m_ato_read_pos; // Only modified by VU thread
+	alignas(HostCacheLineSize) std::atomic<int> m_ato_write_pos; // Only modified by EE thread
+	alignas(HostCacheLineSize) int m_read_pos; // temporary read pos (local to the VU thread)
+	int m_write_pos; // temporary write pos (local to the EE thread)
 	Threading::WorkSema semaEvent;
 	std::atomic_bool m_shutdown_flag{false};
 
 	Threading::Thread m_thread;
 
 public:
-	alignas(16)  vifStruct        vif;
-	alignas(16)  VIFregisters     vifRegs;
+	alignas(16) vifStruct vif;
+	alignas(16) VIFregisters vifRegs;
 	Threading::UserspaceSemaphore semaXGkick;
 	std::atomic<unsigned int> vuCycles[4]; // Used for VU cycle stealing hack
-	u32 vuCycleIdx;  // Used for VU cycle stealing hack
+	u32 vuCycleIdx; // Used for VU cycle stealing hack
 	u32 vuFBRST;
 
-	enum InterruptFlag {
+	enum InterruptFlag
+	{
 		InterruptFlagFinish = 1 << 0,
 		InterruptFlagSignal = 1 << 1,
-		InterruptFlagLabel  = 1 << 2,
+		InterruptFlagLabel = 1 << 2,
 		InterruptFlagVUEBit = 1 << 3,
 		InterruptFlagVUTBit = 1 << 4,
 	};
@@ -53,10 +58,10 @@ public:
 	VU_Thread();
 	~VU_Thread();
 
-	__fi const Threading::ThreadHandle& GetThreadHandle() const { return m_thread; }
+	PCSX2_FORCE_INLINE const Threading::ThreadHandle& GetThreadHandle() const { return m_thread; }
 
 	/// Returns true if the VU thread has been started.
-	__fi bool IsOpen() const { return m_thread.Joinable(); }
+	PCSX2_FORCE_INLINE bool IsOpen() const { return m_thread.Joinable(); }
 
 	/// Ensures the VU thread is started.
 	void Open();

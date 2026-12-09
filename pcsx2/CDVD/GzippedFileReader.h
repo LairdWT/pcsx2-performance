@@ -8,7 +8,9 @@
 
 class GzippedFileReader final : public ThreadedFileReader
 {
-	DeclareNoncopyableObject(GzippedFileReader);
+public:
+	GzippedFileReader(const GzippedFileReader&) = delete;
+	GzippedFileReader& operator=(const GzippedFileReader&) = delete;
 
 public:
 	GzippedFileReader();

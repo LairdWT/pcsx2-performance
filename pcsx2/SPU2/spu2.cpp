@@ -195,8 +195,10 @@ bool SPU2::IsOutputMuted()
 void SPU2::UpdateOutputVolume()
 {
 	s_output_stream->SetOutputVolume(s_output_muted ?
-										 0 : (VMManager::GetTargetSpeed() == 1.0f ?
-										 	s_standard_volume : s_fast_forward_volume));
+										 0 :
+										 (VMManager::GetTargetSpeed() == 1.0f ?
+												 s_standard_volume :
+												 s_fast_forward_volume));
 }
 
 void SPU2::SaveOutputVolume()
@@ -495,7 +497,7 @@ s32 SPU2freeze(FreezeAction mode, freezeData* data)
 	return 0;
 }
 
-static void DCFilter(float *input)
+static void DCFilter(float* input)
 {
 	// A simple DC blocking high-pass filter
 	// Implementation from http://peabody.sapp.org/class/dmp2/lab/dcblock/
@@ -512,7 +514,7 @@ static void DCFilter(float *input)
 	input[1] = output[1];
 }
 
-__forceinline void spu2Output(StereoOut32 out)
+PCSX2_FORCE_INLINE void spu2Output(StereoOut32 out)
 {
 	float conv[2];
 

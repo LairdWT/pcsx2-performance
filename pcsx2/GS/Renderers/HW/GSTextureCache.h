@@ -114,9 +114,9 @@ public:
 		HashCacheKey WithRemovedCLUTHash() const;
 		void RemoveCLUTHash();
 
-		__fi bool operator==(const HashCacheKey& e) const { return std::memcmp(this, &e, sizeof(*this)) == 0; }
-		__fi bool operator!=(const HashCacheKey& e) const { return std::memcmp(this, &e, sizeof(*this)) != 0; }
-		__fi bool operator<(const HashCacheKey& e) const { return std::memcmp(this, &e, sizeof(*this)) < 0; }
+		PCSX2_FORCE_INLINE bool operator==(const HashCacheKey& e) const { return std::memcmp(this, &e, sizeof(*this)) == 0; }
+		PCSX2_FORCE_INLINE bool operator!=(const HashCacheKey& e) const { return std::memcmp(this, &e, sizeof(*this)) != 0; }
+		PCSX2_FORCE_INLINE bool operator<(const HashCacheKey& e) const { return std::memcmp(this, &e, sizeof(*this)) < 0; }
 	};
 	static_assert(sizeof(HashCacheKey) == 40, "HashCacheKey has no padding");
 
@@ -144,6 +144,7 @@ public:
 		~Surface();
 
 		bool OverlapsHelper(u32 start_block0, u32 end_block0, u32 bp, u32 bw, u32 psm, const GSVector4i& rect) const;
+
 	public:
 		GSTexture* m_texture = nullptr;
 		GIFRegTEX0 m_TEX0 = {};
@@ -156,12 +157,12 @@ public:
 		bool m_was_dst_matched = false;
 		bool m_shared_texture = false;
 
-		__fi GSTexture* GetTexture() const { return m_texture; }
-		__fi int GetUnscaledWidth() const { return m_unscaled_size.x; }
-		__fi int GetUnscaledHeight() const { return m_unscaled_size.y; }
-		__fi const GSVector2i& GetUnscaledSize() const { return m_unscaled_size; }
-		__fi GSVector4i GetUnscaledRect() const { return GSVector4i::loadh(m_unscaled_size); }
-		__fi float GetScale() const { return m_scale; }
+		PCSX2_FORCE_INLINE GSTexture* GetTexture() const { return m_texture; }
+		PCSX2_FORCE_INLINE int GetUnscaledWidth() const { return m_unscaled_size.x; }
+		PCSX2_FORCE_INLINE int GetUnscaledHeight() const { return m_unscaled_size.y; }
+		PCSX2_FORCE_INLINE const GSVector2i& GetUnscaledSize() const { return m_unscaled_size; }
+		PCSX2_FORCE_INLINE GSVector4i GetUnscaledRect() const { return GSVector4i::loadh(m_unscaled_size); }
+		PCSX2_FORCE_INLINE float GetScale() const { return m_scale; }
 
 		/// Returns true if the target wraps around the end of GS memory.
 		bool Wraps() const { return (m_end_block < m_TEX0.TBP0); }
@@ -192,7 +193,7 @@ public:
 		Palette(const u32* clut, u16 pal, bool need_gs_texture);
 		~Palette();
 
-		__fi std::pair<u8, u8> GetAlphaMinMax() const { return m_alpha_minmax; }
+		PCSX2_FORCE_INLINE std::pair<u8, u8> GetAlphaMinMax() const { return m_alpha_minmax; }
 		std::pair<u8, u8> GetAlphaMinMax(u8 min_index, u8 max_index) const;
 
 		// Disable copy constructor and copy operator
@@ -263,7 +264,7 @@ public:
 
 		bool OverlapsValid(u32 bp, u32 bw, u32 psm, const GSVector4i& rect) const;
 
-		__fi bool HasValidAlpha() const { return (m_valid_alpha_low || m_valid_alpha_high); }
+		PCSX2_FORCE_INLINE bool HasValidAlpha() const { return (m_valid_alpha_low || m_valid_alpha_high); }
 		bool HasValidBitsForFormat(u32 psm, bool req_color, bool req_alpha, bool width_match);
 
 		void ResizeDrawn(const GSVector4i& rect);
@@ -335,14 +336,14 @@ public:
 		Source(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA);
 		virtual ~Source();
 
-		__fi bool CanPreload() const { return CanPreloadTextureSize(m_TEX0.TW, m_TEX0.TH); }
-		__fi bool IsFromTarget() const { return m_target; }
+		PCSX2_FORCE_INLINE bool CanPreload() const { return CanPreloadTextureSize(m_TEX0.TW, m_TEX0.TH); }
+		PCSX2_FORCE_INLINE bool IsFromTarget() const { return m_target; }
 		bool IsPaletteFormat() const;
 
-		__fi const SourceRegion& GetRegion() const { return m_region; }
-		__fi GSVector2i GetRegionSize() const { return m_region.GetSize(m_unscaled_size.x, m_unscaled_size.y); }
-		__fi GSVector4i GetRegionRect() const { return m_region.GetRect(m_unscaled_size.x, m_unscaled_size.y); }
-		__fi const std::pair<u8, u8> GetAlphaMinMax() const { return m_alpha_minmax; }
+		PCSX2_FORCE_INLINE const SourceRegion& GetRegion() const { return m_region; }
+		PCSX2_FORCE_INLINE GSVector2i GetRegionSize() const { return m_region.GetSize(m_unscaled_size.x, m_unscaled_size.y); }
+		PCSX2_FORCE_INLINE GSVector4i GetRegionRect() const { return m_region.GetRect(m_unscaled_size.x, m_unscaled_size.y); }
+		PCSX2_FORCE_INLINE const std::pair<u8, u8> GetAlphaMinMax() const { return m_alpha_minmax; }
 
 		void SetPages();
 
@@ -502,15 +503,16 @@ protected:
 		GSVector4 m_dRect{};
 		bool m_clear = true;
 	};
+
 public:
 	GSTextureCache();
 	~GSTextureCache();
 
-	__fi u64 GetHashCacheMemoryUsage() const { return m_hash_cache_memory_usage; }
-	__fi u64 GetHashCacheReplacementMemoryUsage() const { return m_hash_cache_replacement_memory_usage; }
-	__fi u64 GetTotalHashCacheMemoryUsage() const { return (m_hash_cache_memory_usage + m_hash_cache_replacement_memory_usage); }
-	__fi u64 GetSourceMemoryUsage() const { return m_source_memory_usage; }
-	__fi u64 GetTargetMemoryUsage() const { return m_target_memory_usage; }
+	PCSX2_FORCE_INLINE u64 GetHashCacheMemoryUsage() const { return m_hash_cache_memory_usage; }
+	PCSX2_FORCE_INLINE u64 GetHashCacheReplacementMemoryUsage() const { return m_hash_cache_replacement_memory_usage; }
+	PCSX2_FORCE_INLINE u64 GetTotalHashCacheMemoryUsage() const { return (m_hash_cache_memory_usage + m_hash_cache_replacement_memory_usage); }
+	PCSX2_FORCE_INLINE u64 GetSourceMemoryUsage() const { return m_source_memory_usage; }
+	PCSX2_FORCE_INLINE u64 GetTargetMemoryUsage() const { return m_target_memory_usage; }
 
 	void Read(Target* t, const GSVector4i& r);
 	void Read(Source* t, const GSVector4i& r);

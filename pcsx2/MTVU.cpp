@@ -15,19 +15,19 @@ VU_Thread vu1Thread;
 #define MTVU_SYNC_MODE 0
 
 // Rounds up a size in bytes for size in u32's
-static __fi u32 size_u32(u32 x) { return (x + 3) >> 2; }
+static PCSX2_FORCE_INLINE u32 size_u32(u32 x) { return (x + 3) >> 2; }
 
 enum MTVU_EVENT
 {
-	MTVU_VU_EXECUTE,     // Execute VU program
+	MTVU_VU_EXECUTE, // Execute VU program
 	MTVU_VU_WRITE_MICRO, // Write to VU micro-mem
-	MTVU_VU_WRITE_DATA,  // Write to VU data-mem
-	MTVU_VU_WRITE_VIREGS,// Write to VU registers
-	MTVU_VU_WRITE_VFREGS,// Write to VU registers
-	MTVU_VIF_WRITE_COL,  // Write to Vif col reg
-	MTVU_VIF_WRITE_ROW,  // Write to Vif row reg
-	MTVU_VIF_UNPACK,     // Execute Vif Unpack
-	MTVU_NULL_PACKET,    // Go back to beginning of buffer
+	MTVU_VU_WRITE_DATA, // Write to VU data-mem
+	MTVU_VU_WRITE_VIREGS, // Write to VU registers
+	MTVU_VU_WRITE_VFREGS, // Write to VU registers
+	MTVU_VIF_WRITE_COL, // Write to Vif col reg
+	MTVU_VIF_WRITE_ROW, // Write to Vif row reg
+	MTVU_VIF_UNPACK, // Execute Vif Unpack
+	MTVU_NULL_PACKET, // Go back to beginning of buffer
 	MTVU_RESET
 };
 
@@ -176,7 +176,7 @@ void VU_Thread::ExecuteRingBuffer()
 					Read(&VU1.VI, size_u32(32));
 					break;
 				case MTVU_VU_WRITE_VFREGS:
-					Read(&VU1.VF, size_u32(4*32));
+					Read(&VU1.VF, size_u32(4 * 32));
 					break;
 				case MTVU_VIF_WRITE_COL:
 					Read(&vif.MaskCol, sizeof(vif.MaskCol));
@@ -209,7 +209,7 @@ void VU_Thread::ExecuteRingBuffer()
 
 
 // Should only be called by ReserveSpace()
-__ri void VU_Thread::WaitOnSize(s32 size)
+PCSX2_RELEASE_INLINE void VU_Thread::WaitOnSize(s32 size)
 {
 	for (;;)
 	{
@@ -221,9 +221,9 @@ __ri void VU_Thread::WaitOnSize(s32 size)
 		// the first menu). I added a 4KB safety net which seem to avoid to
 		// trigger the bug.
 		// Note: a wait lock instead of a yield also helps to avoid the bug.
-		if (readPos > m_write_pos + size + _4kb)
+		if (readPos > m_write_pos + size + Size4KiB)
 			break; // Enough free front space
-		{          // Let MTVU run to free up buffer space
+		{ // Let MTVU run to free up buffer space
 			KickStart();
 			// Locking might trigger a full flush of the ring buffer. Yield
 			// will be more aggressive, and only flush the minimal size.
@@ -255,25 +255,25 @@ void VU_Thread::ReserveSpace(s32 size)
 }
 
 // Use this when reading read_pos from ee thread
-__fi s32 VU_Thread::GetReadPos()
+PCSX2_FORCE_INLINE s32 VU_Thread::GetReadPos()
 {
 	return m_ato_read_pos.load(std::memory_order_acquire);
 }
 
 // Use this when reading write_pos from vu thread
-__fi s32 VU_Thread::GetWritePos()
+PCSX2_FORCE_INLINE s32 VU_Thread::GetWritePos()
 {
 	return m_ato_write_pos.load(std::memory_order_acquire);
 }
 
 // Gets the effective write pointer after
-__fi u32* VU_Thread::GetWritePtr()
+PCSX2_FORCE_INLINE u32* VU_Thread::GetWritePtr()
 {
 	pxAssert(m_write_pos < buffer_size);
 	return &buffer[m_write_pos];
 }
 
-__fi void VU_Thread::CommitWritePos()
+PCSX2_FORCE_INLINE void VU_Thread::CommitWritePos()
 {
 	m_ato_write_pos.store(m_write_pos, std::memory_order_release);
 
@@ -283,25 +283,25 @@ __fi void VU_Thread::CommitWritePos()
 		WaitVU();
 }
 
-__fi void VU_Thread::CommitReadPos()
+PCSX2_FORCE_INLINE void VU_Thread::CommitReadPos()
 {
 	m_ato_read_pos.store(m_read_pos, std::memory_order_release);
 }
 
-__fi u32 VU_Thread::Read()
+PCSX2_FORCE_INLINE u32 VU_Thread::Read()
 {
 	u32 ret = buffer[m_read_pos];
 	m_read_pos++;
 	return ret;
 }
 
-__fi void VU_Thread::Read(void* dest, u32 size)
+PCSX2_FORCE_INLINE void VU_Thread::Read(void* dest, u32 size)
 {
 	memcpy(dest, &buffer[m_read_pos], size);
 	m_read_pos += size_u32(size);
 }
 
-__fi void VU_Thread::ReadRegs(VIFregisters* dest)
+PCSX2_FORCE_INLINE void VU_Thread::ReadRegs(VIFregisters* dest)
 {
 	VIFregistersMTVU* src = (VIFregistersMTVU*)&buffer[m_read_pos];
 	dest->cycle = src->cycle;
@@ -313,19 +313,19 @@ __fi void VU_Thread::ReadRegs(VIFregisters* dest)
 	m_read_pos += size_u32(sizeof(VIFregistersMTVU));
 }
 
-__fi void VU_Thread::Write(u32 val)
+PCSX2_FORCE_INLINE void VU_Thread::Write(u32 val)
 {
 	GetWritePtr()[0] = val;
 	m_write_pos += 1;
 }
 
-__fi void VU_Thread::Write(const void* src, u32 size)
+PCSX2_FORCE_INLINE void VU_Thread::Write(const void* src, u32 size)
 {
 	memcpy(GetWritePtr(), src, size);
 	m_write_pos += size_u32(size);
 }
 
-__fi void VU_Thread::WriteRegs(VIFregisters* src)
+PCSX2_FORCE_INLINE void VU_Thread::WriteRegs(VIFregisters* src)
 {
 	VIFregistersMTVU* dest = (VIFregistersMTVU*)GetWritePtr();
 	dest->cycle = src->cycle;
@@ -342,10 +342,10 @@ __fi void VU_Thread::WriteRegs(VIFregisters* src)
 u32 VU_Thread::Get_vuCycles()
 {
 	return (vuCycles[0].load(std::memory_order_acquire) +
-			vuCycles[1].load(std::memory_order_acquire) +
-			vuCycles[2].load(std::memory_order_acquire) +
-			vuCycles[3].load(std::memory_order_acquire)) >>
-		   2;
+			   vuCycles[1].load(std::memory_order_acquire) +
+			   vuCycles[2].load(std::memory_order_acquire) +
+			   vuCycles[3].load(std::memory_order_acquire)) >>
+	       2;
 }
 
 void VU_Thread::Get_MTVUChanges()
@@ -408,7 +408,7 @@ void VU_Thread::Get_MTVUChanges()
 	{
 		mtvuInterrupts.fetch_and(~InterruptFlagVUEBit, std::memory_order_relaxed);
 
-		if(INSTANT_VU1)
+		if (INSTANT_VU1)
 			VU0.VI[REG_VPU_STAT].UL &= ~0xFF00;
 		//DevCon.Warning("E-Bit registered %x", VU0.VI[REG_VPU_STAT].UL);
 	}
@@ -515,9 +515,9 @@ void VU_Thread::WriteVIRegs(REG_VI* viRegs)
 void VU_Thread::WriteVFRegs(VECTOR* vfRegs)
 {
 	MTVU_LOG("MTVU - WriteRegs!");
-	ReserveSpace(1 + size_u32(32*4));
+	ReserveSpace(1 + size_u32(32 * 4));
 	Write(MTVU_VU_WRITE_VFREGS);
-	Write(vfRegs, size_u32(32*4));
+	Write(vfRegs, size_u32(32 * 4));
 	CommitWritePos();
 	KickStart();
 }

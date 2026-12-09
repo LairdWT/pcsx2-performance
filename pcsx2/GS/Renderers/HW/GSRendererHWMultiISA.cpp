@@ -126,14 +126,14 @@ bool GSRendererHWFunctions::SwPrimRender(GSRendererHW& hw, bool invalidate_tc, b
 
 			switch (gd.sel.atst)
 			{
-			case ATST_LESS:
-				gd.sel.atst = ATST_LEQUAL;
-				gd.aref -= GSVector4i::x00000001();
-				break;
-			case ATST_GREATER:
-				gd.sel.atst = ATST_GEQUAL;
-				gd.aref += GSVector4i::x00000001();
-				break;
+				case ATST_LESS:
+					gd.sel.atst = ATST_LEQUAL;
+					gd.aref -= GSVector4i::x00000001();
+					break;
+				case ATST_GREATER:
+					gd.sel.atst = ATST_GEQUAL;
+					gd.aref += GSVector4i::x00000001();
+					break;
 			}
 		}
 	}
@@ -425,12 +425,7 @@ bool GSRendererHWFunctions::SwPrimRender(GSRendererHW& hw, bool invalidate_tc, b
 		}
 
 		const u32 masked_fm = fm & fm_mask;
-		if (gd.sel.date
-			|| gd.sel.aba == 1 || gd.sel.abb == 1 || gd.sel.abc == 1 || gd.sel.abd == 1
-			|| (gd.sel.atst != ATST_ALWAYS && gd.sel.afail == AFAIL_RGB_ONLY)
-			|| (gd.sel.fpsm == 0 && masked_fm != 0 && masked_fm != fm_mask)
-			|| (gd.sel.fpsm == 1 && masked_fm != 0 && masked_fm != fm_mask)
-			|| (gd.sel.fpsm == 2 && masked_fm != 0 && masked_fm != fm_mask))
+		if (gd.sel.date || gd.sel.aba == 1 || gd.sel.abb == 1 || gd.sel.abc == 1 || gd.sel.abd == 1 || (gd.sel.atst != ATST_ALWAYS && gd.sel.afail == AFAIL_RGB_ONLY) || (gd.sel.fpsm == 0 && masked_fm != 0 && masked_fm != fm_mask) || (gd.sel.fpsm == 1 && masked_fm != 0 && masked_fm != fm_mask) || (gd.sel.fpsm == 2 && masked_fm != 0 && masked_fm != fm_mask))
 		{
 			gd.sel.rfb = 1;
 		}

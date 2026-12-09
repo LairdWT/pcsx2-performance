@@ -25,8 +25,8 @@
 #define MTGS_LOG Console.WriteLn
 #else
 #define MTGS_LOG(...) \
-	do                \
-	{                 \
+	do \
+	{ \
 	} while (0)
 #endif
 
@@ -61,12 +61,12 @@ namespace MTGS
 
 	static void SetEvent();
 
-	alignas(__cachelinesize) BufferedData RingBuffer;
+	alignas(HostCacheLineSize) BufferedData RingBuffer;
 
 	// note: when m_ReadPos == m_WritePos, the fifo is empty
 	// Threading info: m_ReadPos is updated by the MTGS thread. m_WritePos is updated by the EE thread
-	alignas(__cachelinesize) static std::atomic<unsigned int> s_ReadPos; // cur pos gs is reading from
-	alignas(__cachelinesize) static std::atomic<unsigned int> s_WritePos; // cur pos ee thread is writing to
+	alignas(HostCacheLineSize) static std::atomic<unsigned int> s_ReadPos; // cur pos gs is reading from
+	alignas(HostCacheLineSize) static std::atomic<unsigned int> s_WritePos; // cur pos ee thread is writing to
 
 	// These vars maintain instance data for sending Data Packets.
 	// Only one data packet can be constructed and uploaded at a time.
@@ -513,12 +513,12 @@ void MTGS::MainLoop()
 						break;
 
 						case Command::AsyncCall:
-							{
-								AsyncCallType* const func = (AsyncCallType*)tag.pointer;
-								(*func)();
-								delete func;
-							}
-							break;
+						{
+							AsyncCallType* const func = (AsyncCallType*)tag.pointer;
+							(*func)();
+							delete func;
+						}
+						break;
 
 						case Command::Freeze:
 						{
@@ -820,7 +820,7 @@ void MTGS::PrepDataPacket(GIF_PATH pathidx, u32 size)
 	PrepDataPacket(static_cast<Command>(pathidx), size);
 }
 
-__fi void MTGS::_FinishSimplePacket()
+PCSX2_FORCE_INLINE void MTGS::_FinishSimplePacket()
 {
 	uint future_writepos = (s_WritePos.load(std::memory_order_relaxed) + 1) & RingBufferMask;
 	pxAssert(future_writepos != s_ReadPos.load(std::memory_order_acquire));
@@ -998,8 +998,7 @@ void MTGS::SetSoftwareRendering(bool software, GSInterlaceMode interlace, bool d
 
 	if (display_message)
 	{
-		Host::AddIconOSDMessage("SwitchRenderer", ICON_FA_WAND_MAGIC_SPARKLES, software ?
-			TRANSLATE_STR("GS", "Switching to Software Renderer...") : TRANSLATE_STR("GS", "Switching to Hardware Renderer..."),
+		Host::AddIconOSDMessage("SwitchRenderer", ICON_FA_WAND_MAGIC_SPARKLES, software ? TRANSLATE_STR("GS", "Switching to Software Renderer...") : TRANSLATE_STR("GS", "Switching to Hardware Renderer..."),
 			Host::OSD_QUICK_DURATION);
 	}
 
@@ -1068,7 +1067,7 @@ void Gif_AddCompletedGSPacket(GS_Packet& gsPack, GIF_PATH path)
 	{
 		MTGS::PrepDataPacket(path, gsPack.size / 16);
 		MemCopy_WrappedDest((u128*)&gifUnit.gifPath[path].buffer[gsPack.offset], MTGS::RingBuffer.m_Ring,
-							MTGS::s_packet_writepos, MTGS::RingBufferSize, gsPack.size / 16);
+			MTGS::s_packet_writepos, MTGS::RingBufferSize, gsPack.size / 16);
 		MTGS::SendDataPacket();
 	}
 	else

@@ -13,7 +13,7 @@
 alignas(16) GIF_Fifo gif_fifo;
 alignas(16) gifStruct gif;
 
-static __fi void GifDMAInt(int cycles)
+static PCSX2_FORCE_INLINE void GifDMAInt(int cycles)
 {
 	if (dmacRegs.ctrl.MFD == MFD_GIF)
 	{
@@ -27,13 +27,13 @@ static __fi void GifDMAInt(int cycles)
 		CPU_INT(DMAC_GIF, cycles);
 	}
 }
-__fi void clearFIFOstuff(bool full)
+PCSX2_FORCE_INLINE void clearFIFOstuff(bool full)
 {
 	CSRreg.FIFO = full ? CSR_FIFO_FULL : CSR_FIFO_EMPTY;
 }
 
 //I suspect this is GS side which should really be handled by GS which also doesn't current have a fifo, but we can guess from our fifo
-static __fi void CalculateFIFOCSR()
+static PCSX2_FORCE_INLINE void CalculateFIFOCSR()
 {
 	if (gifRegs.stat.FQC >= 15)
 	{
@@ -165,7 +165,7 @@ void incGifChAddr(u32 qwc)
 		DevCon.Error("incGifAddr() Error!");
 }
 
-__fi void gifCheckPathStatus(bool calledFromGIF)
+PCSX2_FORCE_INLINE void gifCheckPathStatus(bool calledFromGIF)
 {
 	// If GIF is running on it's own, let it handle its own timing.
 	if (calledFromGIF && gifch.chcr.STR)
@@ -211,7 +211,7 @@ __fi void gifCheckPathStatus(bool calledFromGIF)
 	}
 }
 
-__fi void gifInterrupt()
+PCSX2_FORCE_INLINE void gifInterrupt()
 {
 	GIF_LOG("gifInterrupt caught qwc=%d fifo=%d(%d) apath=%d oph=%d state=%d!", gifch.qwc, gifRegs.stat.FQC, gif_fifo.fifoSize, gifRegs.stat.APATH, gifRegs.stat.OPH, gifUnit.gifPath[GIF_PATH_3].state);
 	gifCheckPathStatus(false);
@@ -338,7 +338,7 @@ static u32 WRITERING_DMA(u32* pMem, u32 qwc)
 	return size;
 }
 
-static __fi void GIFchain()
+static PCSX2_FORCE_INLINE void GIFchain()
 {
 	tDMA_TAG* pMem;
 
@@ -359,7 +359,7 @@ static __fi void GIFchain()
 		GifDMAInt(gif.gscycles);
 }
 
-static __fi bool checkTieBit(tDMA_TAG*& ptag)
+static PCSX2_FORCE_INLINE bool checkTieBit(tDMA_TAG*& ptag)
 {
 	if (gifch.chcr.TIE && ptag->IRQ)
 	{
@@ -370,7 +370,7 @@ static __fi bool checkTieBit(tDMA_TAG*& ptag)
 	return false;
 }
 
-static __fi tDMA_TAG* ReadTag()
+static PCSX2_FORCE_INLINE tDMA_TAG* ReadTag()
 {
 	tDMA_TAG* ptag = dmaGetAddr(gifch.tadr, false); // Set memory pointer to TADR
 
@@ -510,7 +510,7 @@ static u32 QWCinGIFMFIFO(u32 DrainADDR)
 	return ret;
 }
 
-static __fi bool mfifoGIFrbTransfer()
+static PCSX2_FORCE_INLINE bool mfifoGIFrbTransfer()
 {
 	const u32 qwc = std::min(QWCinGIFMFIFO(gifch.madr), gifch.qwc);
 
@@ -547,7 +547,7 @@ static __fi bool mfifoGIFrbTransfer()
 	return true;
 }
 
-static __fi void mfifoGIFchain()
+static PCSX2_FORCE_INLINE void mfifoGIFchain()
 {
 	// Is QWC = 0? if so there is nothing to transfer
 	if (gifch.qwc == 0)

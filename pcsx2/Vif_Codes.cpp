@@ -25,7 +25,7 @@ vifOp(vifCode_Null);
 // Vif0/Vif1 Misc Functions
 //------------------------------------------------------------------
 
-__ri void vifExecQueue(int idx)
+PCSX2_RELEASE_INLINE void vifExecQueue(int idx)
 {
 	if (!GetVifX.queued_program || (VU0.VI[REG_VPU_STAT].UL & 1 << (idx * 8)))
 		return;
@@ -52,12 +52,12 @@ __ri void vifExecQueue(int idx)
 	}*/
 }
 
-static __fi EE_EventType vif1InternalIrq()
+static PCSX2_FORCE_INLINE EE_EventType vif1InternalIrq()
 {
 	return dmacRegs.ctrl.is_mfifo(true) ? DMAC_MFIFO_VIF : DMAC_VIF1;
 }
 
-static __fi void vifFlush(int idx)
+static PCSX2_FORCE_INLINE void vifFlush(int idx)
 {
 	vifExecQueue(idx);
 
@@ -69,7 +69,7 @@ static __fi void vifFlush(int idx)
 	vifExecQueue(idx);
 }
 
-static __fi void vuExecMicro(int idx, u32 addr, bool requires_wait)
+static PCSX2_FORCE_INLINE void vuExecMicro(int idx, u32 addr, bool requires_wait)
 {
 	VIFregisters& vifRegs = vifXRegs;
 
@@ -139,7 +139,7 @@ vifOp(vifCode_Base)
 }
 
 template <int idx>
-__fi int _vifCode_Direct(int pass, const u8* data, bool isDirectHL)
+PCSX2_FORCE_INLINE int _vifCode_Direct(int pass, const u8* data, bool isDirectHL)
 {
 	vif1Only();
 	pass1
@@ -307,7 +307,7 @@ vifOp(vifCode_Mark)
 	return 1;
 }
 
-static __fi void _vifCode_MPG(int idx, u32 addr, const u32* data, int size)
+static PCSX2_FORCE_INLINE void _vifCode_MPG(int idx, u32 addr, const u32* data, int size)
 {
 	VURegs& VUx = idx ? VU1 : VU0;
 	vifStruct& vifX = GetVifX;
@@ -591,7 +591,7 @@ vifOp(vifCode_Offset)
 }
 
 template <int idx>
-static __fi int _vifCode_STColRow(const u32* data, u32* pmem2)
+static PCSX2_FORCE_INLINE int _vifCode_STColRow(const u32* data, u32* pmem2)
 {
 	vifStruct& vifX = GetVifX;
 
@@ -763,41 +763,40 @@ vifOp(vifCode_Unpack)
 //------------------------------------------------------------------
 
 alignas(16) FnType_VifCmdHandler* const vifCmdHandler[2][128] =
-{
 	{
-		vifCode_Nop<0>     , vifCode_STCycl<0>  , vifCode_Offset<0>	, vifCode_Base<0>   , vifCode_ITop<0>   , vifCode_STMod<0>  , vifCode_MskPath3<0>, vifCode_Mark<0>,   /*0x00*/
-		vifCode_Null<0>    , vifCode_Null<0>    , vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>    , vifCode_Null<0>,   /*0x08*/
-		vifCode_FlushE<0>  , vifCode_Flush<0>   , vifCode_Null<0>	, vifCode_FlushA<0> , vifCode_MSCAL<0>  , vifCode_MSCALF<0> , vifCode_Null<0>	 , vifCode_MSCNT<0>,  /*0x10*/
-		vifCode_Null<0>    , vifCode_Null<0>    , vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>    , vifCode_Null<0>,   /*0x18*/
-		vifCode_STMask<0>  , vifCode_Null<0>    , vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>	 , vifCode_Null<0>,   /*0x20*/
-		vifCode_Null<0>    , vifCode_Null<0>    , vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>	 , vifCode_Null<0>,   /*0x28*/
-		vifCode_STRow<0>   , vifCode_STCol<0>	, vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>	 , vifCode_Null<0>,   /*0x30*/
-		vifCode_Null<0>    , vifCode_Null<0>    , vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>    , vifCode_Null<0>,   /*0x38*/
-		vifCode_Null<0>    , vifCode_Null<0>    , vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>    , vifCode_Null<0>,   /*0x40*/
-		vifCode_Null<0>    , vifCode_Null<0>    , vifCode_MPG<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>    , vifCode_Null<0>,   /*0x48*/
-		vifCode_Direct<0>  , vifCode_DirectHL<0>, vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>    , vifCode_Null<0>,   /*0x50*/
-		vifCode_Null<0>	   , vifCode_Null<0>	, vifCode_Null<0>	, vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>   , vifCode_Null<0>    , vifCode_Null<0>,   /*0x58*/
-		vifCode_Unpack<0>  , vifCode_Unpack<0>  , vifCode_Unpack<0>	, vifCode_Unpack<0> , vifCode_Unpack<0> , vifCode_Unpack<0> , vifCode_Unpack<0>  , vifCode_Null<0>,   /*0x60*/
-		vifCode_Unpack<0>  , vifCode_Unpack<0>  , vifCode_Unpack<0>	, vifCode_Unpack<0> , vifCode_Unpack<0> , vifCode_Unpack<0> , vifCode_Unpack<0>  , vifCode_Unpack<0>, /*0x68*/
-		vifCode_Unpack<0>  , vifCode_Unpack<0>  , vifCode_Unpack<0>	, vifCode_Unpack<0> , vifCode_Unpack<0> , vifCode_Unpack<0> , vifCode_Unpack<0>  , vifCode_Null<0>,   /*0x70*/
-		vifCode_Unpack<0>  , vifCode_Unpack<0>  , vifCode_Unpack<0>	, vifCode_Null<0>   , vifCode_Unpack<0> , vifCode_Unpack<0> , vifCode_Unpack<0>  , vifCode_Unpack<0>  /*0x78*/
-	},
-	{
-		vifCode_Nop<1>     , vifCode_STCycl<1>  , vifCode_Offset<1>	, vifCode_Base<1>   , vifCode_ITop<1>   , vifCode_STMod<1>  , vifCode_MskPath3<1>, vifCode_Mark<1>,   /*0x00*/
-		vifCode_Null<1>    , vifCode_Null<1>    , vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>    , vifCode_Null<1>,   /*0x08*/
-		vifCode_FlushE<1>  , vifCode_Flush<1>   , vifCode_Null<1>	, vifCode_FlushA<1> , vifCode_MSCAL<1>  , vifCode_MSCALF<1> , vifCode_Null<1>	 , vifCode_MSCNT<1>,  /*0x10*/
-		vifCode_Null<1>    , vifCode_Null<1>    , vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>    , vifCode_Null<1>,   /*0x18*/
-		vifCode_STMask<1>  , vifCode_Null<1>    , vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>	 , vifCode_Null<1>,   /*0x20*/
-		vifCode_Null<1>    , vifCode_Null<1>    , vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>	 , vifCode_Null<1>,   /*0x28*/
-		vifCode_STRow<1>   , vifCode_STCol<1>	, vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>	 , vifCode_Null<1>,   /*0x30*/
-		vifCode_Null<1>    , vifCode_Null<1>    , vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>    , vifCode_Null<1>,   /*0x38*/
-		vifCode_Null<1>    , vifCode_Null<1>    , vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>    , vifCode_Null<1>,   /*0x40*/
-		vifCode_Null<1>    , vifCode_Null<1>    , vifCode_MPG<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>    , vifCode_Null<1>,   /*0x48*/
-		vifCode_Direct<1>  , vifCode_DirectHL<1>, vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>    , vifCode_Null<1>,   /*0x50*/
-		vifCode_Null<1>	   , vifCode_Null<1>	, vifCode_Null<1>	, vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>   , vifCode_Null<1>    , vifCode_Null<1>,   /*0x58*/
-		vifCode_Unpack<1>  , vifCode_Unpack<1>  , vifCode_Unpack<1>	, vifCode_Unpack<1> , vifCode_Unpack<1> , vifCode_Unpack<1> , vifCode_Unpack<1>  , vifCode_Null<1>,   /*0x60*/
-		vifCode_Unpack<1>  , vifCode_Unpack<1>  , vifCode_Unpack<1>	, vifCode_Unpack<1> , vifCode_Unpack<1> , vifCode_Unpack<1> , vifCode_Unpack<1>  , vifCode_Unpack<1>, /*0x68*/
-		vifCode_Unpack<1>  , vifCode_Unpack<1>  , vifCode_Unpack<1>	, vifCode_Unpack<1> , vifCode_Unpack<1> , vifCode_Unpack<1> , vifCode_Unpack<1>  , vifCode_Null<1>,   /*0x70*/
-		vifCode_Unpack<1>  , vifCode_Unpack<1>  , vifCode_Unpack<1>	, vifCode_Null<1>   , vifCode_Unpack<1> , vifCode_Unpack<1> , vifCode_Unpack<1>  , vifCode_Unpack<1>  /*0x78*/
-	}
-};
+		{
+			vifCode_Nop<0>, vifCode_STCycl<0>, vifCode_Offset<0>, vifCode_Base<0>, vifCode_ITop<0>, vifCode_STMod<0>, vifCode_MskPath3<0>, vifCode_Mark<0>, /*0x00*/
+			vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x08*/
+			vifCode_FlushE<0>, vifCode_Flush<0>, vifCode_Null<0>, vifCode_FlushA<0>, vifCode_MSCAL<0>, vifCode_MSCALF<0>, vifCode_Null<0>, vifCode_MSCNT<0>, /*0x10*/
+			vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x18*/
+			vifCode_STMask<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x20*/
+			vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x28*/
+			vifCode_STRow<0>, vifCode_STCol<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x30*/
+			vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x38*/
+			vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x40*/
+			vifCode_Null<0>, vifCode_Null<0>, vifCode_MPG<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x48*/
+			vifCode_Direct<0>, vifCode_DirectHL<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x50*/
+			vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, vifCode_Null<0>, /*0x58*/
+			vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Null<0>, /*0x60*/
+			vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, /*0x68*/
+			vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Null<0>, /*0x70*/
+			vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Null<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0>, vifCode_Unpack<0> /*0x78*/
+		},
+		{
+			vifCode_Nop<1>, vifCode_STCycl<1>, vifCode_Offset<1>, vifCode_Base<1>, vifCode_ITop<1>, vifCode_STMod<1>, vifCode_MskPath3<1>, vifCode_Mark<1>, /*0x00*/
+			vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x08*/
+			vifCode_FlushE<1>, vifCode_Flush<1>, vifCode_Null<1>, vifCode_FlushA<1>, vifCode_MSCAL<1>, vifCode_MSCALF<1>, vifCode_Null<1>, vifCode_MSCNT<1>, /*0x10*/
+			vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x18*/
+			vifCode_STMask<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x20*/
+			vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x28*/
+			vifCode_STRow<1>, vifCode_STCol<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x30*/
+			vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x38*/
+			vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x40*/
+			vifCode_Null<1>, vifCode_Null<1>, vifCode_MPG<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x48*/
+			vifCode_Direct<1>, vifCode_DirectHL<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x50*/
+			vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, vifCode_Null<1>, /*0x58*/
+			vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Null<1>, /*0x60*/
+			vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, /*0x68*/
+			vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Null<1>, /*0x70*/
+			vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Null<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1>, vifCode_Unpack<1> /*0x78*/
+		}};

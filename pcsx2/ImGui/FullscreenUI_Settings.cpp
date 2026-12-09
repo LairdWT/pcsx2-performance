@@ -76,7 +76,7 @@ namespace FullscreenUI
 			std::shared_ptr<HddCreateInProgress> instance = std::make_shared<HddCreateInProgress>(dialogId);
 
 			// Convert GB to bytes
-			const u64 sizeBytes = static_cast<u64>(sizeInGB) * static_cast<u64>(_1gb);
+			const u64 sizeBytes = static_cast<u64>(sizeInGB) * static_cast<u64>(Size1GiB);
 
 			// Make sure the file doesn't already exist (or delete it if it does)
 			if (FileSystem::FileExists(filePath.c_str()))
@@ -106,7 +106,7 @@ namespace FullscreenUI
 				instance->Start();
 
 				if (!instance->errored)
-					MTGS::RunOnGSThread([size_gb = static_cast<int>(instance->neededSize / static_cast<u64>(_1gb))]() {
+					MTGS::RunOnGSThread([size_gb = static_cast<int>(instance->neededSize / static_cast<u64>(Size1GiB))]() {
 						ShowToast(
 							ICON_FA_CIRCLE_CHECK,
 							fmt::format("HDD image ({} GB) created successfully.", size_gb),
@@ -1344,8 +1344,8 @@ void FullscreenUI::DrawStringListSetting(SettingsInterface* bsi, const char* tit
 					SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
 					const std::string old_value = GetEffectiveStringSetting(bsi, section.c_str(), key.c_str(), default_value.c_str());
 					const std::optional<std::string> new_value = (game_settings && index == 0) ?
-				                                                     std::nullopt :
-				                                                     std::optional<std::string>(option_values[index - (game_settings ? 1 : 0)]);
+					                                                 std::nullopt :
+					                                                 std::optional<std::string>(option_values[index - (game_settings ? 1 : 0)]);
 
 					if (new_value.has_value())
 						bsi->SetStringValue(section.c_str(), key.c_str(), new_value->c_str());
@@ -1835,7 +1835,7 @@ void FullscreenUI::DoCopyGameSettings()
 	SetSettingsChanged(s_game_settings_interface.get());
 
 	ShowToast(ICON_FA_CIRCLE_CHECK, fmt::format(FSUI_FSTR("Game settings initialized with global settings for '{}'."),
-								 Path::GetFileTitle(s_game_settings_interface->GetFileName())));
+										Path::GetFileTitle(s_game_settings_interface->GetFileName())));
 }
 
 void FullscreenUI::DoClearGameSettings()
@@ -2752,9 +2752,9 @@ void FullscreenUI::DrawEmulationSettingsPage()
 
 	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_ANGLES_RIGHT, "Advanced Frame Display"),
 		FSUI_CSTR("Displays the newest frame immediately at the beginning of the "
-		"frame raster time, instead of at the end. Can reduce perceived "
-		"input lag, but may cause problems with some games, such as "
-		"Soulcalibur II and Baldur's Gate Dark Alliance II. "),
+				  "frame raster time, instead of at the end. Can reduce perceived "
+				  "input lag, but may cause problems with some games, such as "
+				  "Soulcalibur II and Baldur's Gate Dark Alliance II. "),
 		"EmuCore/GS", "AdvancedFrameDisplay", false);
 
 	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_ARROWS_SPIN, "Vertical Sync (VSync)"), FSUI_CSTR("Synchronizes frame presentation with host refresh."),
@@ -3186,7 +3186,7 @@ void FullscreenUI::DrawGraphicsSettingsPage(SettingsInterface* bsi, bool show_ad
 		{
 			DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_LAYER_GROUP, "Rasterizer Ordered View"),
 				FSUI_CSTR("Enables Rasterizer Ordered View (ROV), which allows feedback loops to be executed with fewer draw calls. Can improve performance in feedback heavy games "
-					  "with higher accuracy settings."),
+						  "with higher accuracy settings."),
 				"EmuCore/GS", "HWROV", false);
 		}
 	}
@@ -4313,8 +4313,8 @@ void FullscreenUI::DrawNetworkHDDSettingsPage()
 			const s64 file_size = FileSystem::GetPathFileSize(full_path.c_str());
 			if (file_size > 0)
 			{
-				const int size_gb = static_cast<int>(file_size / _1gb);
-				const bool uses_lba48 = (file_size > static_cast<s64>(120) * _1gb);
+				const int size_gb = static_cast<int>(file_size / Size1GiB);
+				const bool uses_lba48 = (file_size > static_cast<s64>(120) * Size1GiB);
 				const std::string lba_mode = uses_lba48 ? "LBA48" : "LBA28";
 
 				choices.emplace_back(fmt::format("{} ({} GB, {})", filename, size_gb, lba_mode),
@@ -4851,7 +4851,7 @@ void FullscreenUI::DrawAchievementsLoginWindow()
 				if (!result)
 				{
 					ShowToast(ICON_FA_TRIANGLE_EXCLAMATION, fmt::format(FSUI_FSTR("Login failed.\nError: {}\n\nPlease check your username and password, and try again."),
-												 error.GetDescription()));
+																error.GetDescription()));
 					return;
 				}
 

@@ -146,9 +146,9 @@ bool GSDevice12::IsTextureFormatUAVCapable(DXGI_FORMAT format)
 {
 	constexpr u32 required = D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
 
-	D3D12_FEATURE_DATA_FORMAT_SUPPORT support = { format };
+	D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {format};
 	return SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) &&
-		(support.Support1 & required) == required;
+	       (support.Support1 & required) == required;
 }
 
 bool GSDevice12::SupportsProgrammableSamplePositions()
@@ -160,14 +160,15 @@ bool GSDevice12::SupportsProgrammableSamplePositions()
 	return false;
 }
 
-D3D_SHADER_MODEL GSDevice12::DetectShaderModelSupport() {
+D3D_SHADER_MODEL GSDevice12::DetectShaderModelSupport()
+{
 	// CheckFeatureSupport will fail if the runtime dosen't support a requested shader model.
 	// Loop though ranges of valid shader models until the check succeeds.
 	constexpr std::array<std::array<D3D_SHADER_MODEL, 2>, 2> shader_model_ranges{{
 		{D3D_SHADER_MODEL_6_5, D3D_SHADER_MODEL_6_0},
 		{D3D_SHADER_MODEL_5_1, D3D_SHADER_MODEL_5_1},
 	}};
-	
+
 	for (const std::array<D3D_SHADER_MODEL, 2>& range : shader_model_ranges)
 	{
 		for (int i = range[0]; i >= range[1]; i--)
@@ -523,14 +524,14 @@ void GSDevice12::MoveToNextCommandList()
 		// Collect the pipeline statistics from the last time this cmdlist was used.
 		res.pipeline_statistics_query = QueryState::None;
 		const u32 offset = (m_current_command_list * sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS));
-		const D3D12_RANGE read_range = { offset, offset + sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS) };
+		const D3D12_RANGE read_range = {offset, offset + sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS)};
 		void* map;
 		HRESULT hr = m_pipeline_statistics_query_buffer->Map(0, &read_range, &map);
 		if (SUCCEEDED(hr))
 		{
 			D3D12_QUERY_DATA_PIPELINE_STATISTICS stats;
 			std::memcpy(&stats, static_cast<const u8*>(map) + offset, sizeof(stats));
-			
+
 			m_accumulated_gpu_pipeline_statistics.vs_invocations += stats.VSInvocations;
 			m_accumulated_gpu_pipeline_statistics.ps_invocations += stats.PSInvocations;
 
@@ -757,7 +758,7 @@ bool GSDevice12::CreatePipelineStatisticsQuery()
 	constexpr u32 QUERY_COUNT = NUM_COMMAND_LISTS;
 	constexpr u32 BUFFER_SIZE = sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS) * QUERY_COUNT;
 
-	const D3D12_QUERY_HEAP_DESC desc = { D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, QUERY_COUNT };
+	const D3D12_QUERY_HEAP_DESC desc = {D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, QUERY_COUNT};
 	HRESULT hr = m_device->CreateQueryHeap(&desc, IID_PPV_ARGS(m_pipeline_statistics_query_heap.put()));
 	if (FAILED(hr))
 	{
@@ -765,9 +766,9 @@ bool GSDevice12::CreatePipelineStatisticsQuery()
 		return false;
 	}
 
-	const D3D12MA::ALLOCATION_DESC allocation_desc = { D3D12MA::ALLOCATION_FLAG_NONE, D3D12_HEAP_TYPE_READBACK };
-	const D3D12_RESOURCE_DESCU resource_desc = { {D3D12_RESOURCE_DIMENSION_BUFFER, 0, BUFFER_SIZE, 1, 1, 1,
-		DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE} };
+	const D3D12MA::ALLOCATION_DESC allocation_desc = {D3D12MA::ALLOCATION_FLAG_NONE, D3D12_HEAP_TYPE_READBACK};
+	const D3D12_RESOURCE_DESCU resource_desc = {{D3D12_RESOURCE_DIMENSION_BUFFER, 0, BUFFER_SIZE, 1, 1, 1,
+		DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_RESOURCE_FLAG_NONE}};
 	if (m_enhanced_barriers)
 		hr = m_allocator->CreateResource3(&allocation_desc, &resource_desc.desc1, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr,
 			0, nullptr, m_pipeline_statistics_query_allocation.put(), IID_PPV_ARGS(m_pipeline_statistics_query_buffer.put()));
@@ -884,7 +885,7 @@ void GSDevice12::ReadGPUTiming()
 		// readback timestamp from the last time this cmdlist was used.
 		// we don't need to worry about disjoint in dx12, the frequency is reliable within a single cmdlist.
 		const u32 offset = (m_current_command_list * (sizeof(u64) * NUM_TIMESTAMP_QUERIES_PER_CMDLIST));
-		const D3D12_RANGE read_range = { offset, offset + (sizeof(u64) * NUM_TIMESTAMP_QUERIES_PER_CMDLIST) };
+		const D3D12_RANGE read_range = {offset, offset + (sizeof(u64) * NUM_TIMESTAMP_QUERIES_PER_CMDLIST)};
 		void* map;
 		HRESULT hr = m_timestamp_query_buffer->Map(0, &read_range, &map);
 		if (SUCCEEDED(hr))
@@ -2165,7 +2166,7 @@ void GSDevice12::DoMerge(GSTexture* sTex[3], GSVector4* sRect, GSTexture* dTex, 
 						(sTex[0]->GetState() == GSTexture::State::Cleared || sTex[0]->GetClearColor() != 0)));
 	const bool has_input_1 = (PMODE.SLBG == 0 || feedback_write_2_but_blend_bg) && sTex[1] &&
 	                         (sTex[1]->GetState() == GSTexture::State::Dirty ||
-	                             (sTex[1]->GetState() == GSTexture::State::Cleared || sTex[1]->GetClearColor() != 0));
+								 (sTex[1]->GetState() == GSTexture::State::Cleared || sTex[1]->GetClearColor() != 0));
 	if (has_input_0)
 	{
 		static_cast<GSTexture12*>(sTex[0])->CommitClear();
@@ -2612,7 +2613,7 @@ void GSDevice12::OMSetRenderTargets(GSTexture* rt, GSTexture* ds_as_rt, GSTextur
 	{
 		// Framebuffer unchanged, but check for clears. Have to restart render pass, unlike Vulkan.
 		// We'll take care of issuing the actual clear there, because we have to start one anyway.
-		for (GSTexture12* tex : std::array{ d12Rt, d12DsRt, d12Ds })
+		for (GSTexture12* tex : std::array{d12Rt, d12DsRt, d12Ds})
 		{
 			if (tex && tex->GetState() != GSTexture::State::Dirty)
 			{
@@ -2648,7 +2649,7 @@ void GSDevice12::OMSetRenderTargets(GSTexture* rt, GSTexture* ds_as_rt, GSTextur
 
 	// This is used to set/initialize the framebuffer for tfx rendering.
 	const GSVector2i size = d12Rt ? d12Rt->GetSize() :
-		(d12DsRt ? d12DsRt->GetSize() : (d12Ds ? d12Ds->GetSize() : viewport_size));
+	                                (d12DsRt ? d12DsRt->GetSize() : (d12Ds ? d12Ds->GetSize() : viewport_size));
 	const D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(size.x), static_cast<float>(size.y), 0.0f, 1.0f};
 
 	SetViewport(vp);
@@ -2841,9 +2842,9 @@ bool GSDevice12::CreateRootSignatures()
 	rsb.AddDescriptorTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, 2, D3D12_SHADER_VISIBILITY_PIXEL); // Source (t0) / Palette (t2)
 	rsb.AddDescriptorTable(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 0, NUM_TFX_SAMPLERS, D3D12_SHADER_VISIBILITY_PIXEL);
 	// RT (t2) / PrimID (t3) / Depth (t4) / RT UAV (u0) / Depth UAV (u1)
-	D3D12_DESCRIPTOR_RANGE_TYPE rt_types[2] = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, D3D12_DESCRIPTOR_RANGE_TYPE_UAV };
-	u32 rt_start_regs[2] = { 2, 0 };
-	u32 rt_num_regs[2] = { 3, 2 };
+	D3D12_DESCRIPTOR_RANGE_TYPE rt_types[2] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, D3D12_DESCRIPTOR_RANGE_TYPE_UAV};
+	u32 rt_start_regs[2] = {2, 0};
+	u32 rt_num_regs[2] = {3, 2};
 	rsb.AddDescriptorTableMultiRange(2, rt_types, rt_start_regs, rt_num_regs, D3D12_SHADER_VISIBILITY_PIXEL);
 	rsb.Add32BitConstants(2, sizeof(m_vs_pc_cache) / sizeof(u32), D3D12_SHADER_VISIBILITY_VERTEX);
 	if (!(m_tfx_root_signature = rsb.Create()))
@@ -2934,7 +2935,7 @@ bool GSDevice12::CompileConvertPipelines()
 		gpb.SetPixelShader(ps.get());
 
 		ComPtr<ID3D12PipelineState> pipe = gpb.Create(m_device.get(), m_shader_cache, false);
-					
+
 		if (!pipe)
 			return false;
 
@@ -3380,8 +3381,8 @@ GSDevice12::ComPtr<ID3D12PipelineState> GSDevice12::CreateTFXPipeline(const Pipe
 	if (p.rt)
 	{
 		const GSTexture::Format format = IsDATEModePrimIDInit(p.ps.date) ?
-			GSTexture::Format::PrimID :
-			(p.ps.colclip_hw ? GSTexture::Format::ColorClip : GSTexture::Format::Color);
+		                                     GSTexture::Format::PrimID :
+		                                     (p.ps.colclip_hw ? GSTexture::Format::ColorClip : GSTexture::Format::Color);
 
 		DXGI_FORMAT native_format;
 		LookupNativeFormat(format, nullptr, nullptr, &native_format, nullptr, nullptr);
@@ -4056,7 +4057,7 @@ void GSDevice12::SetPipeline(const ID3D12PipelineState* pipeline)
 	m_dirty_flags |= DIRTY_FLAG_PIPELINE;
 }
 
-__ri void GSDevice12::ApplyBaseState(u32 flags, ID3D12GraphicsCommandList* cmdlist)
+PCSX2_RELEASE_INLINE void GSDevice12::ApplyBaseState(u32 flags, ID3D12GraphicsCommandList* cmdlist)
 {
 	if (flags & DIRTY_FLAG_VERTEX_BUFFER)
 		cmdlist->IASetVertexBuffers(0, 1, &m_vertex_buffer);
@@ -4100,8 +4101,8 @@ __ri void GSDevice12::ApplyBaseState(u32 flags, ID3D12GraphicsCommandList* cmdli
 		{
 			cmdlist->OMSetRenderTargets(num_rts, rt.data(), FALSE,
 				m_current_depth_target ?
-				(m_current_depth_read_only ? &m_current_depth_target->GetReadDepthViewDescriptor().cpu_handle : &m_current_depth_target->GetWriteDescriptor().cpu_handle) :
-				nullptr);
+					(m_current_depth_read_only ? &m_current_depth_target->GetReadDepthViewDescriptor().cpu_handle : &m_current_depth_target->GetWriteDescriptor().cpu_handle) :
+					nullptr);
 		}
 		else if (m_current_depth_target)
 		{
@@ -4579,19 +4580,19 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 
 	// Clear texture binding when it's bound to RT or DS.
 	if (!config.tex && ((draw_rt && static_cast<GSTexture12*>(draw_rt)->GetSRVDescriptor() == m_tfx_textures[0]) ||
-		(draw_ds && static_cast<GSTexture12*>(draw_ds)->GetSRVDescriptor() == m_tfx_textures[0])))
+						   (draw_ds && static_cast<GSTexture12*>(draw_ds)->GetSRVDescriptor() == m_tfx_textures[0])))
 		PSSetShaderResource(TEXTURE_TEXTURE, nullptr, false);
 
 	// Avoid restarting the render pass just to switch from rt+depth to rt and vice versa.
 	// Keep the depth even if doing colclip hw draws, because the next draw will probably re-enable depth.
-	if (InRenderPass() && !(draw_rt || draw_rt_rov) && draw_ds && m_current_render_target && config.tex != m_current_render_target && 
+	if (InRenderPass() && !(draw_rt || draw_rt_rov) && draw_ds && m_current_render_target && config.tex != m_current_render_target &&
 		m_current_render_target->GetSize() == draw_ds->GetSize())
 	{
 		draw_rt = m_current_render_target;
 		m_pipeline_selector.rt = true;
 	}
 	else if (InRenderPass() && !(draw_ds || draw_ds_rov) && draw_rt && m_current_depth_target && config.tex != m_current_depth_target &&
-		m_current_depth_target->GetSize() == draw_rt->GetSize())
+			 m_current_depth_target->GetSize() == draw_rt->GetSize())
 	{
 		draw_ds = m_current_depth_target;
 		m_pipeline_selector.ds = true;
@@ -4600,7 +4601,7 @@ void GSDevice12::RenderHW(GSHWDrawConfig& config)
 	GSTexture12* draw_ds_as_rt = config.ps.IsFeedbackLoopDepth() ? static_cast<GSTexture12*>(m_ds_as_rt) : nullptr;
 
 	const bool feedback_rt = draw_rt && (((config.require_one_barrier || (config.require_full_barrier && m_features.texture_barrier)) && (config.IsFeedbackLoopRT(config.ps) ||
-		config.IsFeedbackLoopRT(config.alpha_second_pass.ps))));
+																																			 config.IsFeedbackLoopRT(config.alpha_second_pass.ps))));
 	const bool feedback_depth = draw_ds_as_rt != nullptr;
 
 	if (feedback_rt && !m_features.texture_barrier)
@@ -4796,7 +4797,7 @@ void GSDevice12::SendHWDraw(const PipelineSelector& pipe, const GSHWDrawConfig& 
 {
 	// Should not be mixing ROVs with barriers.
 	pxAssert(!(draw_rt_rov || draw_ds_rov) || !(one_barrier || full_barrier));
-	
+
 	const int n_barriers = static_cast<int>(feedback_rt) + static_cast<int>(feedback_depth);
 
 	if (!m_features.texture_barrier) [[unlikely]]
@@ -4818,7 +4819,7 @@ void GSDevice12::SendHWDraw(const PipelineSelector& pipe, const GSHWDrawConfig& 
 			PSSetShaderResource(TEXTURE_TEXTURE, draw_rt, false, ResourceType::FBL);
 		if ((one_barrier || full_barrier) && feedback_depth)
 			PSSetShaderResource(TEXTURE_DEPTH, draw_ds, false, ResourceType::FBL);
-		
+
 		if (full_barrier)
 		{
 			pxAssert(config.drawlist && !config.drawlist->empty());
@@ -4881,7 +4882,7 @@ void GSDevice12::UpdateHWPipelineSelector(GSHWDrawConfig& config)
 void GSDevice12::UploadHWDrawVerticesAndIndices(GSHWDrawConfig& config)
 {
 	IASetVertexBuffer(config.verts, sizeof(GSVertex), config.nverts);
-	
+
 	if (config.vs.UseFixedExpandIndexBuffer())
 	{
 		m_index.start = 0;

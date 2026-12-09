@@ -81,29 +81,29 @@ u8 Test23[] = {0x43, 0x58, 0x44, 0x32, 0x39, 0x34, 0x30, 0x51};
 #define DiskError 5
 
 /* Modes flags */
-#define MODE_INIT (0 << 0)      // Init sets mode 00h or not all bits cleared
-#define MODE_SPEED (1 << 7)     // 0x80
-#define MODE_STRSND (1 << 6)    // 0x40 ADPCM on/off
+#define MODE_INIT (0 << 0) // Init sets mode 00h or not all bits cleared
+#define MODE_SPEED (1 << 7) // 0x80
+#define MODE_STRSND (1 << 6) // 0x40 ADPCM on/off
 #define MODE_SIZE_2340 (1 << 5) // 0x20
 #define MODE_SIZE_2328 (1 << 4) // 0x10
 #define MODE_SIZE_2048 (0 << 4) // 0x00
-#define MODE_SF (1 << 3)        // 0x08 channel on/off
-#define MODE_REPORT (1 << 2)    // 0x04
+#define MODE_SF (1 << 3) // 0x08 channel on/off
+#define MODE_REPORT (1 << 2) // 0x04
 #define MODE_AUTOPAUSE (1 << 1) // 0x02
-#define MODE_CDDA (1 << 0)      // 0x01
+#define MODE_CDDA (1 << 0) // 0x01
 
 /* Status flags, to go on cdr.StatP */
-#define STATUS_PLAY (1 << 7)      // 0x80
-#define STATUS_SEEK (1 << 6)      // 0x40
-#define STATUS_READ (1 << 5)      // 0x20
+#define STATUS_PLAY (1 << 7) // 0x80
+#define STATUS_SEEK (1 << 6) // 0x40
+#define STATUS_READ (1 << 5) // 0x20
 #define STATUS_SHELLOPEN (1 << 4) // 0x10
-#define STATUS_IDERROR (1 << 3)  // 0x08
-#define STATUS_SEEKERROR (1 << 2)  // 0x04
-#define STATUS_ROTATING (1 << 1)  // 0x02
-#define STATUS_ERROR (1 << 0)     // 0x01
+#define STATUS_IDERROR (1 << 3) // 0x08
+#define STATUS_SEEKERROR (1 << 2) // 0x04
+#define STATUS_ROTATING (1 << 1) // 0x02
+#define STATUS_ERROR (1 << 0) // 0x01
 
 /* Errors */
-#define ERROR_NOTREADY (1 << 7)   // 0x80
+#define ERROR_NOTREADY (1 << 7) // 0x80
 #define ERROR_INVALIDCMD (1 << 6) // 0x40
 #define ERROR_INVALIDARG (1 << 5) // 0x20
 
@@ -116,19 +116,19 @@ u32 cdReadTime; // = ((PSXCLK / 75) / BIAS);
 #define CDREAD_INT(eCycle) PSX_INT(IopEvt_CdromRead, eCycle)
 
 const uint shortSectorSeekReadDelay = 1000; // delay for reads/seeks that may or may not have a seek action preceeding it
-uint sectorSeekReadDelay = 0x800;           // for calculated seek delays
+uint sectorSeekReadDelay = 0x800; // for calculated seek delays
 
 static void AddIrqQueue(u8 irq, u32 ecycle);
 
 #if 0
 // Unused
-static __fi int GetCDSpeed()
+static PCSX2_FORCE_INLINE int GetCDSpeed()
 {
 	return 1 + ((cdr.Mode >> 7) & 0x1);
 }
 #endif
 
-static __fi void StartReading(u32 type)
+static PCSX2_FORCE_INLINE void StartReading(u32 type)
 {
 	cdr.Reading = type;
 	// Read's retry. If there's a status error clear and try, try again
@@ -140,7 +140,7 @@ static __fi void StartReading(u32 type)
 	sectorSeekReadDelay = shortSectorSeekReadDelay;
 }
 
-static __fi void StopReading()
+static PCSX2_FORCE_INLINE void StopReading()
 {
 	if (cdr.Reading)
 	{
@@ -149,7 +149,7 @@ static __fi void StopReading()
 	}
 }
 
-static __fi void StopCdda()
+static PCSX2_FORCE_INLINE void StopCdda()
 {
 	if (cdr.Play)
 	{
@@ -158,7 +158,7 @@ static __fi void StopCdda()
 	}
 }
 
-static __fi void SetResultSize(u8 size)
+static PCSX2_FORCE_INLINE void SetResultSize(u8 size)
 {
 	cdr.ResultP = 0;
 	cdr.ResultC = size;
@@ -554,7 +554,7 @@ void cdrReadInterrupt()
 		return;
 
 	if (cdr.Stat)
-	{                          // CDR_LOG_I("cdrom: read stat hack %02x %x\n", cdr.Irq, cdr.Stat);
+	{ // CDR_LOG_I("cdrom: read stat hack %02x %x\n", cdr.Irq, cdr.Stat);
 		CDREAD_INT(0x800 * 4); // * 4 reduces dma3 errors lots here
 		return;
 	}

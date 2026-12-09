@@ -104,8 +104,8 @@ namespace Threading
 		ThreadHandle& operator=(Thread&& thread);
 		ThreadHandle& operator=(const Thread& handle) = delete;
 
-		__fi bool Joinable() const { return (m_native_handle != nullptr); }
-		__fi u32 GetStackSize() const { return m_stack_size; }
+		PCSX2_FORCE_INLINE bool Joinable() const { return (m_native_handle != nullptr); }
+		PCSX2_FORCE_INLINE u32 GetStackSize() const { return m_stack_size; }
 
 		/// Sets the stack size for the thread. Do not call if the thread has already been started.
 		void SetStackSize(u32 size);

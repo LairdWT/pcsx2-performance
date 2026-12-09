@@ -83,11 +83,12 @@ protected:
 	void RewriteVerticesIfSTOverflow();
 
 	bool IsCoverageAlphaSupported() override;
+
 public:
 	GSRendererSW(int threads);
 	~GSRendererSW() override;
 
-	__fi static GSRendererSW* GetInstance() { return static_cast<GSRendererSW*>(g_gs_renderer.get()); }
+	PCSX2_FORCE_INLINE static GSRendererSW* GetInstance() { return static_cast<GSRendererSW*>(g_gs_renderer.get()); }
 
 	void Destroy() override;
 };

@@ -153,7 +153,7 @@ namespace R3000A
 	// This is a workaround for GHS on *NIX platforms
 	// Whenever a program splits directories with a backslash (ulaunchelf)
 	// the directory is considered non-existant
-	static __fi std::string clean_path(const std::string& path)
+	static PCSX2_FORCE_INLINE std::string clean_path(const std::string& path)
 	{
 #ifndef _WIN32
 		std::string ret = path;
@@ -241,7 +241,7 @@ namespace R3000A
 
 		virtual ~HostFile() = default;
 
-		static __fi int translate_error(int err)
+		static PCSX2_FORCE_INLINE int translate_error(int err)
 		{
 			if (err >= 0)
 				return err;

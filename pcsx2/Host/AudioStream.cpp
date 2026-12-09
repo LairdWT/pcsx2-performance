@@ -205,8 +205,8 @@ const char* AudioStream::GetExpansionModeName(AudioExpansionMode mode)
 const char* AudioStream::GetExpansionModeDisplayName(AudioExpansionMode mode)
 {
 	return (static_cast<u32>(mode) < s_expansion_mode_display_names.size()) ?
-			   Host::TranslateToCString("AudioStream", s_expansion_mode_display_names[static_cast<u32>(mode)]) :
-			   "";
+	           Host::TranslateToCString("AudioStream", s_expansion_mode_display_names[static_cast<u32>(mode)]) :
+	           "";
 }
 
 std::optional<AudioExpansionMode> AudioStream::ParseExpansionMode(const char* name)
@@ -587,7 +587,7 @@ void AudioStream::WriteChunk(const SampleType* chunk)
 }
 
 template <class T>
-__fi static bool IsInRange(const T& val, const T& min, const T& max)
+PCSX2_FORCE_INLINE static bool IsInRange(const T& val, const T& min, const T& max)
 {
 	return (min <= val && val <= max);
 }

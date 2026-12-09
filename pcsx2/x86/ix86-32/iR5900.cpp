@@ -49,10 +49,10 @@ static bool g_resetEeScalingStats = false;
 #define PC_GETBLOCK(x) PC_GETBLOCK_(x, recLUT)
 
 u32 maxrecmem = 0;
-alignas(16) static uptr recLUT[_64kb];
-alignas(16) static u32 hwLUT[_64kb];
+alignas(16) static uptr recLUT[Size64KiB];
+alignas(16) static u32 hwLUT[Size64KiB];
 
-static __fi u32 HWADDR(u32 mem) { return hwLUT[mem >> 16] + mem; }
+static PCSX2_FORCE_INLINE u32 HWADDR(u32 mem) { return hwLUT[mem >> 16] + mem; }
 
 u32 s_nBlockCycles = 0; // cycles of current block recompiling
 bool s_nBlockInterlocked = false; // Block is VU0 interlocked
@@ -123,7 +123,7 @@ static void pauseAAA()
 static ZydisFormatterFunc s_old_print_address;
 static ZydisFormatterFunc s_old_print_disp;
 
-static bool Address2Symbol(u64 address, SmallString &buf)
+static bool Address2Symbol(u64 address, SmallString& buf)
 {
 
 #define A(x) ((u64)(x))
@@ -221,7 +221,8 @@ static ZyanStatus ZydisFormatterPrintDisplacement(const ZydisFormatter* formatte
 	SmallString buf;
 
 	// hardcoded RTEXTPTR
-	if (context->operand->mem.base == ZYDIS_REGISTER_RBX) {
+	if (context->operand->mem.base == ZYDIS_REGISTER_RBX)
+	{
 		did_print = Address2Symbol(address, buf);
 	}
 
@@ -529,7 +530,7 @@ static void _DynGen_Dispatchers()
 
 	recBlocks.SetJITCompile(JITCompile);
 
-	Perf::any.Register(start, static_cast<u32>(xGetPtr() - start), "EE Dispatcher");
+	Perf::any.Register(Perf::CodeRegion{.data = start, .size = static_cast<u32>(xGetPtr() - start)}, "EE Dispatcher");
 }
 
 
@@ -552,7 +553,7 @@ static void recError(u32 error)
 	recExitExecution();
 }
 
-static __ri void ClearRecLUT(BASEBLOCK* base, int memsize)
+static PCSX2_RELEASE_INLINE void ClearRecLUT(BASEBLOCK* base, int memsize)
 {
 	for (int i = 0; i < memsize / 4; i++)
 		base[i].SetFnptr((uptr)JITCompile);
@@ -570,7 +571,7 @@ static void recReserveRAM()
 		recLutReserve_RAM.resize(recLutEntries);
 
 	// Allocate one LUT page of memory for unmapped pages to reference
-	recLutUnmapped.resize(_64kb / 4);
+	recLutUnmapped.resize(Size64KiB / 4);
 
 	BASEBLOCK* basepos = recLutReserve_RAM.data();
 	recRAM = basepos;
@@ -625,7 +626,7 @@ static void recReserveRAM()
 static void recReserve()
 {
 	recPtr = SysMemory::GetEERec();
-	recPtrEnd = SysMemory::GetEERecEnd() - _64kb;
+	recPtrEnd = SysMemory::GetEERecEnd() - Size64KiB;
 	recReserveRAM();
 
 	pxAssertRel(!s_pInstCache, "InstCache not allocated");
@@ -660,7 +661,7 @@ static void recResetRaw()
 	ClearRecLUT(recLutReserve_RAM.data(),
 		Ps2MemSize::ExposedRam + Ps2MemSize::Rom + Ps2MemSize::Rom1 + Ps2MemSize::Rom2);
 
-	for (int i = 0; i < _64kb / 4; i++)
+	for (int i = 0; i < Size64KiB / 4; i++)
 		recLutUnmapped.data()[i].SetFnptr((uptr)UnmappedRecLUTPage);
 
 	recRAMCopy.fill(0);
@@ -1541,7 +1542,7 @@ void dynarecCheckBreakpoint()
 		auto cond = CBreakPoints::GetBreakPointCondition(BREAKPOINT_EE, pc);
 		if (cond == NULL || cond->Evaluate())
 		{
-			if(CBreakPoints::HandleBreakpointHit(BREAKPOINT_EE, pc))
+			if (CBreakPoints::HandleBreakpointHit(BREAKPOINT_EE, pc))
 				hit = true;
 		}
 	}
@@ -1550,7 +1551,7 @@ void dynarecCheckBreakpoint()
 	{
 		auto cond = CBreakPoints::GetBreakPointCondition(BREAKPOINT_EE, pc + 4);
 		if (cond == NULL || cond->Evaluate())
-			if(CBreakPoints::HandleBreakpointHit(BREAKPOINT_EE, pc + 4))
+			if (CBreakPoints::HandleBreakpointHit(BREAKPOINT_EE, pc + 4))
 				hit = true;
 	}
 
@@ -1688,7 +1689,7 @@ void recompileNextInstruction(bool delayslot, bool swapped_delay_slot)
 	// add breakpoint
 	if (!delayslot)
 	{
-		if(encodeBreakpoint() || encodeMemcheck())
+		if (encodeBreakpoint() || encodeMemcheck())
 			xFastCall((void*)CBreakPoints::CommitClearSkipFirst, BREAKPOINT_EE);
 	}
 	else
@@ -2750,7 +2751,7 @@ StartRecomp:
 		iDumpBlock(s_pCurBlockEx->startpc, s_pCurBlockEx->size*4, s_pCurBlockEx->fnptr, s_pCurBlockEx->x86size);
 	}
 #endif
-	Perf::ee.RegisterPC((void*)s_pCurBlockEx->fnptr, s_pCurBlockEx->x86size, s_pCurBlockEx->startpc);
+	Perf::ee.RegisterPC(Perf::CodeRegion{.data = reinterpret_cast<const void*>(s_pCurBlockEx->fnptr), .size = s_pCurBlockEx->x86size}, s_pCurBlockEx->startpc);
 
 	recPtr = xGetPtr();
 

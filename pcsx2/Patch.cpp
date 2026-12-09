@@ -101,7 +101,7 @@ namespace Patch
 
 	template <typename EEMemory, typename IOPMemory>
 		requires std::is_base_of_v<MemoryInterface, EEMemory> &&
-	             std::is_base_of_v<MemoryInterface, IOPMemory>
+		         std::is_base_of_v<MemoryInterface, IOPMemory>
 	void ApplyPatch(const PatchCommand* p, EEMemory& ee, IOPMemory& iop, ExtendedState& state);
 	static void ApplyDynaPatch(const DynamicPatch& patch, u32 address);
 	template <typename Memory>
@@ -194,8 +194,11 @@ int Patch::PatchTableExecute(PatchGroup* group, const std::string_view lhs, cons
 // This routine is for executing the commands of the ini file.
 void Patch::LoadPatchLine(PatchGroup* group, const std::string_view line)
 {
-	std::string_view key, value;
-	StringUtil::ParseAssignmentString(line, &key, &value);
+	const std::optional<StringUtil::ParsedAssignment> assignment = StringUtil::ParseAssignmentString(line);
+	if (!assignment.has_value())
+		return;
+	const std::string_view& key = assignment->key;
+	const std::string_view& value = assignment->value;
 
 	PatchTableExecute(group, key, value, s_patch_commands);
 }
@@ -216,7 +219,7 @@ u32 Patch::LoadPatchesFromString(std::vector<PatchGroup>* patch_list, const std:
 				if (ungrouped_patch != patch_list->end())
 				{
 					Console.WriteLn(Color_Gray, fmt::format(
-						"Patch: Merging {} new patch commands into ungrouped list.", current_patch_group.patches.size()));
+													"Patch: Merging {} new patch commands into ungrouped list.", current_patch_group.patches.size()));
 
 					ungrouped_patch->patches.reserve(ungrouped_patch->patches.size() + current_patch_group.patches.size());
 					for (PatchCommand& cmd : current_patch_group.patches)
@@ -243,8 +246,8 @@ u32 Patch::LoadPatchesFromString(std::vector<PatchGroup>* patch_list, const std:
 		else
 		{
 			Console.WriteLn(Color_Gray, fmt::format(
-				"Patch: Skipped loading patch '{}' since a patch with a duplicate name was already loaded.",
-				current_patch_group.name));
+											"Patch: Skipped loading patch '{}' since a patch with a duplicate name was already loaded.",
+											current_patch_group.name));
 		}
 	};
 
@@ -425,8 +428,10 @@ bool Patch::PatchStringHasUnlabelledPatch(const std::string& pnach_data)
 			continue;
 		}
 
-		std::string_view key, value;
-		StringUtil::ParseAssignmentString(line, &key, &value);
+		const std::optional<StringUtil::ParsedAssignment> assignment = StringUtil::ParseAssignmentString(line);
+		if (!assignment.has_value())
+			continue;
+		const std::string_view& key = assignment->key;
 		if (key == "patch")
 		{
 			if (!foundLabel)
@@ -481,8 +486,11 @@ void Patch::ExtractPatchInfo(std::vector<PatchInfo>* dst, const std::string& pna
 			continue;
 		}
 
-		std::string_view key, value;
-		StringUtil::ParseAssignmentString(line, &key, &value);
+		const std::optional<StringUtil::ParsedAssignment> assignment = StringUtil::ParseAssignmentString(line);
+		if (!assignment.has_value())
+			continue;
+		const std::string_view& key = assignment->key;
+		const std::string_view& value = assignment->value;
 
 		// Just ignore other directives, who knows what rubbish people have in here.
 		// Use comment for description if it hasn't been otherwise specified.
@@ -1706,7 +1714,7 @@ void Patch::handle_extended_t(const PatchCommand* p, Memory& memory, ExtendedSta
 
 template <typename EEMemory, typename IOPMemory>
 	requires std::is_base_of_v<MemoryInterface, EEMemory> &&
-             std::is_base_of_v<MemoryInterface, IOPMemory>
+	         std::is_base_of_v<MemoryInterface, IOPMemory>
 void Patch::ApplyPatch(const PatchCommand* p, EEMemory& ee, IOPMemory& iop, ExtendedState& state)
 {
 	switch (p->cpu)

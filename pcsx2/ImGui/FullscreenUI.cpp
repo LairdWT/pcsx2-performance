@@ -19,7 +19,6 @@
 #include "ImGui/ImGuiOverlays.h"
 #include "Input/InputManager.h"
 #include "MTGS.h"
-#include "Patch.h"
 #include "SupportURLs.h"
 #include "USB/USB.h"
 #include "VMManager.h"
@@ -32,9 +31,7 @@
 #include "common/SettingsInterface.h"
 #include "common/SmallString.h"
 #include "common/StringUtil.h"
-#include "common/Threading.h"
 
-#include "SIO/Memcard/MemoryCardFile.h"
 #include "SIO/Pad/Pad.h"
 #include "SIO/Sio.h"
 
@@ -43,13 +40,54 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
-#include "fmt/chrono.h"
+#include <algorithm>
+#include <array>
+#include <cfloat>
+#include <chrono>
+#include <cmath>
+#include <ctime>
+#include <cwchar>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace
+{
+	struct ColorChannels
+	{
+		const ImU32 red;
+		const ImU32 green;
+		const ImU32 blue;
+		const ImU32 alpha;
+	};
+
+	[[nodiscard]] constexpr ImU32 PackColor(const ColorChannels channels)
+	{
+		return (channels.alpha << static_cast<unsigned int>(IM_COL32_A_SHIFT)) |
+		       (channels.blue << static_cast<unsigned int>(IM_COL32_B_SHIFT)) |
+		       (channels.green << static_cast<unsigned int>(IM_COL32_G_SHIFT)) |
+		       (channels.red << static_cast<unsigned int>(IM_COL32_R_SHIFT));
+	}
+
+	constexpr ImU32 opaque_white = PackColor({.red = 255u, .green = 255u, .blue = 255u, .alpha = 255u});
+	constexpr ImU32 favorite_shadow_color = PackColor({.red = 0u, .green = 0u, .blue = 0u, .alpha = 200u});
+	constexpr ImU32 favorite_star_color = PackColor({.red = 255u, .green = 196u, .blue = 0u, .alpha = 255u});
+} // namespace
 
 //////////////////////////////////////////////////////////////////////////
 // Utility
 //////////////////////////////////////////////////////////////////////////
 
-TinyString FullscreenUI::TimeToPrintableString(time_t t)
+TinyString FullscreenUI::TimeToPrintableString(const time_t t)
 {
 	struct tm lt = {};
 #ifdef _MSC_VER
@@ -71,15 +109,15 @@ TinyString FullscreenUI::TimeToPrintableString(time_t t)
 	return ret;
 }
 
-void FullscreenUI::GetStandardSelectionFooterText(SmallStringBase& dest, bool back_instead_of_cancel)
+void FullscreenUI::GetStandardSelectionFooterText(SmallStringBase& dest, const bool back_instead_of_cancel)
 {
 	if (IsGamepadInputSource())
 	{
 		const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
-		const auto glyphs = GetGamepadGlyphs();
+		const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
 		ImGuiFullscreen::CreateFooterTextString(
 			dest,
-			std::array{
+			std::array<std::pair<const char*, std::string_view>, 3>{
 				std::make_pair(glyphs.dpad_ud, FSUI_VSTR("Change Selection")),
 				std::make_pair(glyphs.confirm(circleOK), FSUI_VSTR("Select")),
 				std::make_pair(glyphs.cancel(circleOK), back_instead_of_cancel ? FSUI_VSTR("Back") : FSUI_VSTR("Cancel")),
@@ -88,7 +126,7 @@ void FullscreenUI::GetStandardSelectionFooterText(SmallStringBase& dest, bool ba
 	else
 	{
 		ImGuiFullscreen::CreateFooterTextString(
-			dest, std::array{
+			dest, std::array<std::pair<const char*, std::string_view>, 3>{
 					  std::make_pair(ICON_PF_ARROW_UP ICON_PF_ARROW_DOWN, FSUI_VSTR("Change Selection")),
 					  std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")),
 					  std::make_pair(ICON_PF_ESC, back_instead_of_cancel ? FSUI_VSTR("Back") : FSUI_VSTR("Cancel")),
@@ -96,7 +134,7 @@ void FullscreenUI::GetStandardSelectionFooterText(SmallStringBase& dest, bool ba
 	}
 }
 
-void FullscreenUI::SetStandardSelectionFooterText(bool back_instead_of_cancel)
+void FullscreenUI::SetStandardSelectionFooterText(const bool back_instead_of_cancel)
 {
 	SmallString text;
 	GetStandardSelectionFooterText(text, back_instead_of_cancel);
@@ -114,9 +152,9 @@ void ImGuiFullscreen::GetFileSelectorHelpText(SmallStringBase& dest)
 	{
 		const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
 		const bool swapNorthWest = ImGuiManager::IsGamepadNorthWestSwapped();
-		const auto glyphs = GetGamepadGlyphs();
+		const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
 		ImGuiFullscreen::CreateFooterTextString(
-			dest, std::array{
+			dest, std::array<std::pair<const char*, std::string_view>, 4>{
 					  std::make_pair(glyphs.dpad_ud, FSUI_VSTR("Change Selection")),
 					  std::make_pair(swapNorthWest ? glyphs.west : glyphs.north, FSUI_VSTR("Parent Directory")),
 					  std::make_pair(glyphs.confirm(circleOK), FSUI_VSTR("Select")),
@@ -127,7 +165,7 @@ void ImGuiFullscreen::GetFileSelectorHelpText(SmallStringBase& dest)
 	{
 		ImGuiFullscreen::CreateFooterTextString(
 			dest,
-			std::array{
+			std::array<std::pair<const char*, std::string_view>, 4>{
 				std::make_pair(ICON_PF_ARROW_UP ICON_PF_ARROW_DOWN, FSUI_VSTR("Change Selection")),
 				std::make_pair(ICON_PF_BACKSPACE, FSUI_VSTR("Parent Directory")),
 				std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")),
@@ -141,8 +179,8 @@ void ImGuiFullscreen::GetInputDialogHelpText(SmallStringBase& dest)
 	if (IsGamepadInputSource())
 	{
 		const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
-		const auto glyphs = GetGamepadGlyphs();
-		CreateFooterTextString(dest, std::array{
+		const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
+		CreateFooterTextString(dest, std::array<std::pair<const char*, std::string_view>, 3>{
 										 std::make_pair(ICON_PF_KEYBOARD, FSUI_VSTR("Enter Value")),
 										 std::make_pair(glyphs.confirm(circleOK), FSUI_VSTR("Select")),
 										 std::make_pair(glyphs.cancel(circleOK), FSUI_VSTR("Cancel")),
@@ -150,7 +188,7 @@ void ImGuiFullscreen::GetInputDialogHelpText(SmallStringBase& dest)
 	}
 	else
 	{
-		CreateFooterTextString(dest, std::array{
+		CreateFooterTextString(dest, std::array<std::pair<const char*, std::string_view>, 3>{
 										 std::make_pair(ICON_PF_KEYBOARD, FSUI_VSTR("Enter Value")),
 										 std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")),
 										 std::make_pair(ICON_PF_ESC, FSUI_VSTR("Cancel")),
@@ -158,28 +196,54 @@ void ImGuiFullscreen::GetInputDialogHelpText(SmallStringBase& dest)
 	}
 }
 
-void FullscreenUI::ApplyLayoutSettings(const SettingsInterface* bsi)
+namespace
+{
+	bool IsNintendoGamepadLayout(InputLayout layout)
+	{
+		switch (layout)
+		{
+			case InputLayout::Nintendo:
+			{
+				return true;
+			}
+			default:
+			{
+				return false;
+			}
+		}
+	}
+} // namespace
+
+void FullscreenUI::ApplyLayoutSettings(const SettingsInterface* const bsi)
 {
 	ImGuiIO& io = ImGui::GetIO();
 #define GET_SETTINGS_VALUE(type, section, key, default) \
 	(bsi ? bsi->Get##type##Value(section, key, default) : Host::GetBase##type##SettingValue(section, key, default))
 
-	SmallString swap_mode = GET_SETTINGS_VALUE(SmallString, "UI", "SwapOKFullscreenUI", "auto");
+	const SmallString swap_mode = GET_SETTINGS_VALUE(SmallString, "UI", "SwapOKFullscreenUI", "auto");
 
 	// Check Nintendo Setting
-	SmallString sdl2_nintendo_mode = GET_SETTINGS_VALUE(SmallString, "UI", "SDL2NintendoLayout", "false");
+	const SmallString sdl2_nintendo_mode = GET_SETTINGS_VALUE(SmallString, "UI", "SDL2NintendoLayout", "false");
 	// Check glyph preference
-	SmallString glyph_mode = GET_SETTINGS_VALUE(SmallString, "UI", "FullscreenUIGlyphStyle", "auto");
+	const SmallString glyph_mode = GET_SETTINGS_VALUE(SmallString, "UI", "FullscreenUIGlyphStyle", "auto");
 
 	const auto parse_glyph_layout = [](const SmallString& mode) -> InputLayout {
 		if (mode == "xbox")
+		{
 			return InputLayout::Xbox;
+		}
 		if (mode == "playstation")
+		{
 			return InputLayout::Playstation;
+		}
 		if (mode == "nintendo")
+		{
 			return InputLayout::Nintendo;
+		}
 		if (mode == "generic")
+		{
 			return InputLayout::Generic;
+		}
 		return InputLayout::Unknown;
 	};
 
@@ -187,7 +251,7 @@ void FullscreenUI::ApplyLayoutSettings(const SettingsInterface* bsi)
 
 	const InputLayout layout = ImGuiFullscreen::GetGamepadLayout();
 
-	if ((sdl2_nintendo_mode == "true" || sdl2_nintendo_mode == "auto") && layout == InputLayout::Nintendo)
+	if ((sdl2_nintendo_mode == "true" || sdl2_nintendo_mode == "auto") && IsNintendoGamepadLayout(layout))
 	{
 		// Apply
 		ImGuiManager::SwapGamepadNorthWest(true);
@@ -200,58 +264,56 @@ void FullscreenUI::ApplyLayoutSettings(const SettingsInterface* bsi)
 		}
 	}
 	else
-		ImGuiManager::SwapGamepadNorthWest(false);
-
-	if (swap_mode == "true")
-		io.ConfigNavSwapGamepadButtons = true;
-	else if (swap_mode == "false")
-		io.ConfigNavSwapGamepadButtons = false;
-	else if (swap_mode == "auto")
 	{
-		// Check gamepad
-		if (layout == InputLayout::Nintendo)
-		{
-			io.ConfigNavSwapGamepadButtons = true;
-			return;
-		}
+		ImGuiManager::SwapGamepadNorthWest(false);
+	}
 
-		// Check language
-		if (Host::LocaleCircleConfirm())
-		{
-			io.ConfigNavSwapGamepadButtons = true;
-			return;
-		}
-
-		// Check BIOS
-		SmallString bios_selection = GET_SETTINGS_VALUE(SmallString, "Filenames", "BIOS", "");
-
-		if (bios_selection != "")
-		{
-			u32 bios_version, bios_region;
-			std::string bios_description, bios_zone;
-			if (IsBIOS(Path::Combine(EmuFolders::Bios, bios_selection).c_str(), bios_version, bios_description, bios_region, bios_zone))
-			{
-				// Japan, Asia, China
-				if (bios_region == 0 || bios_region == 4 || bios_region == 6)
-				{
-					io.ConfigNavSwapGamepadButtons = true;
-					return;
-				}
-			}
-		}
-
-		// X is confirm
-		io.ConfigNavSwapGamepadButtons = false;
+	if (swap_mode != "auto")
+	{
+		io.ConfigNavSwapGamepadButtons = (swap_mode == "true");
 		return;
 	}
-	// Invalid setting
-	else
-		io.ConfigNavSwapGamepadButtons = false;
+
+	// Check gamepad
+	if (IsNintendoGamepadLayout(layout))
+	{
+		io.ConfigNavSwapGamepadButtons = true;
+		return;
+	}
+
+	// Check language
+	if (Host::LocaleCircleConfirm())
+	{
+		io.ConfigNavSwapGamepadButtons = true;
+		return;
+	}
+
+	// Check BIOS
+	const SmallString bios_selection = GET_SETTINGS_VALUE(SmallString, "Filenames", "BIOS", "");
+
+	if (!bios_selection.empty() && bios_selection[0] != '\0')
+	{
+		u32 bios_version, bios_region;
+		std::string bios_description, bios_zone;
+		if (IsBIOS(Path::Combine(EmuFolders::Bios, bios_selection).c_str(), bios_version, bios_description, bios_region, bios_zone))
+		{
+			// Japan, Asia, China
+			if (bios_region == 0 || bios_region == 4 || bios_region == 6)
+			{
+				io.ConfigNavSwapGamepadButtons = true;
+				return;
+			}
+		}
+	}
+
+	// X is confirm
+	io.ConfigNavSwapGamepadButtons = false;
 #undef GET_SETTINGS_VALUE
 }
 
 void FullscreenUI::LocaleChanged()
 {
+	s_game_list_needs_sort = true;
 	ApplyLayoutSettings();
 }
 
@@ -273,11 +335,11 @@ void FullscreenUI::GameListFavoriteChanged()
 // When drawing an svg to a non-integer size, we get a padded texture.
 // This function crops off this padding by setting the image UV for the draw.
 // We currently only use integer sizes for images, but I wrote this before checking that.
-void FullscreenUI::DrawSvgTexture(GSTexture* padded_texture, ImVec2 unpadded_size)
+void FullscreenUI::DrawSvgTexture(const GSTexture* const padded_texture, const ImVec2 unpadded_size)
 {
 	if (padded_texture != GetPlaceholderTexture().get())
 	{
-		const ImVec2 padded_size(padded_texture->GetWidth(), padded_texture->GetHeight());
+		const ImVec2 padded_size(static_cast<float>(padded_texture->GetWidth()), static_cast<float>(padded_texture->GetHeight()));
 		const ImVec2 uv1 = unpadded_size / padded_size;
 		ImGui::Image(reinterpret_cast<ImTextureID>(padded_texture->GetNativeHandle()), unpadded_size, ImVec2(0.0f, 0.0f), uv1);
 	}
@@ -288,23 +350,23 @@ void FullscreenUI::DrawSvgTexture(GSTexture* padded_texture, ImVec2 unpadded_siz
 	}
 }
 
-void FullscreenUI::DrawCachedSvgTexture(const std::string& path, ImVec2 size, SvgScaling mode)
+void FullscreenUI::DrawCachedSvgTexture(const std::string& path, const ImVec2 size, const SvgScaling mode)
 {
 	DrawSvgTexture(GetCachedSvgTexture(path, size, mode), size);
 }
 
-void FullscreenUI::DrawCachedSvgTextureAsync(const std::string& path, ImVec2 size, SvgScaling mode)
+void FullscreenUI::DrawCachedSvgTextureAsync(const std::string& path, const ImVec2 size, const SvgScaling mode)
 {
 	DrawSvgTexture(GetCachedSvgTextureAsync(path, size, mode), size);
 }
 
 // p_unpadded_max should be equal to p_min + unpadded_size
-void FullscreenUI::DrawListSvgTexture(ImDrawList* drawList, GSTexture* padded_texture, const ImVec2& p_min, const ImVec2& p_unpadded_max)
+void FullscreenUI::DrawListSvgTexture(ImDrawList* const drawList, const GSTexture* const padded_texture, const ImVec2& p_min, const ImVec2& p_unpadded_max)
 {
 	const ImVec2 unpadded_size = p_unpadded_max - p_min;
 	if (padded_texture != GetPlaceholderTexture().get())
 	{
-		const ImVec2 padded_size(padded_texture->GetWidth(), padded_texture->GetHeight());
+		const ImVec2 padded_size(static_cast<float>(padded_texture->GetWidth()), static_cast<float>(padded_texture->GetHeight()));
 		const ImVec2 uv1 = unpadded_size / padded_size;
 		drawList->AddImage(reinterpret_cast<ImTextureID>(padded_texture->GetNativeHandle()), p_min, p_unpadded_max, ImVec2(0.0f, 0.0f), uv1);
 	}
@@ -322,10 +384,14 @@ void FullscreenUI::DrawListSvgTexture(ImDrawList* drawList, GSTexture* padded_te
 bool FullscreenUI::Initialize()
 {
 	if (s_initialized)
+	{
 		return true;
+	}
 
 	if (s_tried_to_initialize)
+	{
 		return false;
+	}
 
 	ImGuiFullscreen::SetTheme(Host::GetBaseStringSettingValue("UI", "FullscreenUITheme", "Dark"));
 	ImGuiFullscreen::UpdateLayoutScale();
@@ -349,14 +415,22 @@ bool FullscreenUI::Initialize()
 
 	if (VMManager::HasValidVM())
 	{
-		UpdateGameDetails(VMManager::GetDiscPath(), VMManager::GetDiscSerial(), VMManager::GetTitle(s_prefer_english_titles), VMManager::GetDiscCRC(),
-			VMManager::GetCurrentCRC());
+		UpdateGameDetails({.path = VMManager::GetDiscPath(), .serial = VMManager::GetDiscSerial(), .title = VMManager::GetTitle(s_prefer_english_titles), .disc_crc = VMManager::GetDiscCRC(), .crc = VMManager::GetCurrentCRC()});
 	}
 	else
 	{
-		const bool open_main_window = s_current_main_window == MainWindowType::None;
-		if (open_main_window)
-			ReturnToMainWindow();
+		switch (s_current_main_window)
+		{
+			case MainWindowType::None:
+			{
+				ReturnToMainWindow();
+				break;
+			}
+			default:
+			{
+				break;
+			}
+		}
 	}
 
 	ForceKeyNavEnabled();
@@ -375,20 +449,50 @@ void FullscreenUI::ReloadSvgResources()
 
 bool FullscreenUI::HasActiveWindow()
 {
-	return s_initialized && (s_current_main_window != MainWindowType::None || AreAnyDialogsOpen());
+	if (!s_initialized)
+	{
+		return false;
+	}
+
+	switch (s_current_main_window)
+	{
+		case MainWindowType::None:
+		{
+			return AreAnyDialogsOpen();
+		}
+		default:
+		{
+			return true;
+		}
+	}
 }
 
 bool FullscreenUI::AreAnyDialogsOpen()
 {
-	return (s_save_state_selector_open || s_about_window_open || s_cover_downloader_open ||
-			s_achievements_login_open || s_input_binding_type != InputBindingInfo::Type::Unknown ||
-			ImGuiFullscreen::IsChoiceDialogOpen() || ImGuiFullscreen::IsFileSelectorOpen());
+	if (s_save_state_selector_open || s_about_window_open || s_cover_downloader_open || s_achievements_login_open)
+	{
+		return true;
+	}
+
+	switch (s_input_binding_type)
+	{
+		case InputBindingInfo::Type::Unknown:
+		{
+			return ImGuiFullscreen::IsChoiceDialogOpen() || ImGuiFullscreen::IsFileSelectorOpen();
+		}
+		default:
+		{
+			return true;
+		}
+	}
 }
 
 void FullscreenUI::CheckForConfigChanges(const Pcsx2Config& old_config)
 {
 	if (!IsInitialized())
+	{
 		return;
+	}
 
 	ImGuiFullscreen::SetTheme(Host::GetBaseStringSettingValue("UI", "FullscreenUITheme", "Dark"));
 
@@ -402,9 +506,18 @@ void FullscreenUI::CheckForConfigChanges(const Pcsx2Config& old_config)
 	{
 		// So, wait just in case.
 		MTGS::RunOnGSThread([]() {
-			if (s_current_main_window == MainWindowType::Achievements || s_current_main_window == MainWindowType::Leaderboards)
+			switch (s_current_main_window)
 			{
-				ReturnToPreviousWindow();
+				case MainWindowType::Achievements:
+				case MainWindowType::Leaderboards:
+				{
+					ReturnToPreviousWindow();
+					break;
+				}
+				default:
+				{
+					break;
+				}
 			}
 		});
 		MTGS::WaitGS(false, false, false);
@@ -421,11 +534,15 @@ void FullscreenUI::CheckForConfigChanges(const Pcsx2Config& old_config)
 void FullscreenUI::OnVMStarted()
 {
 	if (!IsInitialized())
+	{
 		return;
+	}
 
 	MTGS::RunOnGSThread([]() {
 		if (!IsInitialized())
+		{
 			return;
+		}
 
 		s_current_main_window = MainWindowType::None;
 		QueueResetFocus(FocusResetType::WindowChanged);
@@ -435,11 +552,15 @@ void FullscreenUI::OnVMStarted()
 void FullscreenUI::OnVMDestroyed()
 {
 	if (!IsInitialized())
+	{
 		return;
+	}
 
 	MTGS::RunOnGSThread([]() {
 		if (!IsInitialized())
+		{
 			return;
+		}
 
 		s_pause_menu_was_open = false;
 		s_was_paused_on_quick_menu_open = false;
@@ -451,56 +572,96 @@ void FullscreenUI::OnVMDestroyed()
 void FullscreenUI::OnVMResumed()
 {
 	if (!IsInitialized())
+	{
 		return;
+	}
 
 	MTGS::RunOnGSThread([]() {
 		if (!IsInitialized())
-			return;
-
-		if (s_current_main_window == MainWindowType::PauseMenu ||
-			s_current_main_window == MainWindowType::Settings ||
-			s_current_main_window == MainWindowType::Achievements ||
-			s_current_main_window == MainWindowType::Leaderboards)
 		{
-			s_current_main_window = MainWindowType::None;
-			s_current_pause_submenu = PauseSubMenu::None;
-			s_pause_menu_was_open = false;
-			QueueResetFocus(FocusResetType::WindowChanged);
+			return;
+		}
+
+		switch (s_current_main_window)
+		{
+			case MainWindowType::PauseMenu:
+			case MainWindowType::Settings:
+			case MainWindowType::Achievements:
+			case MainWindowType::Leaderboards:
+			{
+				s_current_main_window = MainWindowType::None;
+				s_current_pause_submenu = PauseSubMenu::None;
+				s_pause_menu_was_open = false;
+				QueueResetFocus(FocusResetType::WindowChanged);
+				break;
+			}
+			case MainWindowType::None:
+			case MainWindowType::Landing:
+			case MainWindowType::StartGame:
+			case MainWindowType::Exit:
+			case MainWindowType::GameList:
+			case MainWindowType::GameListSettings:
+			default:
+			{
+				break;
+			}
 		}
 	});
 }
 
-void FullscreenUI::GameChanged(std::string path, std::string serial, std::string title, u32 disc_crc, u32 crc)
+void FullscreenUI::GameChanged(std::string title, std::string path, std::string serial, const u32 disc_crc, const u32 crc)
 {
 	if (!IsInitialized())
+	{
 		return;
+	}
 
-	MTGS::RunOnGSThread([path = std::move(path), serial = std::move(serial), title = std::move(title), disc_crc, crc]() {
+	MTGS::RunOnGSThread([path = std::move(path), serial = std::move(serial), title = std::move(title), disc_crc, crc]() mutable {
 		if (!IsInitialized())
+		{
 			return;
+		}
 
-		UpdateGameDetails(std::move(path), std::move(serial), std::move(title), disc_crc, crc);
+		UpdateGameDetails({.path = std::move(path), .serial = std::move(serial), .title = std::move(title), .disc_crc = disc_crc, .crc = crc});
 	});
 }
 
-void FullscreenUI::UpdateGameDetails(std::string path, std::string serial, std::string title, u32 disc_crc, u32 crc)
+void FullscreenUI::UpdateGameDetails(GameDetails details)
 {
-	if (!serial.empty())
-		s_current_game_subtitle = fmt::format("{} / {:08X}", serial, crc);
+	if (!details.serial.empty())
+	{
+		s_current_game_subtitle = fmt::format("{} / {:08X}", details.serial, details.crc);
+	}
 	else
+	{
 		s_current_game_subtitle = {};
+	}
 
-	s_current_game_title = std::move(title);
-	s_current_disc_serial = std::move(serial);
-	s_current_disc_path = std::move(path);
-	s_current_disc_crc = disc_crc;
+	s_current_game_title = std::move(details.title);
+	s_current_disc_serial = std::move(details.serial);
+	s_current_disc_path = std::move(details.path);
+	s_current_disc_crc = details.disc_crc;
 }
 
-void FullscreenUI::PauseForMenuOpen(bool set_pause_menu_open)
+void FullscreenUI::PauseForMenuOpen(const bool set_pause_menu_open)
 {
-	s_was_paused_on_quick_menu_open = (VMManager::GetState() == VMState::Paused);
+	switch (VMManager::GetState())
+	{
+		case VMState::Paused:
+		{
+			s_was_paused_on_quick_menu_open = true;
+			break;
+		}
+		default:
+		{
+			s_was_paused_on_quick_menu_open = false;
+			break;
+		}
+	}
 	if (Host::GetBoolSettingValue("UI", "PauseOnMenu", true) && !s_was_paused_on_quick_menu_open)
+	{
 		Host::RunOnCPUThread([]() { VMManager::SetPaused(true); });
+	}
 
 	s_pause_menu_was_open |= set_pause_menu_open;
 }
@@ -508,7 +669,9 @@ void FullscreenUI::PauseForMenuOpen(bool set_pause_menu_open)
 void FullscreenUI::OpenPauseMenu()
 {
 	if (!VMManager::HasValidVM())
+	{
 		return;
+	}
 
 	if (SaveStateSelectorUI::IsOpen())
 	{
@@ -517,8 +680,21 @@ void FullscreenUI::OpenPauseMenu()
 	}
 
 	MTGS::RunOnGSThread([]() {
-		if (!ImGuiManager::InitializeFullscreenUI() || s_current_main_window != MainWindowType::None)
+		if (!ImGuiManager::InitializeFullscreenUI())
+		{
 			return;
+		}
+		switch (s_current_main_window)
+		{
+			case MainWindowType::None:
+			{
+				break;
+			}
+			default:
+			{
+				return;
+			}
+		}
 
 		PauseForMenuOpen(true);
 		ForceKeyNavEnabled();
@@ -531,10 +707,25 @@ void FullscreenUI::OpenPauseMenu()
 void FullscreenUI::ClosePauseMenu()
 {
 	if (!IsInitialized() || !VMManager::HasValidVM())
+	{
 		return;
+	}
 
-	if (VMManager::GetState() == VMState::Paused && !s_was_paused_on_quick_menu_open)
-		Host::RunOnCPUThread([]() { VMManager::SetPaused(false); });
+	switch (VMManager::GetState())
+	{
+		case VMState::Paused:
+		{
+			if (!s_was_paused_on_quick_menu_open)
+			{
+				Host::RunOnCPUThread([]() { VMManager::SetPaused(false); });
+			}
+			break;
+		}
+		default:
+		{
+			break;
+		}
+	}
 
 	s_current_main_window = MainWindowType::None;
 	s_current_pause_submenu = PauseSubMenu::None;
@@ -542,14 +733,14 @@ void FullscreenUI::ClosePauseMenu()
 	QueueResetFocus(FocusResetType::WindowChanged);
 }
 
-void FullscreenUI::OpenPauseSubMenu(PauseSubMenu submenu)
+void FullscreenUI::OpenPauseSubMenu(const PauseSubMenu submenu)
 {
 	s_current_main_window = MainWindowType::PauseMenu;
 	s_current_pause_submenu = submenu;
 	QueueResetFocus(FocusResetType::WindowChanged);
 }
 
-void FullscreenUI::Shutdown(bool clear_state)
+void FullscreenUI::Shutdown(const bool clear_state)
 {
 	if (clear_state)
 	{
@@ -593,11 +784,13 @@ void FullscreenUI::Shutdown(bool clear_state)
 void FullscreenUI::Render()
 {
 	if (!s_initialized)
+	{
 		return;
+	}
 
 	// see if background setting changed
 	static std::string s_last_background_path;
-	std::string current_path = Host::GetBaseStringSettingValue("UI", "FSUIBackgroundPath");
+	const std::string current_path = Host::GetBaseStringSettingValue("UI", "FSUIBackgroundPath");
 	if (s_last_background_path != current_path)
 	{
 		s_last_background_path = current_path;
@@ -605,19 +798,34 @@ void FullscreenUI::Render()
 	}
 
 	for (std::unique_ptr<GSTexture>& tex : s_cleanup_textures)
+	{
 		g_gs_device->Recycle(tex.release());
+	}
 	s_cleanup_textures.clear();
 	ImGuiFullscreen::UploadAsyncTextures();
 
 	ImGuiFullscreen::BeginLayout();
 
-	const bool should_draw_background = (s_current_main_window == MainWindowType::Landing ||
-		s_current_main_window == MainWindowType::StartGame ||
-		s_current_main_window == MainWindowType::Exit ||
-		s_current_main_window == MainWindowType::GameList ||
-		s_current_main_window == MainWindowType::GameListSettings ||
-		s_current_main_window == MainWindowType::Settings) &&
-			!VMManager::HasValidVM() && s_custom_background_enabled && s_custom_background_texture;
+	const bool background_window = []() {
+		switch (s_current_main_window)
+		{
+			case MainWindowType::Landing:
+			case MainWindowType::StartGame:
+			case MainWindowType::Exit:
+			case MainWindowType::GameList:
+			case MainWindowType::GameListSettings:
+			case MainWindowType::Settings:
+			{
+				return true;
+			}
+			default:
+			{
+				return false;
+			}
+		}
+	}();
+	const bool should_draw_background = background_window &&
+	                                    !VMManager::HasValidVM() && s_custom_background_enabled && s_custom_background_texture;
 
 	ImVec4 original_background_color;
 	if (should_draw_background)
@@ -627,61 +835,114 @@ void FullscreenUI::Render()
 	}
 
 	// Primed achievements must come first, because we don't want the pause screen to be behind them.
-	if (s_current_main_window == MainWindowType::None && (EmuConfig.Achievements.Overlays || EmuConfig.Achievements.LBOverlays))
-		Achievements::DrawGameOverlays();
+	switch (s_current_main_window)
+	{
+		case MainWindowType::None:
+		{
+			if (EmuConfig.Achievements.Overlays || EmuConfig.Achievements.LBOverlays)
+			{
+				Achievements::DrawGameOverlays();
+			}
+			break;
+		}
+		default:
+		{
+			break;
+		}
+	}
 
 	switch (s_current_main_window)
 	{
 		case MainWindowType::Landing:
+		{
 			DrawLandingWindow();
 			break;
+		}
 		case MainWindowType::StartGame:
+		{
 			DrawStartGameWindow();
 			break;
+		}
 		case MainWindowType::Exit:
+		{
 			DrawExitWindow();
 			break;
+		}
 		case MainWindowType::GameList:
+		{
 			DrawGameListWindow();
 			break;
+		}
 		case MainWindowType::GameListSettings:
+		{
 			DrawGameListSettingsWindow();
 			break;
+		}
 		case MainWindowType::Settings:
+		{
 			DrawSettingsWindow();
 			break;
+		}
 		case MainWindowType::PauseMenu:
+		{
 			DrawPauseMenu(s_current_main_window);
 			break;
+		}
 		case MainWindowType::Achievements:
+		{
 			Achievements::DrawAchievementsWindow();
 			break;
+		}
 		case MainWindowType::Leaderboards:
+		{
 			Achievements::DrawLeaderboardsWindow();
 			break;
+		}
 		default:
+		{
 			break;
+		}
 	}
 
 	if (s_save_state_selector_open)
 	{
 		if (s_save_state_selector_resuming)
+		{
 			DrawResumeStateSelector();
+		}
 		else
+		{
 			DrawSaveStateSelector(s_save_state_selector_loading);
+		}
 	}
 
 	if (s_about_window_open)
+	{
 		DrawAboutWindow();
+	}
 
 	if (s_cover_downloader_open)
+	{
 		DrawCoverDownloaderWindow();
+	}
 
 	if (s_achievements_login_open || ImGui::IsPopupOpen("RetroAchievements"))
+	{
 		DrawAchievementsLoginWindow();
+	}
 
-	if (s_input_binding_type != InputBindingInfo::Type::Unknown)
-		DrawInputBindingWindow();
+	switch (s_input_binding_type)
+	{
+		case InputBindingInfo::Type::Unknown:
+		{
+			break;
+		}
+		default:
+		{
+			DrawInputBindingWindow();
+			break;
+		}
+	}
 
 	ImGuiFullscreen::EndLayout();
 
@@ -719,13 +980,17 @@ void FullscreenUI::Render()
 			}
 
 			if (VMManager::HasValidVM())
+			{
 				Host::RunOnCPUThread([]() { VMManager::ReloadGameSettings(); });
+			}
 		}
 		s_game_settings_changed.store(false, std::memory_order_release);
 	}
 
 	if (should_draw_background)
+	{
 		ImGuiFullscreen::UIBackgroundColor = original_background_color;
+	}
 
 	ImGuiFullscreen::ResetCloseMenuIfNeeded();
 }
@@ -733,7 +998,9 @@ void FullscreenUI::Render()
 void FullscreenUI::InvalidateCoverCache()
 {
 	if (!IsInitialized())
+	{
 		return;
+	}
 
 	MTGS::RunOnGSThread([]() { s_cover_image_map.clear(); });
 }
@@ -762,9 +1029,13 @@ void FullscreenUI::ReturnToMainWindow()
 	}
 
 	if (ShouldDefaultToGameList())
+	{
 		SwitchToGameList();
+	}
 	else
+	{
 		SwitchToLanding();
+	}
 }
 
 bool FullscreenUI::LoadResources()
@@ -777,7 +1048,7 @@ bool FullscreenUI::LoadSvgResources()
 	s_banner_texture = LoadSvgTexture("icons/AppBanner.svg", LayoutScale(500.0f, 76.0f), SvgScaling::Fit);
 
 	for (u32 i = static_cast<u32>(GameDatabaseSchema::Compatibility::Nothing);
-		 i <= static_cast<u32>(GameDatabaseSchema::Compatibility::Perfect); i++)
+		i <= static_cast<u32>(GameDatabaseSchema::Compatibility::Perfect); i++)
 	{
 		s_game_compatibility_textures[i - 1] = LoadSvgTexture(fmt::format("icons/star-{}.svg", i - 1).c_str(), LayoutScale(64.0f, 16.0f), SvgScaling::Fit);
 	}
@@ -788,10 +1059,14 @@ bool FullscreenUI::LoadSvgResources()
 void FullscreenUI::DestroyResources()
 {
 	s_banner_texture.reset();
-	for (auto& tex : s_game_compatibility_textures)
+	for (std::shared_ptr<GSTexture>& tex : s_game_compatibility_textures)
+	{
 		tex.reset();
-	for (auto& tex : s_cleanup_textures)
+	}
+	for (std::unique_ptr<GSTexture>& tex : s_cleanup_textures)
+	{
 		g_gs_device->Recycle(tex.release());
+	}
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -818,19 +1093,23 @@ ImGuiFullscreen::FileSelectorFilters FullscreenUI::GetImageFileFilters()
 	return {"*.png", "*.jpg", "*.jpeg", "*.bmp"};
 }
 
-void FullscreenUI::DoVMInitialize(const VMBootParameters& boot_params, bool switch_to_landing_on_failure)
+void FullscreenUI::DoVMInitialize(const VMBootParameters& boot_params, const bool switch_to_landing_on_failure)
 {
 	auto hardcore_disable_callback = [switch_to_landing_on_failure](
-											   std::string reason, VMBootRestartCallback restart_callback) {
+										 std::string reason, VMBootRestartCallback restart_callback) {
 		MTGS::RunOnGSThread([reason = std::move(reason),
 								restart_callback = std::move(restart_callback),
-								switch_to_landing_on_failure]() {
-			const auto callback = [restart_callback = std::move(restart_callback),
-									  switch_to_landing_on_failure](bool confirmed) {
+								switch_to_landing_on_failure]() mutable {
+			auto callback = [restart_callback = std::move(restart_callback),
+								switch_to_landing_on_failure](const bool confirmed) {
 				if (confirmed)
+				{
 					Host::RunOnCPUThread(restart_callback);
+				}
 				else if (switch_to_landing_on_failure)
+				{
 					SwitchToLanding();
+				}
 			};
 
 			ImGuiFullscreen::OpenConfirmMessageDialog(
@@ -842,16 +1121,25 @@ void FullscreenUI::DoVMInitialize(const VMBootParameters& boot_params, bool swit
 		});
 	};
 
-	auto done_callback = [switch_to_landing_on_failure](VMBootResult result, const Error& error) {
-		if (result != VMBootResult::StartupSuccess)
+	auto done_callback = [switch_to_landing_on_failure](const VMBootResult result, const Error& error) {
+		switch (result)
 		{
-			ImGuiFullscreen::OpenInfoMessageDialog(
-				FSUI_ICONSTR(ICON_FA_TRIANGLE_EXCLAMATION, "Startup Error"), error.GetDescription());
+			case VMBootResult::StartupSuccess:
+			{
+				break;
+			}
+			default:
+			{
+				ImGuiFullscreen::OpenInfoMessageDialog(
+					FSUI_ICONSTR(ICON_FA_TRIANGLE_EXCLAMATION, "Startup Error"), error.GetDescription());
 
-			if (switch_to_landing_on_failure)
-				MTGS::RunOnGSThread(SwitchToLanding);
+				if (switch_to_landing_on_failure)
+				{
+					MTGS::RunOnGSThread(SwitchToLanding);
+				}
 
-			return;
+				return;
+			}
 		}
 
 		VMManager::SetState(VMState::Running);
@@ -860,7 +1148,7 @@ void FullscreenUI::DoVMInitialize(const VMBootParameters& boot_params, bool swit
 	VMManager::InitializeAsync(boot_params, std::move(hardcore_disable_callback), std::move(done_callback));
 }
 
-void FullscreenUI::DoStartPath(const std::string& path, std::optional<s32> state_index, std::optional<bool> fast_boot)
+void FullscreenUI::DoStartPath(const std::string& path, const std::optional<s32> state_index, const std::optional<bool> fast_boot)
 {
 	VMBootParameters params;
 	params.filename = path;
@@ -869,7 +1157,7 @@ void FullscreenUI::DoStartPath(const std::string& path, std::optional<s32> state
 
 	// switch to nothing, we'll get brought back if init fails
 	Host::RunOnCPUThread([params = std::move(params)]() {
-		DoVMInitialize(std::move(params), false);
+		DoVMInitialize(params, false);
 	});
 }
 
@@ -877,7 +1165,9 @@ void FullscreenUI::DoStartFile()
 {
 	auto callback = [](const std::string& path) {
 		if (!path.empty())
+		{
 			DoStartPath(path);
+		}
 
 		CloseFileSelector();
 	};
@@ -889,10 +1179,12 @@ void FullscreenUI::DoStartBIOS()
 {
 	Host::RunOnCPUThread([]() {
 		if (VMManager::HasValidVM())
+		{
 			return;
+		}
 
-		VMBootParameters params;
-		DoVMInitialize(std::move(params), true);
+		const VMBootParameters params;
+		DoVMInitialize(params, true);
 	});
 
 	// switch to nothing, we'll get brought back if init fails
@@ -901,14 +1193,16 @@ void FullscreenUI::DoStartBIOS()
 
 void FullscreenUI::DoStartDisc(const std::string& drive)
 {
-	Host::RunOnCPUThread([drive]() {
+	Host::RunOnCPUThread([drive = std::string(drive)]() mutable {
 		if (VMManager::HasValidVM())
+		{
 			return;
+		}
 
 		VMBootParameters params;
 		params.filename = std::move(drive);
 		params.source_type = CDVD_SourceType::Disc;
-		DoVMInitialize(std::move(params), true);
+		DoVMInitialize(params, true);
 	});
 }
 
@@ -931,7 +1225,9 @@ void FullscreenUI::DoStartDisc()
 
 	ImGuiFullscreen::ChoiceDialogOptions options;
 	for (std::string& drive : devices)
+	{
 		options.emplace_back(std::move(drive), false);
+	}
 	OpenChoiceDialog(
 		FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Select Disc Drive"), false, std::move(options), [](s32, const std::string& path, bool) {
 			DoStartDisc(path);
@@ -943,10 +1239,23 @@ void FullscreenUI::DoToggleFrameLimit()
 {
 	Host::RunOnCPUThread([]() {
 		if (!VMManager::HasValidVM())
+		{
 			return;
+		}
 
-		VMManager::SetLimiterMode(
-			(VMManager::GetLimiterMode() != LimiterModeType::Unlimited) ? LimiterModeType::Unlimited : LimiterModeType::Nominal);
+		switch (VMManager::GetLimiterMode())
+		{
+			case LimiterModeType::Unlimited:
+			{
+				VMManager::SetLimiterMode(LimiterModeType::Nominal);
+				break;
+			}
+			default:
+			{
+				VMManager::SetLimiterMode(LimiterModeType::Unlimited);
+				break;
+			}
+		}
 	});
 }
 
@@ -954,32 +1263,38 @@ void FullscreenUI::DoToggleSoftwareRenderer()
 {
 	Host::RunOnCPUThread([]() {
 		if (!VMManager::HasValidVM())
+		{
 			return;
+		}
 
 		MTGS::ToggleSoftwareRendering();
 	});
 }
 
-void FullscreenUI::RequestShutdown(bool save_state)
+void FullscreenUI::RequestShutdown(const bool save_state)
 {
-	ConfirmShutdownIfMemcardBusy([save_state](bool result) {
+	ConfirmShutdownIfMemcardBusy([save_state](const bool result) {
 		if (result)
+		{
 			DoShutdown(save_state);
+		}
 
 		ClosePauseMenu();
 	});
 }
 
-void FullscreenUI::DoShutdown(bool save_state)
+void FullscreenUI::DoShutdown(const bool save_state)
 {
 	Host::RunOnCPUThread([save_state]() { Host::RequestVMShutdown(false, save_state, save_state); });
 }
 
 void FullscreenUI::RequestReset()
 {
-	ConfirmShutdownIfMemcardBusy([](bool result) {
+	ConfirmShutdownIfMemcardBusy([](const bool result) {
 		if (result)
+		{
 			DoReset();
+		}
 
 		ClosePauseMenu();
 	});
@@ -989,7 +1304,9 @@ void FullscreenUI::DoReset()
 {
 	Host::RunOnCPUThread([]() {
 		if (!VMManager::HasValidVM())
+		{
 			return;
+		}
 
 		VMManager::Reset();
 	});
@@ -1006,7 +1323,9 @@ void FullscreenUI::DoChangeDiscFromFile()
 			}
 			else
 			{
-				Host::RunOnCPUThread([path]() { VMManager::ChangeDisc(CDVD_SourceType::Iso, std::move(path)); });
+				Host::RunOnCPUThread([path = std::string(path)]() mutable {
+					VMManager::ChangeDisc(CDVD_SourceType::Iso, std::move(path));
+				});
 			}
 		}
 
@@ -1021,11 +1340,15 @@ void FullscreenUI::DoChangeDiscFromFile()
 
 void FullscreenUI::RequestChangeDisc()
 {
-	ConfirmShutdownIfMemcardBusy([](bool result) {
+	ConfirmShutdownIfMemcardBusy([](const bool result) {
 		if (result)
+		{
 			DoChangeDiscFromFile();
+		}
 		else
+		{
 			ClosePauseMenu();
+		}
 	});
 }
 
@@ -1054,9 +1377,9 @@ void FullscreenUI::ConfirmShutdownIfMemcardBusy(std::function<void(bool)> callba
 
 	OpenConfirmMessageDialog(FSUI_ICONSTR(ICON_PF_MEMORY_CARD, "WARNING: Memory Card Busy"),
 		FSUI_STR("Your memory card is still saving data.\n\n"
-			"WARNING: Shutting down now can IRREVERSIBLY CORRUPT YOUR MEMORY CARD.\n\n"
-			"You are strongly advised to select 'No' and let the save finish.\n\n"
-			"Do you want to shutdown anyway and IRREVERSIBLY CORRUPT YOUR MEMORY CARD?"),
+				 "WARNING: Shutting down now can IRREVERSIBLY CORRUPT YOUR MEMORY CARD.\n\n"
+				 "You are strongly advised to select 'No' and let the save finish.\n\n"
+				 "Do you want to shutdown anyway and IRREVERSIBLY CORRUPT YOUR MEMORY CARD?"),
 		std::move(callback), false);
 }
 
@@ -1088,7 +1411,9 @@ void FullscreenUI::LoadCustomBackground()
 	}
 
 	if (!Path::IsAbsolute(path))
+	{
 		path = Path::Combine(EmuFolders::DataRoot, path);
+	}
 
 	if (!FileSystem::FileExists(path.c_str()))
 	{
@@ -1134,7 +1459,9 @@ void FullscreenUI::LoadCustomBackground()
 void FullscreenUI::DrawCustomBackground()
 {
 	if (!s_custom_background_enabled || !s_custom_background_texture)
+	{
 		return;
+	}
 
 	const ImGuiIO& io = ImGui::GetIO();
 	const ImVec2 display_size = io.DisplaySize;
@@ -1150,8 +1477,8 @@ void FullscreenUI::DrawCustomBackground()
 	const ImVec4 transparent_bg = ImVec4(UIBackgroundColor.x, UIBackgroundColor.y, UIBackgroundColor.z, 0.0f);
 	ImGuiFullscreen::UIBackgroundColor = transparent_bg;
 
-	ImDrawList* bg_draw_list = ImGui::GetBackgroundDrawList();
-	const ImU32 col = IM_COL32(255, 255, 255, alpha);
+	ImDrawList* const bg_draw_list = ImGui::GetBackgroundDrawList();
+	const ImU32 col = PackColor({.red = 255u, .green = 255u, .blue = 255u, .alpha = alpha});
 	const ImTextureID tex_id = reinterpret_cast<ImTextureID>(s_custom_background_texture->GetNativeHandle());
 
 	if (mode == "stretch")
@@ -1281,18 +1608,19 @@ void FullscreenUI::SwitchToLanding()
 	QueueResetFocus(FocusResetType::WindowChanged);
 }
 
-void FullscreenUI::DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size)
+FullscreenUI::LandingLayout FullscreenUI::DrawLandingTemplate()
 {
 	const ImGuiIO& io = ImGui::GetIO();
 	const ImVec2 heading_size =
 		ImVec2(io.DisplaySize.x, LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY) +
 									 (LayoutScale(LAYOUT_MENU_BUTTON_Y_PADDING) * 2.0f) + LayoutScale(2.0f));
-	*menu_pos = ImVec2(0.0f, heading_size.y);
-	*menu_size = ImVec2(io.DisplaySize.x, io.DisplaySize.y - heading_size.y - LayoutScale(LAYOUT_FOOTER_HEIGHT));
+	const LandingLayout layout{
+		.menu_pos = ImVec2(0.0f, heading_size.y),
+		.menu_size = ImVec2(io.DisplaySize.x, io.DisplaySize.y - heading_size.y - LayoutScale(LAYOUT_FOOTER_HEIGHT))};
 
 	if (BeginFullscreenWindow(ImVec2(0.0f, 0.0f), heading_size, "landing_heading", UIPrimaryColor))
 	{
-		const std::pair<ImFont*, float> heading_font = g_large_font;
+		const std::pair<ImFont*, float>& heading_font = g_large_font;
 		ImDrawList* const dl = ImGui::GetWindowDrawList();
 		SmallString heading_str;
 
@@ -1314,8 +1642,8 @@ void FullscreenUI::DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size)
 		{
 			// Waiting on (apple)clang support for P0355R7
 			// Migrate to std::chrono::current_zone and zoned_time then
-			const auto utc_now = std::chrono::system_clock::now();
-			const auto utc_time_t = std::chrono::system_clock::to_time_t(utc_now);
+			const std::chrono::system_clock::time_point utc_now = std::chrono::system_clock::now();
+			const std::time_t utc_time_t = std::chrono::system_clock::to_time_t(utc_now);
 			std::tm tm_local = {};
 #ifdef _MSC_VER
 			localtime_s(&tm_local, &utc_time_t);
@@ -1344,8 +1672,8 @@ void FullscreenUI::DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size)
 		// draw achievements info
 		if (Achievements::IsActive())
 		{
-			const auto lock = Achievements::GetLock();
-			const char* username = Achievements::GetLoggedInUserName();
+			const std::unique_lock<std::recursive_mutex> lock = Achievements::GetLock();
+			const char* const username = Achievements::GetLoggedInUserName();
 			if (username)
 			{
 				const ImVec2 name_size = heading_font.first->CalcTextSizeA(heading_font.second, FLT_MAX, 0.0f, username);
@@ -1355,7 +1683,7 @@ void FullscreenUI::DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size)
 				ImGui::RenderTextClipped(name_pos, name_pos + name_size, username, nullptr, &name_size);
 
 				// TODO: should we cache this? heap allocations bad...
-				std::string badge_path = Achievements::GetLoggedInUserBadgePath();
+				const std::string badge_path = Achievements::GetLoggedInUserBadgePath();
 				if (!badge_path.empty()) [[likely]]
 				{
 					const ImVec2 badge_size =
@@ -1373,16 +1701,16 @@ void FullscreenUI::DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size)
 		ImGui::PopFont();
 	}
 	EndFullscreenWindow();
+	return layout;
 }
 
 void FullscreenUI::DrawLandingWindow()
 {
-	ImVec2 menu_pos, menu_size;
-	DrawLandingTemplate(&menu_pos, &menu_size);
+	const LandingLayout layout = DrawLandingTemplate();
 
 	ImGui::PushStyleColor(ImGuiCol_Text, UIBackgroundTextColor);
 
-	if (BeginHorizontalMenu("landing_window", menu_pos, menu_size, 4))
+	if (BeginHorizontalMenu("landing_window", layout.menu_pos, layout.menu_size, 4))
 	{
 		ResetFocusHere();
 
@@ -1416,11 +1744,17 @@ void FullscreenUI::DrawLandingWindow()
 	ImGui::PopStyleColor();
 
 	if (ImGui::Shortcut(ImGuiKey_GamepadBack) || ImGui::Shortcut(ImGuiKey_F1))
+	{
 		OpenAboutWindow();
+	}
 	if (ImGui::Shortcut(ImGuiKey_NavGamepadContextMenu) || ImGui::Shortcut(ImGuiKey_Space))
+	{
 		SwitchToGameList();
+	}
 	else if (ImGui::Shortcut(ImGuiKey_NavGamepadMenu) || ImGui::Shortcut(ImGuiKey_F11))
+	{
 		DoToggleFullscreen();
+	}
 
 	EndHorizontalMenu();
 
@@ -1428,8 +1762,8 @@ void FullscreenUI::DrawLandingWindow()
 	{
 		const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
 		const bool swapNorthWest = ImGuiManager::IsGamepadNorthWestSwapped();
-		const auto glyphs = GetGamepadGlyphs();
-		SetFullscreenFooterText(std::array{
+		const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 6>{
 			std::make_pair(glyphs.select, FSUI_VSTR("About")),
 			std::make_pair(glyphs.dpad_lr, FSUI_VSTR("Navigate")),
 			std::make_pair(swapNorthWest ? glyphs.west : glyphs.north, FSUI_VSTR("Game List")),
@@ -1440,7 +1774,7 @@ void FullscreenUI::DrawLandingWindow()
 	}
 	else
 	{
-		SetFullscreenFooterText(std::array{
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 6>{
 			std::make_pair(ICON_PF_F1, FSUI_VSTR("About")),
 			std::make_pair(ICON_PF_F11, FSUI_VSTR("Toggle Fullscreen")),
 			std::make_pair(ICON_PF_ARROW_LEFT ICON_PF_ARROW_RIGHT, FSUI_VSTR("Navigate")),
@@ -1453,12 +1787,11 @@ void FullscreenUI::DrawLandingWindow()
 
 void FullscreenUI::DrawStartGameWindow()
 {
-	ImVec2 menu_pos, menu_size;
-	DrawLandingTemplate(&menu_pos, &menu_size);
+	const LandingLayout layout = DrawLandingTemplate();
 
 	ImGui::PushStyleColor(ImGuiCol_Text, UIBackgroundTextColor);
 
-	if (BeginHorizontalMenu("start_game_window", menu_pos, menu_size, 4))
+	if (BeginHorizontalMenu("start_game_window", layout.menu_pos, layout.menu_size, 4))
 	{
 		ResetFocusHere();
 
@@ -1492,7 +1825,9 @@ void FullscreenUI::DrawStartGameWindow()
 	ImGui::PopStyleColor();
 
 	if (ImGui::Shortcut(ImGuiKey_NavGamepadMenu) || ImGui::Shortcut(ImGuiKey_F1))
+	{
 		OpenSaveStateSelector(true);
+	}
 
 	EndHorizontalMenu();
 
@@ -1500,8 +1835,8 @@ void FullscreenUI::DrawStartGameWindow()
 	{
 		const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
 		const bool swapNorthWest = ImGuiManager::IsGamepadNorthWestSwapped();
-		const auto glyphs = GetGamepadGlyphs();
-		SetFullscreenFooterText(std::array{
+		const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 4>{
 			std::make_pair(glyphs.dpad_lr, FSUI_VSTR("Navigate")),
 			std::make_pair(swapNorthWest ? glyphs.north : glyphs.west, FSUI_VSTR("Load Global State")),
 			std::make_pair(glyphs.confirm(circleOK), FSUI_VSTR("Select")),
@@ -1510,7 +1845,7 @@ void FullscreenUI::DrawStartGameWindow()
 	}
 	else
 	{
-		SetFullscreenFooterText(std::array{
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 4>{
 			std::make_pair(ICON_PF_ARROW_LEFT ICON_PF_ARROW_RIGHT, FSUI_VSTR("Navigate")),
 			std::make_pair(ICON_PF_F1, FSUI_VSTR("Load Global State")),
 			std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")),
@@ -1521,12 +1856,11 @@ void FullscreenUI::DrawStartGameWindow()
 
 void FullscreenUI::DrawExitWindow()
 {
-	ImVec2 menu_pos, menu_size;
-	DrawLandingTemplate(&menu_pos, &menu_size);
+	const LandingLayout layout = DrawLandingTemplate();
 
 	ImGui::PushStyleColor(ImGuiCol_Text, UIBackgroundTextColor);
 
-	if (BeginHorizontalMenu("exit_window", menu_pos, menu_size, (Host::InNoGUIMode()) ? 2 : 3))
+	if (BeginHorizontalMenu("exit_window", layout.menu_pos, layout.menu_size, (Host::InNoGUIMode()) ? 2 : 3))
 	{
 		ResetFocusHere();
 
@@ -1560,8 +1894,8 @@ void FullscreenUI::DrawExitWindow()
 	if (IsGamepadInputSource())
 	{
 		const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
-		const auto glyphs = GetGamepadGlyphs();
-		SetFullscreenFooterText(std::array{
+		const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 3>{
 			std::make_pair(glyphs.dpad_lr, FSUI_VSTR("Navigate")),
 			std::make_pair(glyphs.confirm(circleOK), FSUI_VSTR("Select")),
 			std::make_pair(glyphs.cancel(circleOK), FSUI_VSTR("Back")),
@@ -1569,7 +1903,7 @@ void FullscreenUI::DrawExitWindow()
 	}
 	else
 	{
-		SetFullscreenFooterText(std::array{
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 3>{
 			std::make_pair(ICON_PF_ARROW_LEFT ICON_PF_ARROW_RIGHT, FSUI_VSTR("Navigate")),
 			std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")),
 			std::make_pair(ICON_PF_ESC, FSUI_VSTR("Back")),
@@ -1578,18 +1912,18 @@ void FullscreenUI::DrawExitWindow()
 }
 
 static void DrawShadowedText(
-	ImDrawList* dl, std::pair<ImFont*, float> font, const ImVec2& pos, u32 col, const char* text, const char* text_end = nullptr, float wrap_width = 0.0f)
+	ImDrawList* const dl, const std::pair<ImFont*, float>& font, const ImVec2& pos, const u32 col, const char* const text, const char* const text_end = nullptr, const float wrap_width = 0.0f)
 {
 	ImGuiFullscreen::AddTextWithShadow(dl, font, pos, col, text, text_end, wrap_width);
 }
 
-void FullscreenUI::DrawPauseMenu(MainWindowType type)
+void FullscreenUI::DrawPauseMenu(const MainWindowType type)
 {
-	ImDrawList* dl = ImGui::GetBackgroundDrawList();
+	ImDrawList* const dl = ImGui::GetBackgroundDrawList();
 	const ImVec2 display_size(ImGui::GetIO().DisplaySize);
-	const ImU32 text_color = IM_COL32(UIBackgroundTextColor.x * 255, UIBackgroundTextColor.y * 255, UIBackgroundTextColor.z * 255, 255);
+	const ImU32 text_color = PackColor({.red = static_cast<ImU32>(UIBackgroundTextColor.x * 255), .green = static_cast<ImU32>(UIBackgroundTextColor.y * 255), .blue = static_cast<ImU32>(UIBackgroundTextColor.z * 255), .alpha = 255u});
 	dl->AddRectFilled(
-		ImVec2(0.0f, 0.0f), display_size, IM_COL32(UIBackgroundColor.x * 255, UIBackgroundColor.y * 255, UIBackgroundColor.z * 255, 200));
+		ImVec2(0.0f, 0.0f), display_size, PackColor({.red = static_cast<ImU32>(UIBackgroundColor.x * 255), .green = static_cast<ImU32>(UIBackgroundColor.y * 255), .blue = static_cast<ImU32>(UIBackgroundColor.z * 255), .alpha = 200u}));
 
 	// title info
 	{
@@ -1597,15 +1931,15 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 		const float image_height = 90.0f;
 		const std::string_view path_string(Path::GetFileName(s_current_disc_path));
 
-		ImVec2 title_pos(LayoutScale(10.0f + image_width + 20.0f), LayoutScale(10.0f));
-		ImVec2 path_pos(LayoutScale(10.0f + image_width + 20.0f), title_pos.y + g_large_font.second + LayoutScale(4.0f));
-		ImVec2 subtitle_pos(LayoutScale(10.0f + image_width + 20.0f),
+		const ImVec2 title_pos(LayoutScale(10.0f + image_width + 20.0f), LayoutScale(10.0f));
+		const ImVec2 path_pos(LayoutScale(10.0f + image_width + 20.0f), title_pos.y + g_large_font.second + LayoutScale(4.0f));
+		const ImVec2 subtitle_pos(LayoutScale(10.0f + image_width + 20.0f),
 			(path_string.empty() ? title_pos.y + g_large_font.second : path_pos.y + g_medium_font.second) + LayoutScale(4.0f));
 
 		float rp_height = 0.0f;
 		{
-			const auto lock = Achievements::GetLock();
-			const std::string& rp = Achievements::IsActive() ? Achievements::GetRichPresenceString() : std::string();
+			const std::unique_lock<std::recursive_mutex> lock = Achievements::GetLock();
+			const std::string_view rp = Achievements::IsActive() ? std::string_view(Achievements::GetRichPresenceString()) : std::string_view();
 
 			if (!rp.empty())
 			{
@@ -1633,13 +1967,17 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 		const ImVec2 image_min(LayoutScale(10.0f), LayoutScale(10.0f));
 		const ImVec2 image_max(image_min.x + LayoutScale(image_width), image_min.y + LayoutScale(image_height) + rp_height);
 		{
-			auto lock = GameList::GetLock();
+			const std::unique_lock<std::recursive_mutex> lock = GameList::GetLock();
 
-			const GameList::Entry* entry = GameList::GetEntryForPath(s_current_disc_path.c_str());
+			const GameList::Entry* const entry = GameList::GetEntryForPath(s_current_disc_path.c_str());
 			if (entry)
+			{
 				DrawGameCover(entry, dl, image_min, image_max);
+			}
 			else
+			{
 				DrawFallbackCover(dl, image_min, image_max);
+			}
 		}
 	}
 
@@ -1700,39 +2038,49 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 		if (!ImGui::IsPopupOpen(0u, ImGuiPopupFlags_AnyPopup))
 		{
 			const bool up_pressed = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, ImGuiInputFlags_Repeat, ImGuiKeyOwner_NoOwner) ||
-									ImGui::IsKeyPressed(ImGuiKey_UpArrow, ImGuiInputFlags_Repeat, ImGuiKeyOwner_NoOwner);
+			                        ImGui::IsKeyPressed(ImGuiKey_UpArrow, ImGuiInputFlags_Repeat, ImGuiKeyOwner_NoOwner);
 			const bool down_pressed = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, ImGuiInputFlags_Repeat, ImGuiKeyOwner_NoOwner) ||
-									  ImGui::IsKeyPressed(ImGuiKey_DownArrow, ImGuiInputFlags_Repeat, ImGuiKeyOwner_NoOwner);
+			                          ImGui::IsKeyPressed(ImGuiKey_DownArrow, ImGuiInputFlags_Repeat, ImGuiKeyOwner_NoOwner);
 
 			if (up_pressed || down_pressed)
 			{
 				const ImGuiID current_focus_id = ImGui::GetFocusID();
-				ImGuiWindow* window = ImGui::GetCurrentWindow();
+				ImGuiWindow* const window = ImGui::GetCurrentWindow();
 				ImGuiID first_id = 0;
 				ImGuiID last_id = 0;
 
 				switch (s_current_pause_submenu)
 				{
 					case PauseSubMenu::None:
+					{
 						first_id = ImGui::GetID(FSUI_ICONSTR(ICON_FA_PLAY, "Resume Game"));
 						last_id = ImGui::GetID(FSUI_ICONSTR(ICON_FA_POWER_OFF, "Close Game"));
 						break;
+					}
 					case PauseSubMenu::Exit:
+					{
 						first_id = ImGui::GetID(FSUI_ICONSTR(ICON_PF_BACKWARD, "Back To Pause Menu"));
 						last_id = ImGui::GetID(FSUI_ICONSTR(ICON_FA_POWER_OFF, "Exit Without Saving"));
 						break;
+					}
 					case PauseSubMenu::Achievements:
+					{
 						first_id = ImGui::GetID(FSUI_ICONSTR(ICON_PF_BACKWARD, "Back To Pause Menu"));
 						last_id = ImGui::GetID(FSUI_ICONSTR(ICON_FA_STOPWATCH, "Leaderboards"));
 						break;
+					}
 				}
 
 				if (first_id != 0 && last_id != 0)
 				{
 					if (up_pressed && current_focus_id == first_id)
+					{
 						ImGui::SetFocusID(last_id, window);
+					}
 					else if (down_pressed && current_focus_id == last_id)
+					{
 						ImGui::SetFocusID(first_id, window);
+					}
 				}
 			}
 		}
@@ -1746,10 +2094,14 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 				const bool can_save_state = s_current_disc_crc != 0;
 
 				if (just_focused)
+				{
 					ImGui::SetFocusID(ImGui::GetID(FSUI_ICONSTR(ICON_FA_PLAY, "Resume Game")), ImGui::GetCurrentWindow());
+				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_PLAY, "Resume Game"), false) || WantsToCloseMenu())
+				{
 					ClosePauseMenu();
+				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_FORWARD_FAST, "Toggle Frame Limit"), false))
 				{
@@ -1760,13 +2112,17 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_ARROW_ROTATE_LEFT, "Load State"), false, can_load_state))
 				{
 					if (OpenSaveStateSelector(true))
+					{
 						s_current_main_window = MainWindowType::None;
+					}
 				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_DOWNLOAD, "Save State"), false, can_save_state))
 				{
 					if (OpenSaveStateSelector(false))
+					{
 						s_current_main_window = MainWindowType::None;
+					}
 				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_WRENCH, "Game Properties"), false, can_save_state))
@@ -1778,9 +2134,13 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 				{
 					// skip second menu and go straight to cheevos if there's no lbs
 					if (!Achievements::HasLeaderboards())
+					{
 						OpenAchievementsWindow();
+					}
 					else
+					{
 						OpenPauseSubMenu(PauseSubMenu::Achievements);
+					}
 				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_CAMERA, "Save Screenshot"), false))
@@ -1814,18 +2174,24 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_SLIDERS, "Settings"), false))
+				{
 					SwitchToSettings();
+				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_POWER_OFF, "Close Game"), false))
 				{
 					// skip submenu when we can't save anyway
 					if (!can_save_state)
+					{
 						RequestShutdown(false);
+					}
 					else
+					{
 						OpenPauseSubMenu(PauseSubMenu::Exit);
+					}
 				}
+				break;
 			}
-			break;
 
 			case PauseSubMenu::Exit:
 			{
@@ -1835,7 +2201,9 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_PF_BACKWARD, "Back To Pause Menu"), false) || WantsToCloseMenu())
+				{
 					OpenPauseSubMenu(PauseSubMenu::None);
+				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_ARROWS_SPIN, "Reset System"), false))
 				{
@@ -1843,28 +2211,40 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_FLOPPY_DISK, "Exit And Save State"), false))
+				{
 					RequestShutdown(true);
+				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_POWER_OFF, "Exit Without Saving"), false))
+				{
 					RequestShutdown(false);
+				}
+				break;
 			}
-			break;
 
 			case PauseSubMenu::Achievements:
 			{
 				if (just_focused)
+				{
 					ImGui::SetFocusID(ImGui::GetID(FSUI_ICONSTR(ICON_PF_BACKWARD, "Back To Pause Menu")), ImGui::GetCurrentWindow());
+				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_PF_BACKWARD, "Back To Pause Menu"), false) || WantsToCloseMenu())
+				{
 					OpenPauseSubMenu(PauseSubMenu::None);
+				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_TROPHY, "Achievements"), false))
+				{
 					OpenAchievementsWindow();
+				}
 
 				if (ActiveButton(FSUI_ICONSTR(ICON_FA_STOPWATCH, "Leaderboards"), false))
+				{
 					OpenLeaderboardsWindow();
+				}
+				break;
 			}
-			break;
 		}
 
 		EndMenuButtons();
@@ -1874,13 +2254,15 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 
 	// Primed achievements must come first, because we don't want the pause screen to be behind them.
 	if (Achievements::HasAchievementsOrLeaderboards())
+	{
 		Achievements::DrawPauseMenuOverlays();
+	}
 
 	if (IsGamepadInputSource())
 	{
 		const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
-		const auto glyphs = GetGamepadGlyphs();
-		SetFullscreenFooterText(std::array{
+		const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 3>{
 			std::make_pair(glyphs.dpad_ud, FSUI_VSTR("Change Selection")),
 			std::make_pair(glyphs.confirm(circleOK), FSUI_VSTR("Select")),
 			std::make_pair(glyphs.cancel(circleOK), FSUI_VSTR("Return To Game")),
@@ -1888,7 +2270,7 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 	}
 	else
 	{
-		SetFullscreenFooterText(std::array{
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 3>{
 			std::make_pair(ICON_PF_ARROW_UP ICON_PF_ARROW_DOWN, FSUI_VSTR("Change Selection")),
 			std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Select")),
 			std::make_pair(ICON_PF_ESC, FSUI_VSTR("Return To Game")),
@@ -1896,47 +2278,50 @@ void FullscreenUI::DrawPauseMenu(MainWindowType type)
 	}
 }
 
-void FullscreenUI::InitializePlaceholderSaveStateListEntry(SaveStateListEntry* li, s32 slot)
+void FullscreenUI::InitializePlaceholderSaveStateListEntry(SaveStateListEntry& li, const s32 slot)
 {
-	li->title = fmt::format("{}##game_slot_{}", TinyString::from_format(FSUI_FSTR("Save Slot {0}"), slot), slot);
-	li->summary = FSUI_STR("No save present in this slot.");
-	li->path = {};
-	li->timestamp = 0;
-	li->slot = slot;
-	li->preview_texture = {};
+	li.title = fmt::format("{}##game_slot_{}", TinyString::from_format(FSUI_FSTR("Save Slot {0}"), slot), slot);
+	li.summary = FSUI_STR("No save present in this slot.");
+	li.path = {};
+	li.timestamp = 0;
+	li.slot = slot;
+	li.preview_texture = {};
 }
 
-bool FullscreenUI::InitializeSaveStateListEntry(
-	SaveStateListEntry* li, const std::string& title, const std::string& serial, u32 crc, s32 slot, bool backup)
+bool FullscreenUI::InitializeSaveStateListEntry(SaveStateListEntry& li, const SaveStateListRequest& request)
 {
-	std::string filename(VMManager::GetSaveStateFileName(serial.c_str(), crc, slot, backup));
+	std::string filename(VMManager::GetSaveStateFileName(request.serial.c_str(), request.crc, request.slot, request.backup));
 	FILESYSTEM_STAT_DATA sd;
 	if (filename.empty() || !FileSystem::StatFile(filename.c_str(), &sd))
 	{
-		InitializePlaceholderSaveStateListEntry(li, slot);
+		InitializePlaceholderSaveStateListEntry(li, request.slot);
 		return false;
 	}
 
-	li->title = fmt::format("{}##game_slot_{}", TinyString::from_format(FSUI_FSTR("{0} Slot {1}"), backup ? "Backup Save" : "Save", slot), slot);
-	li->summary = fmt::format(FSUI_FSTR("Saved {}"), TimeToPrintableString(sd.ModificationTime));
-	li->slot = slot;
-	li->timestamp = sd.ModificationTime;
-	li->path = std::move(filename);
+	li.title = fmt::format("{}##game_slot_{}", TinyString::from_format(FSUI_FSTR("{0} Slot {1}"), request.backup ? "Backup Save" : "Save", request.slot), request.slot);
+	li.summary = fmt::format(FSUI_FSTR("Saved {}"), TimeToPrintableString(sd.ModificationTime));
+	li.slot = request.slot;
+	li.timestamp = sd.ModificationTime;
+	li.path = std::move(filename);
 
-	li->preview_texture.reset();
+	li.preview_texture.reset();
 
-	u32 screenshot_width, screenshot_height;
-	std::vector<u32> screenshot_pixels;
-	if (SaveState_ReadScreenshot(li->path, &screenshot_width, &screenshot_height, &screenshot_pixels))
+	const std::optional<SaveStateScreenshotData> screenshot = SaveState_ReadScreenshot(li.path);
+	if (screenshot.has_value())
 	{
-		li->preview_texture =
+		const int screenshot_width = static_cast<int>(screenshot->width);
+		const int screenshot_height = static_cast<int>(screenshot->height);
+		const int screenshot_pitch = static_cast<int>(sizeof(u32) * static_cast<size_t>(screenshot->width));
+		li.preview_texture =
 			std::unique_ptr<GSTexture>(g_gs_device->CreateTexture(screenshot_width, screenshot_height, 1, GSTexture::Format::Color));
-		if (!li->preview_texture || !li->preview_texture->Update(GSVector4i(0, 0, screenshot_width, screenshot_height),
-										screenshot_pixels.data(), sizeof(u32) * screenshot_width))
+		if (!li.preview_texture || !li.preview_texture->Update(GSVector4i(0, 0, screenshot_width, screenshot_height),
+									   screenshot->pixels.data(), screenshot_pitch))
 		{
 			Console.Error("Failed to upload save state image to GPU");
-			if (li->preview_texture)
-				g_gs_device->Recycle(li->preview_texture.release());
+			if (li.preview_texture)
+			{
+				g_gs_device->Recycle(li.preview_texture.release());
+			}
 		}
 	}
 
@@ -1948,26 +2333,34 @@ void FullscreenUI::ClearSaveStateEntryList()
 	for (SaveStateListEntry& entry : s_save_state_selector_slots)
 	{
 		if (entry.preview_texture)
+		{
 			s_cleanup_textures.push_back(std::move(entry.preview_texture));
+		}
 	}
 	s_save_state_selector_slots.clear();
 }
 
-u32 FullscreenUI::PopulateSaveStateListEntries(const std::string& title, const std::string& serial, u32 crc)
+u32 FullscreenUI::PopulateSaveStateListEntries(const std::string& serial, const u32 crc)
 {
 	ClearSaveStateEntryList();
 
 	for (s32 i = 1; i <= VMManager::NUM_SAVE_STATE_SLOTS; i++)
 	{
 		SaveStateListEntry li;
-		if (InitializeSaveStateListEntry(&li, title, serial, crc, i) || !s_save_state_selector_loading)
+		const SaveStateListRequest request{.serial = serial, .crc = crc, .slot = i};
+		if (InitializeSaveStateListEntry(li, request) || !s_save_state_selector_loading)
+		{
 			s_save_state_selector_slots.push_back(std::move(li));
+		}
 
 		if (s_save_state_selector_loading)
 		{
 			SaveStateListEntry bli;
-			if (InitializeSaveStateListEntry(&bli, title, serial, crc, i, true))
+			const SaveStateListRequest backup_request{.serial = serial, .crc = crc, .slot = i, .backup = true};
+			if (InitializeSaveStateListEntry(bli, backup_request))
+			{
 				s_save_state_selector_slots.push_back(std::move(bli));
+			}
 		}
 	}
 
@@ -1976,12 +2369,12 @@ u32 FullscreenUI::PopulateSaveStateListEntries(const std::string& title, const s
 
 bool FullscreenUI::OpenLoadStateSelectorForGame(const std::string& game_path)
 {
-	auto lock = GameList::GetLock();
-	const GameList::Entry* entry = GameList::GetEntryForPath(game_path.c_str());
+	const std::unique_lock<std::recursive_mutex> lock = GameList::GetLock();
+	const GameList::Entry* const entry = GameList::GetEntryForPath(game_path.c_str());
 	if (entry)
 	{
 		s_save_state_selector_loading = true;
-		if (PopulateSaveStateListEntries(entry->title.c_str(), entry->serial.c_str(), entry->crc) > 0)
+		if (PopulateSaveStateListEntries(entry->serial.c_str(), entry->crc) > 0)
 		{
 			s_save_state_selector_open = true;
 			s_save_state_selector_resuming = false;
@@ -1994,12 +2387,12 @@ bool FullscreenUI::OpenLoadStateSelectorForGame(const std::string& game_path)
 	return false;
 }
 
-bool FullscreenUI::OpenSaveStateSelector(bool is_loading)
+bool FullscreenUI::OpenSaveStateSelector(const bool is_loading)
 {
 	s_save_state_selector_game_path = {};
 	s_save_state_selector_loading = is_loading;
 	s_save_state_selector_resuming = false;
-	if (PopulateSaveStateListEntries(s_current_game_title.c_str(), s_current_disc_serial.c_str(), s_current_disc_crc) > 0)
+	if (PopulateSaveStateListEntries(s_current_disc_serial.c_str(), s_current_disc_crc) > 0)
 	{
 		s_save_state_selector_open = true;
 		return true;
@@ -2019,9 +2412,9 @@ void FullscreenUI::CloseSaveStateSelector()
 	s_save_state_selector_game_path = {};
 }
 
-void FullscreenUI::DrawSaveStateSelector(bool is_loading)
+void FullscreenUI::DrawSaveStateSelector(const bool is_loading)
 {
-	ImGuiIO& io = ImGui::GetIO();
+	const ImGuiIO& io = ImGui::GetIO();
 
 	ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
 	ImGui::SetNextWindowSize(io.DisplaySize - LayoutScale(0.0f, LAYOUT_FOOTER_HEIGHT));
@@ -2032,17 +2425,21 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 	ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
 	ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
 
-	const char* window_title = is_loading ? FSUI_CSTR("Load State") : FSUI_CSTR("Save State");
+	const char* const window_title = is_loading ? FSUI_CSTR("Load State") : FSUI_CSTR("Save State");
 	ImGui::OpenPopup(window_title);
 
 	bool is_open = true;
-	const bool valid = ImGui::BeginPopupModal(window_title, &is_open,
-		ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar |
-			ImGuiWindowFlags_NoBackground);
+	constexpr ImGuiWindowFlags popup_flags = static_cast<ImGuiWindowFlags>(
+		static_cast<u32>(ImGuiWindowFlags_NoCollapse) | static_cast<u32>(ImGuiWindowFlags_NoResize) |
+		static_cast<u32>(ImGuiWindowFlags_NoMove) | static_cast<u32>(ImGuiWindowFlags_NoTitleBar) |
+		static_cast<u32>(ImGuiWindowFlags_NoBackground));
+	const bool valid = ImGui::BeginPopupModal(window_title, &is_open, popup_flags);
 	if (!valid || !is_open)
 	{
 		if (valid)
+		{
 			ImGui::EndPopup();
+		}
 
 		ImGui::PopStyleVar(5);
 		if (!is_open)
@@ -2095,7 +2492,7 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 		const float image_height = image_width / 1.33f;
 		const ImVec2 image_size(image_width, image_height);
 		const float item_height = (style.FramePadding.y * 2.0f) + image_height + title_spacing + g_large_font.second + summary_spacing +
-								  g_medium_font.second;
+		                          g_medium_font.second;
 		const ImVec2 item_size(item_width, item_height);
 		const u32 grid_count_x = std::floor(ImGui::GetWindowWidth() / item_width_with_spacing);
 		const float start_x =
@@ -2105,7 +2502,9 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 		for (u32 i = 0; i < s_save_state_selector_slots.size();)
 		{
 			if (i == 0)
+			{
 				ResetFocusHere();
+			}
 
 			if (static_cast<s32>(i) == s_save_state_selector_submenu_index)
 			{
@@ -2132,12 +2531,14 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 				ImGui::OpenPopup(entry.title.c_str());
 
 				// don't let the back button flow through to the main window
-				bool submenu_open = !WantsToCloseMenu();
+				const bool submenu_open = !WantsToCloseMenu();
 				close_handled ^= submenu_open;
 
 				bool closed = false;
-				if (ImGui::BeginPopupModal(
-						entry.title.c_str(), &is_open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+				constexpr ImGuiWindowFlags popup_flags = static_cast<ImGuiWindowFlags>(
+					static_cast<u32>(ImGuiWindowFlags_NoCollapse) | static_cast<u32>(ImGuiWindowFlags_NoResize) |
+					static_cast<u32>(ImGuiWindowFlags_NoMove));
+				if (ImGui::BeginPopupModal(entry.title.c_str(), &is_open, popup_flags))
 				{
 					ImGui::PushStyleColor(ImGuiCol_Text, UIBackgroundTextColor);
 
@@ -2148,9 +2549,13 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 							false, is_loading ? !Achievements::IsHardcoreModeActive() : true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY))
 					{
 						if (is_loading)
+						{
 							DoLoadState(std::move(entry.path), entry.slot, false);
+						}
 						else
+						{
 							DoSaveState(entry.slot);
+						}
 
 						CloseSaveStateSelector();
 						ReturnToMainWindow();
@@ -2168,9 +2573,13 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 						{
 							ShowToast(ICON_FA_TRASH, fmt::format(FSUI_FSTR("{} deleted."), ImGuiFullscreen::RemoveHash(entry.title)));
 							if (s_save_state_selector_loading)
+							{
 								s_save_state_selector_slots.erase(s_save_state_selector_slots.begin() + i);
+							}
 							else
-								InitializePlaceholderSaveStateListEntry(&entry, entry.slot);
+							{
+								InitializePlaceholderSaveStateListEntry(entry, entry.slot);
+							}
 
 							// Close if this was the last state.
 							if (s_save_state_selector_slots.empty())
@@ -2205,7 +2614,9 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 				{
 					s_save_state_selector_submenu_index = -1;
 					if (!closed)
+					{
 						QueueResetFocus(FocusResetType::WindowChanged);
+					}
 				}
 
 				ImGui::PopStyleColor(4);
@@ -2214,10 +2625,12 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 				ImGuiFullscreen::PopResetLayout();
 
 				if (closed || i >= s_save_state_selector_slots.size())
+				{
 					break;
+				}
 			}
 
-			ImGuiWindow* window = ImGui::GetCurrentWindow();
+			ImGuiWindow* const window = ImGui::GetCurrentWindow();
 			if (window->SkipItems)
 			{
 				i++;
@@ -2244,12 +2657,12 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 			{
 				bool held;
 				bool hovered;
-				bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, 0);
+				const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, 0);
 				if (hovered)
 				{
 					const ImU32 col = ImGui::GetColorU32(held ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered, 0.7f);
 
-					const float t = std::min<float>(std::abs(std::sin(ImGui::GetTime() * 0.75) * 1.1), 1.0f);
+					const float t = std::min<float>(static_cast<float>(std::abs(std::sin(ImGui::GetTime() * 0.75) * 1.1)), 1.0f);
 					ImGui::PushStyleColor(ImGuiCol_Border, ImGui::GetColorU32(ImGuiCol_Border, t));
 
 					ImGuiFullscreen::DrawMenuButtonFrame(bb.Min, bb.Max, col, true, 0.0f);
@@ -2265,7 +2678,7 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 					ImVec2(static_cast<float>(screenshot->GetWidth()), static_cast<float>(screenshot->GetHeight()))));
 
 				ImGui::GetWindowDrawList()->AddImage(reinterpret_cast<ImTextureID>(screenshot->GetNativeHandle()),
-					image_rect.Min, image_rect.Max, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32(255, 255, 255, 255));
+					image_rect.Min, image_rect.Max, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), opaque_white);
 
 				const ImVec2 title_pos(bb.Min.x, bb.Min.y + image_height + title_spacing);
 				const ImRect title_bb(title_pos, ImVec2(bb.Max.x, title_pos.y + g_large_font.second));
@@ -2287,9 +2700,13 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 				if (pressed)
 				{
 					if (is_loading)
+					{
 						DoLoadState(entry.path, entry.slot, false);
+					}
 					else
+					{
 						DoSaveState(entry.slot);
+					}
 
 					CloseSaveStateSelector();
 					ReturnToMainWindow();
@@ -2326,8 +2743,8 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 		{
 			const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
 			const bool swapNorthWest = ImGuiManager::IsGamepadNorthWestSwapped();
-			const auto glyphs = GetGamepadGlyphs();
-			SetFullscreenFooterText(std::array{
+			const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
+			SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 4>{
 				std::make_pair(glyphs.dpad, FSUI_VSTR("Select State")),
 				std::make_pair(swapNorthWest ? glyphs.north : glyphs.west, FSUI_VSTR("Options")),
 				std::make_pair(glyphs.confirm(circleOK), FSUI_VSTR("Load/Save State")),
@@ -2336,7 +2753,7 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 		}
 		else
 		{
-			SetFullscreenFooterText(std::array{
+			SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 4>{
 				std::make_pair(ICON_PF_ARROW_UP ICON_PF_ARROW_DOWN ICON_PF_ARROW_LEFT ICON_PF_ARROW_RIGHT, FSUI_VSTR("Select State")),
 				std::make_pair(ICON_PF_F1, FSUI_VSTR("Options")),
 				std::make_pair(ICON_PF_ENTER, FSUI_VSTR("Load/Save State")),
@@ -2346,11 +2763,15 @@ void FullscreenUI::DrawSaveStateSelector(bool is_loading)
 	}
 }
 
-bool FullscreenUI::OpenLoadStateSelectorForGameResume(const GameList::Entry* entry)
+bool FullscreenUI::OpenLoadStateSelectorForGameResume(const GameList::Entry* const entry)
 {
 	SaveStateListEntry slentry;
-	if (!InitializeSaveStateListEntry(&slentry, entry->title, entry->serial, entry->crc, -1))
+	constexpr s32 resume_slot = -1;
+	const SaveStateListRequest request{.serial = entry->serial, .crc = entry->crc, .slot = resume_slot};
+	if (!InitializeSaveStateListEntry(slentry, request))
+	{
 		return false;
+	}
 
 	CloseSaveStateSelector();
 	s_save_state_selector_slots.push_back(std::move(slentry));
@@ -2372,13 +2793,16 @@ void FullscreenUI::DrawResumeStateSelector()
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
 
 	bool is_open = true;
-	if (ImGui::BeginPopupModal(FSUI_CSTR("Load Resume State"), &is_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar))
+	constexpr ImGuiWindowFlags popup_flags = static_cast<ImGuiWindowFlags>(
+		static_cast<u32>(ImGuiWindowFlags_NoTitleBar) | static_cast<u32>(ImGuiWindowFlags_NoResize) |
+		static_cast<u32>(ImGuiWindowFlags_NoScrollbar));
+	if (ImGui::BeginPopupModal(FSUI_CSTR("Load Resume State"), &is_open, popup_flags))
 	{
 		const SaveStateListEntry& entry = s_save_state_selector_slots.front();
 		ImGui::TextWrapped(FSUI_CSTR("A resume save state created at %s was found.\n\nDo you want to load this save and continue?"),
 			TimeToPrintableString(entry.timestamp).c_str());
 
-		const GSTexture* image = entry.preview_texture ? entry.preview_texture.get() : GetPlaceholderTexture().get();
+		const GSTexture* const image = entry.preview_texture ? entry.preview_texture.get() : GetPlaceholderTexture().get();
 		const float image_height = LayoutScale(250.0f);
 		const float image_width = image_height * (static_cast<float>(image->GetWidth()) / static_cast<float>(image->GetHeight()));
 		const ImVec2 pos(ImGui::GetCursorScreenPos() +
@@ -2444,10 +2868,10 @@ void FullscreenUI::DrawResumeStateSelector()
 	}
 }
 
-void FullscreenUI::DoLoadState(std::string path, std::optional<s32> slot, bool backup)
+void FullscreenUI::DoLoadState(std::string path, const std::optional<s32> slot, const bool backup)
 {
 	std::string boot_path = s_save_state_selector_game_path;
-	Host::RunOnCPUThread([boot_path = std::move(boot_path), path = std::move(path), slot, backup]() {
+	Host::RunOnCPUThread([boot_path = std::move(boot_path), path = std::move(path), slot, backup]() mutable {
 		if (VMManager::HasValidVM())
 		{
 			Error error;
@@ -2458,7 +2882,9 @@ void FullscreenUI::DoLoadState(std::string path, std::optional<s32> slot, bool b
 			}
 
 			if (!boot_path.empty() && VMManager::GetDiscPath() != boot_path)
+			{
 				VMManager::ChangeDisc(CDVD_SourceType::Iso, std::move(boot_path));
+			}
 		}
 		else
 		{
@@ -2470,7 +2896,7 @@ void FullscreenUI::DoLoadState(std::string path, std::optional<s32> slot, bool b
 	});
 }
 
-void FullscreenUI::DoSaveState(s32 slot)
+void FullscreenUI::DoSaveState(const s32 slot)
 {
 	Host::RunOnCPUThread([slot]() {
 		VMManager::SaveStateToSlot(slot, true, [slot](const std::string& error) {
@@ -2507,7 +2933,9 @@ void FullscreenUI::PopulateGameListEntryList()
 	}
 
 	if (!needs_update)
+	{
 		return;
+	}
 	s_game_list_needs_sort = false;
 
 	s_last_sort = sort;
@@ -2526,61 +2954,79 @@ void FullscreenUI::PopulateGameListEntryList()
 	{
 		s_game_list_sorted_entries.erase(
 			std::remove_if(s_game_list_sorted_entries.begin(), s_game_list_sorted_entries.end(),
-				[](const GameList::Entry* entry) { return !entry->is_favorite; }),
+				[](const GameList::Entry* const entry) { return !entry->is_favorite; }),
 			s_game_list_sorted_entries.end());
 	}
 
 	std::sort(s_game_list_sorted_entries.begin(), s_game_list_sorted_entries.end(),
-		[sort, reverse](const GameList::Entry* lhs, const GameList::Entry* rhs) {
+		[sort, reverse](const GameList::Entry* const lhs, const GameList::Entry* const rhs) {
 			if (lhs->is_favorite != rhs->is_favorite)
+			{
 				return lhs->is_favorite;
+			}
 
 			switch (sort)
 			{
 				case 0: // Type
 				{
 					if (lhs->type != rhs->type)
+					{
 						return reverse ? (lhs->type > rhs->type) : (lhs->type < rhs->type);
+					}
+					break;
 				}
-				break;
 
 				case 1: // Serial
 				{
 					if (lhs->serial != rhs->serial)
+					{
 						return reverse ? (lhs->serial > rhs->serial) : (lhs->serial < rhs->serial);
+					}
+					break;
 				}
-				break;
 
 				case 2: // Title
+				{
 					break;
+				}
 
 				case 3: // File Title
 				{
 					const std::string_view lhs_title(Path::GetFileTitle(lhs->path));
 					const std::string_view rhs_title(Path::GetFileTitle(rhs->path));
-					const int res =
-						StringUtil::Strncasecmp(lhs_title.data(), rhs_title.data(), std::min(lhs_title.size(), rhs_title.size()));
+					// The count bounds reads to both path-backed views.
+					// NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
+					const int res = StringUtil::Strncasecmp(lhs_title.data(), rhs_title.data(), std::min(lhs_title.size(), rhs_title.size()));
 					if (res != 0)
+					{
 						return reverse ? (res > 0) : (res < 0);
+					}
+
+					if (lhs_title.size() != rhs_title.size())
+					{
+						return reverse ? (lhs_title.size() > rhs_title.size()) : (lhs_title.size() < rhs_title.size());
+					}
+					break;
 				}
-				break;
 
 				case 4: // CRC
 				{
 					if (lhs->crc != rhs->crc)
+					{
 						return reverse ? (lhs->crc > rhs->crc) : (lhs->crc < rhs->crc);
+					}
+					break;
 				}
-				break;
 
 				case 5: // Time Played
 				{
 					if (lhs->total_played_time != rhs->total_played_time)
 					{
 						return reverse ? (lhs->total_played_time > rhs->total_played_time) :
-										 (lhs->total_played_time < rhs->total_played_time);
+						                 (lhs->total_played_time < rhs->total_played_time);
 					}
+					break;
 				}
-				break;
 
 				case 6: // Last Played (reversed by default)
 				{
@@ -2588,8 +3034,8 @@ void FullscreenUI::PopulateGameListEntryList()
 					{
 						return reverse ? (lhs->last_played_time < rhs->last_played_time) : (lhs->last_played_time > rhs->last_played_time);
 					}
+					break;
 				}
-				break;
 
 				case 7: // Size
 				{
@@ -2597,8 +3043,13 @@ void FullscreenUI::PopulateGameListEntryList()
 					{
 						return reverse ? (lhs->total_size > rhs->total_size) : (lhs->total_size < rhs->total_size);
 					}
+					break;
 				}
-				break;
+
+				default:
+				{
+					break;
+				}
 			}
 
 			// fallback to title when all else is equal
@@ -2609,10 +3060,10 @@ void FullscreenUI::PopulateGameListEntryList()
 
 void FullscreenUI::DrawGameListWindow()
 {
-	auto game_list_lock = GameList::GetLock();
+	const std::unique_lock<std::recursive_mutex> game_list_lock = GameList::GetLock();
 	PopulateGameListEntryList();
 
-	ImGuiIO& io = ImGui::GetIO();
+	const ImGuiIO& io = ImGui::GetIO();
 	const ImVec2 heading_size =
 		ImVec2(io.DisplaySize.x, LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY) +
 									 (LayoutScale(LAYOUT_MENU_BUTTON_Y_PADDING) * 2.0f) + LayoutScale(2.0f));
@@ -2624,19 +3075,42 @@ void FullscreenUI::DrawGameListWindow()
 		static constexpr float ITEM_WIDTH = 25.0f;
 		static constexpr const char* icons[] = {ICON_FA_BORDER_ALL, ICON_FA_LIST};
 		static constexpr const char* titles[] = {FSUI_NSTR("Game Grid"), FSUI_NSTR("Game List")};
+		static_assert(std::size(titles) == static_cast<size_t>(GameListView::Count));
 		static constexpr u32 count = std::size(titles);
+		static constexpr u32 GRID_VIEW_INDEX = 0;
+		static constexpr u32 LIST_VIEW_INDEX = 1;
 
 		BeginNavBar();
 
 		if (NavButton(ICON_PF_BACKWARD, true, true))
+		{
 			SwitchToLanding();
+		}
 
 		NavTitle(Host::TranslateToCString(TR_CONTEXT, titles[static_cast<u32>(s_game_list_view)]));
 		RightAlignNavButtons(count, ITEM_WIDTH, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
 
 		for (u32 i = 0; i < count; i++)
 		{
-			if (NavButton(icons[i], static_cast<GameListView>(i) == s_game_list_view, true, ITEM_WIDTH,
+			bool view_selected = false;
+			switch (s_game_list_view)
+			{
+				case GameListView::Grid:
+				{
+					view_selected = (i == GRID_VIEW_INDEX);
+					break;
+				}
+				case GameListView::List:
+				{
+					view_selected = (i == LIST_VIEW_INDEX);
+					break;
+				}
+				default:
+				{
+					break;
+				}
+			}
+			if (NavButton(icons[i], view_selected, true, ITEM_WIDTH,
 					LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY))
 			{
 				s_game_list_view = static_cast<GameListView>(i);
@@ -2650,7 +3124,19 @@ void FullscreenUI::DrawGameListWindow()
 
 	if (ImGui::IsKeyPressed(ImGuiKey_NavGamepadContextMenu, false) || ImGui::IsKeyPressed(ImGuiKey_F1, false))
 	{
-		s_game_list_view = (s_game_list_view == GameListView::Grid) ? GameListView::List : GameListView::Grid;
+		switch (s_game_list_view)
+		{
+			case GameListView::Grid:
+			{
+				s_game_list_view = GameListView::List;
+				break;
+			}
+			default:
+			{
+				s_game_list_view = GameListView::Grid;
+				break;
+			}
+		}
 	}
 	else if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) || ImGui::IsKeyPressed(ImGuiKey_F2))
 	{
@@ -2670,33 +3156,47 @@ void FullscreenUI::DrawGameListWindow()
 	switch (s_game_list_view)
 	{
 		case GameListView::Grid:
+		{
 			DrawGameGrid(heading_size);
 			break;
+		}
 		case GameListView::List:
+		{
 			DrawGameList(heading_size);
 			break;
+		}
 		default:
+		{
 			break;
+		}
 	}
 
-	if (VMManager::GetState() != VMState::Shutdown)
+	switch (VMManager::GetState())
 	{
-		// Dummy window to prevent interacting with the game list while loading.
-		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-		ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
-		ImGui::SetNextWindowPos(ImVec2(0, 0));
-		ImGui::SetNextWindowBgAlpha(0.25f);
-		ImGui::Begin("##dummy", nullptr, ImGuiWindowFlags_NoDecoration);
-		ImGui::End();
-		ImGui::PopStyleColor();
+		case VMState::Shutdown:
+		{
+			break;
+		}
+		default:
+		{
+			// Dummy window to prevent interacting with the game list while loading.
+			ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+			ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+			ImGui::SetNextWindowPos(ImVec2(0, 0));
+			ImGui::SetNextWindowBgAlpha(0.25f);
+			ImGui::Begin("##dummy", nullptr, ImGuiWindowFlags_NoDecoration);
+			ImGui::End();
+			ImGui::PopStyleColor();
+			break;
+		}
 	}
 
 	if (IsGamepadInputSource())
 	{
 		const bool circleOK = ImGui::GetIO().ConfigNavSwapGamepadButtons;
 		const bool swapNorthWest = ImGuiManager::IsGamepadNorthWestSwapped();
-		const auto glyphs = GetGamepadGlyphs();
-		SetFullscreenFooterText(std::array{
+		const ImGuiFullscreen::GamepadGlyphs glyphs = GetGamepadGlyphs();
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 8>{
 			std::make_pair(glyphs.dpad, FSUI_VSTR("Select Game")),
 			std::make_pair(glyphs.select, FSUI_VSTR("Cover Downloader")),
 			std::make_pair(glyphs.start, FSUI_VSTR("Settings")),
@@ -2709,7 +3209,7 @@ void FullscreenUI::DrawGameListWindow()
 	}
 	else
 	{
-		SetFullscreenFooterText(std::array{
+		SetFullscreenFooterText(std::array<std::pair<const char*, std::string_view>, 8>{
 			std::make_pair(ICON_PF_ARROW_UP ICON_PF_ARROW_DOWN ICON_PF_ARROW_LEFT ICON_PF_ARROW_RIGHT, FSUI_VSTR("Select Game")),
 			std::make_pair(ICON_PF_F1, FSUI_VSTR("Change View")),
 			std::make_pair(ICON_PF_F2, FSUI_VSTR("Settings")),
@@ -2722,14 +3222,16 @@ void FullscreenUI::DrawGameListWindow()
 	}
 }
 
-std::string_view FullscreenUI::TrimString(const std::pair<ImFont*, float>& font, std::string_view str, float available_space)
+std::string_view FullscreenUI::TrimString(const std::pair<ImFont*, float>& font, const std::string_view str, const float available_space)
 {
-	const char* beg = str.data();
-	const char* end = beg + str.size();
-	float full_width = font.first->CalcTextSizeA(font.second, INFINITY, 0, beg, end).x;
+	const char* const beg = str.data();
+	const char* const end = beg + str.size();
+	const float full_width = font.first->CalcTextSizeA(font.second, INFINITY, 0, beg, end).x;
 	if (full_width <= available_space)
+	{
 		return str;
-	float ellipsis_width = ImGui::CalcTextSize(g_ellipsis).x;
+	}
+	const float ellipsis_width = ImGui::CalcTextSize(g_ellipsis).x;
 	const char* trimmed = end;
 	font.first->CalcTextSizeA(font.second, available_space - ellipsis_width, 0, beg, end, &trimmed);
 	return std::string_view(beg, trimmed);
@@ -2747,7 +3249,9 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 	}
 
 	if (!AreAnyDialogsOpen() && WantsToCloseMenu())
+	{
 		SwitchToLanding();
+	}
 
 	const GameList::Entry* selected_entry = nullptr;
 
@@ -2762,19 +3266,25 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 		// TODO: replace with something not heap allocating
 		std::string summary;
 
-		for (const GameList::Entry* entry : s_game_list_sorted_entries)
+		for (const GameList::Entry* const entry : s_game_list_sorted_entries)
 		{
 			ImRect bb;
 			bool visible, hovered;
-			bool pressed = MenuButtonFrame(entry->path.c_str(), true, LAYOUT_MENU_BUTTON_HEIGHT, &visible, &hovered, &bb.Min, &bb.Max);
+			const bool pressed = MenuButtonFrame(entry->path.c_str(), true, LAYOUT_MENU_BUTTON_HEIGHT, &visible, &hovered, &bb.Min, &bb.Max);
 			if (!visible)
+			{
 				continue;
+			}
 
 			summary.clear();
 			if (entry->serial.empty())
+			{
 				fmt::format_to(std::back_inserter(summary), "{} - ", GameList::RegionToString(entry->region, true));
+			}
 			else
+			{
 				fmt::format_to(std::back_inserter(summary), "{} - {} - ", entry->serial, GameList::RegionToString(entry->region, true));
+			}
 
 			const std::string_view filename(Path::GetFileName(entry->path));
 			summary.append(filename);
@@ -2793,7 +3303,9 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 			const float favorite_margin = LayoutScale(8.0f);
 			ImRect visible_title_bb(title_bb);
 			if (is_favorite)
+			{
 				visible_title_bb.Max.x -= favorite_size + (favorite_margin * 2.0f);
+			}
 			ImGui::RenderTextClipped(visible_title_bb.Min, visible_title_bb.Max, title.c_str(), title.c_str() + title.size(), nullptr,
 				ImVec2(0.0f, 0.0f), &visible_title_bb);
 			if (is_favorite)
@@ -2801,9 +3313,9 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 				const ImVec2 star_pos(title_bb.Max.x - favorite_size - favorite_margin,
 					title_bb.Min.y + (GetLineHeight(g_large_font) - favorite_size) * 0.5f);
 				ImGui::GetWindowDrawList()->AddText(g_large_font.first, favorite_size,
-					ImVec2(star_pos.x + LayoutScale(1.0f), star_pos.y + LayoutScale(1.0f)), IM_COL32(0, 0, 0, 200), ICON_PF_STAR);
+					ImVec2(star_pos.x + LayoutScale(1.0f), star_pos.y + LayoutScale(1.0f)), favorite_shadow_color, ICON_PF_STAR);
 				ImGui::GetWindowDrawList()->AddText(g_large_font.first, favorite_size,
-					star_pos, IM_COL32(255, 196, 0, 255), ICON_PF_STAR);
+					star_pos, favorite_star_color, ICON_PF_STAR);
 			}
 			ImGui::PopFont();
 
@@ -2816,10 +3328,14 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 			}
 
 			if (pressed)
+			{
 				HandleGameListActivate(entry);
+			}
 
 			if (hovered)
+			{
 				selected_entry = entry;
+			}
 
 			if (selected_entry &&
 				(ImGui::IsItemClicked(ImGuiMouseButton_Right) || ImGui::Shortcut(ImGuiKey_NavGamepadMenu) ||
@@ -2851,7 +3367,7 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 			LayoutScale(12.0f); // Extra padding
 
 		// Limit cover height to avoid pushing text off the screen
-		const ImGuiWindow* window = ImGui::GetCurrentWindow();
+		const ImGuiWindow* const window = ImGui::GetCurrentWindow();
 		// Based on ImGui code for WorkRect, with scrolling logic removed
 		const float window_height = std::trunc(window->InnerRect.GetHeight() - 2.0f * std::max(window->WindowPadding.y, window->WindowBorderSize));
 
@@ -2862,9 +3378,13 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 		ImGui::SetCursorPos(ImVec2(LayoutScale(128.0f), img_padding_y));
 
 		if (selected_entry)
+		{
 			DrawGameCover(selected_entry, image_size);
+		}
 		else
+		{
 			DrawFallbackCover(image_size);
+		}
 
 		const float work_width = window->WorkRect.GetWidth();
 		const float start_x = LayoutScale(50.0f);
@@ -2882,10 +3402,12 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 			// title
 			ImGui::PushFont(g_large_font.first, g_large_font.second);
 			const std::string_view full_title(selected_entry->GetTitle(s_prefer_english_titles));
-			std::string_view title = TrimString(g_large_font, full_title, work_width);
+			const std::string_view title = TrimString(g_large_font, full_title, work_width);
 			text_width = ImGui::CalcTextSize(title.data(), title.data() + title.length(), false, work_width).x;
 			if (title.length() != full_title.length())
+			{
 				text_width += ImGui::CalcTextSize(g_ellipsis).x;
+			}
 			ImGui::SetCursorPosX((work_width - text_width) / 2.0f);
 			ImGui::TextWrapped(
 				"%.*s%s", static_cast<int>(title.size()), title.data(), (title.length() == full_title.length()) ? "" : g_ellipsis);
@@ -2907,7 +3429,7 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 
 			// region
 			{
-				std::string flag_texture(fmt::format("icons/flags/{}.svg", GameList::RegionToFlagFilename(selected_entry->region)));
+				const std::string flag_texture(fmt::format("icons/flags/{}.svg", GameList::RegionToFlagFilename(selected_entry->region)));
 				ImGui::TextUnformatted(FSUI_CSTR("Region: "));
 				ImGui::SameLine();
 				DrawCachedSvgTextureAsync(flag_texture, LayoutScale(23.0f, 16.0f), SvgScaling::Fit);
@@ -2918,10 +3440,18 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 			// compatibility
 			ImGui::TextUnformatted(FSUI_CSTR("Compatibility: "));
 			ImGui::SameLine();
-			if (selected_entry->compatibility_rating != GameDatabaseSchema::Compatibility::Unknown)
+			switch (selected_entry->compatibility_rating)
 			{
-				DrawSvgTexture(s_game_compatibility_textures[static_cast<u32>(selected_entry->compatibility_rating) - 1].get(), LayoutScale(64.0f, 16.0f));
-				ImGui::SameLine();
+				case GameDatabaseSchema::Compatibility::Unknown:
+				{
+					break;
+				}
+				default:
+				{
+					DrawSvgTexture(s_game_compatibility_textures[static_cast<u32>(selected_entry->compatibility_rating) - 1].get(), LayoutScale(64.0f, 16.0f));
+					ImGui::SameLine();
+					break;
+				}
 			}
 			ImGui::Text(" (%s)", GameList::EntryCompatibilityRatingToString(selected_entry->compatibility_rating, true));
 
@@ -2940,7 +3470,7 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 		else
 		{
 			// title
-			const char* title = FSUI_CSTR("No Game Selected");
+			const char* const title = FSUI_CSTR("No Game Selected");
 			ImGui::PushFont(g_large_font.first, g_large_font.second);
 			text_width = ImGui::CalcTextSize(title, nullptr, false, work_width).x;
 			ImGui::SetCursorPosX((work_width - text_width) / 2.0f);
@@ -2961,7 +3491,7 @@ void FullscreenUI::DrawGameList(const ImVec2& heading_size)
 
 void FullscreenUI::DrawGameGrid(const ImVec2& heading_size)
 {
-	ImGuiIO& io = ImGui::GetIO();
+	const ImGuiIO& io = ImGui::GetIO();
 	if (!BeginFullscreenWindow(
 			ImVec2(0.0f, heading_size.y),
 			ImVec2(io.DisplaySize.x, io.DisplaySize.y - heading_size.y - LayoutScale(LAYOUT_FOOTER_HEIGHT)), "game_grid",
@@ -2972,7 +3502,9 @@ void FullscreenUI::DrawGameGrid(const ImVec2& heading_size)
 	}
 
 	if (!AreAnyDialogsOpen() && WantsToCloseMenu())
+	{
 		SwitchToLanding();
+	}
 
 	ResetFocusHere();
 	BeginMenuButtons();
@@ -2995,11 +3527,13 @@ void FullscreenUI::DrawGameGrid(const ImVec2& heading_size)
 	SmallString draw_title;
 
 	u32 grid_x = 0;
-	for (const GameList::Entry* entry : s_game_list_sorted_entries)
+	for (const GameList::Entry* const entry : s_game_list_sorted_entries)
 	{
-		ImGuiWindow* window = ImGui::GetCurrentWindow();
+		ImGuiWindow* const window = ImGui::GetCurrentWindow();
 		if (window->SkipItems)
+		{
 			continue;
+		}
 
 		if (grid_x == grid_count_x)
 		{
@@ -3020,12 +3554,12 @@ void FullscreenUI::DrawGameGrid(const ImVec2& heading_size)
 		{
 			bool held;
 			bool hovered;
-			bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, 0);
+			const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, 0);
 			if (hovered)
 			{
 				const ImU32 col = ImGui::GetColorU32(held ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered, 0.7f);
 
-				const float t = std::min<float>(std::abs(std::sin(ImGui::GetTime() * 0.75) * 1.1), 1.0f);
+				const float t = std::min<float>(static_cast<float>(std::abs(std::sin(ImGui::GetTime() * 0.75) * 1.1)), 1.0f);
 				ImGui::PushStyleColor(ImGuiCol_Border, ImGui::GetColorU32(ImGuiCol_Border, t));
 
 				ImGuiFullscreen::DrawMenuButtonFrame(bb.Min, bb.Max, col, true, LayoutScale(ImGuiFullscreen::LAYOUT_FRAME_ROUNDING));
@@ -3043,9 +3577,9 @@ void FullscreenUI::DrawGameGrid(const ImVec2& heading_size)
 				const ImVec2 star_pos(bb.Min.x + image_width - star_size - LayoutScale(6.0f), bb.Min.y + LayoutScale(6.0f));
 				ImGui::GetWindowDrawList()->AddText(g_medium_font.first, star_size,
 					ImVec2(star_pos.x + LayoutScale(1.0f), star_pos.y + LayoutScale(1.0f)),
-					IM_COL32(0, 0, 0, 200), ICON_PF_STAR);
+					favorite_shadow_color, ICON_PF_STAR);
 				ImGui::GetWindowDrawList()->AddText(g_medium_font.first, star_size, star_pos,
-					IM_COL32(255, 196, 0, 255), ICON_PF_STAR);
+					favorite_star_color, ICON_PF_STAR);
 			}
 
 			const bool show_titles = Host::GetBaseBoolSettingValue("UI", "FullscreenUIShowGameGridTitles", true);
@@ -3081,14 +3615,16 @@ void FullscreenUI::DrawGameGrid(const ImVec2& heading_size)
 	EndFullscreenWindow();
 }
 
-void FullscreenUI::HandleGameListActivate(const GameList::Entry* entry)
+void FullscreenUI::HandleGameListActivate(const GameList::Entry* const entry)
 {
 	// launch game
 	if (!OpenLoadStateSelectorForGameResume(entry))
+	{
 		DoStartPath(entry->path);
+	}
 }
 
-void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
+void FullscreenUI::HandleGameListOptions(const GameList::Entry* const entry)
 {
 	const bool is_favorite = entry->is_favorite;
 	ImGuiFullscreen::ChoiceDialogOptions options = {
@@ -3103,58 +3639,75 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
 
 	const time_t entry_played_time = GameList::GetCachedPlayedTimeForSerial(entry->serial);
 	if (entry_played_time)
+	{
 		options.emplace_back(FSUI_ICONSTR(ICON_FA_STOPWATCH, "Reset Play Time"), false);
+	}
 	options.emplace_back(FSUI_ICONSTR(ICON_FA_SQUARE_XMARK, "Close Menu"), false);
 
 	const bool has_resume_state = VMManager::HasSaveStateInSlot(entry->serial.c_str(), entry->crc, -1);
 	OpenChoiceDialog(entry->GetTitle(s_prefer_english_titles).c_str(), false, std::move(options),
 		[has_resume_state, entry_path = entry->path, entry_serial = entry->serial, entry_title = entry->title, entry_played_time,
-			is_favorite](s32 index, const std::string& title, bool checked) {
+			is_favorite](const s32 index, const std::string& title, const bool checked) {
 			switch (index)
 			{
 				case 0: // Open Game Properties
+				{
 					SwitchToGameSettings(entry_path);
 					break;
+				}
 				case 1: // Add/Remove from Favorites
+				{
 					GameList::SaveFavoriteForPath(entry_path, !is_favorite);
 					s_game_list_needs_sort = true;
 					break;
+				}
 				case 2: // Resume Game
+				{
 					DoStartPath(entry_path, has_resume_state ? std::optional<s32>(-1) : std::optional<s32>());
 					break;
+				}
 				case 3: // Load State
+				{
 					OpenLoadStateSelectorForGame(entry_path);
 					break;
+				}
 				case 4: // Default Boot
+				{
 					DoStartPath(entry_path);
 					break;
+				}
 				case 5: // Fast Boot
+				{
 					DoStartPath(entry_path, std::nullopt, true);
 					break;
+				}
 				case 6: // Full Boot
+				{
 					DoStartPath(entry_path, std::nullopt, false);
 					break;
+				}
 				case 7:
+				{
+					// Close Menu
+					if (!entry_played_time)
 					{
-						// Close Menu
-						if (!entry_played_time)
-							break;
-
-						// Reset Play Time
-						OpenConfirmMessageDialog(FSUI_ICONSTR(ICON_FA_STOPWATCH, "Confirm Reset"),
-							fmt::format(FSUI_FSTR("Are you sure you want to reset the play time for '{}' ({})?\n\n"
-												  "Your current play time is {}.\n\nThis action cannot be undone."),
-											entry_title.empty() ? FSUI_STR("empty title") : entry_title,
-											entry_serial.empty() ? FSUI_STR("no serial") : entry_serial,
-											GameList::FormatTimespan(entry_played_time, true)),
-							[entry_serial](bool result) {
-								if (result)
-									GameList::ClearPlayedTimeForSerial(entry_serial);
-							}, false);
+						break;
 					}
+
+					// Reset Play Time
+					OpenConfirmMessageDialog(FSUI_ICONSTR(ICON_FA_STOPWATCH, "Confirm Reset"), fmt::format(FSUI_FSTR("Are you sure you want to reset the play time for '{}' ({})?\n\n"
+																													 "Your current play time is {}.\n\nThis action cannot be undone."),
+																								   entry_title.empty() ? FSUI_STR("empty title") : entry_title, entry_serial.empty() ? FSUI_STR("no serial") : entry_serial, GameList::FormatTimespan(entry_played_time, true)),
+						[entry_serial](const bool result) {
+								if (result){
+									GameList::ClearPlayedTimeForSerial(entry_serial);
+} }, false);
 					break;
+				}
 				default: // Close Menu
+				{
 					break;
+				}
 			}
 
 			CloseChoiceDialog();
@@ -3163,7 +3716,7 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
 
 void FullscreenUI::DrawGameListSettingsWindow()
 {
-	ImGuiIO& io = ImGui::GetIO();
+	const ImGuiIO& io = ImGui::GetIO();
 	const ImVec2 heading_size =
 		ImVec2(io.DisplaySize.x, LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY) +
 									 (LayoutScale(LAYOUT_MENU_BUTTON_Y_PADDING) * 2.0f) + LayoutScale(2.0f));
@@ -3203,8 +3756,8 @@ void FullscreenUI::DrawGameListSettingsWindow()
 		QueueResetFocus(FocusResetType::WindowChanged);
 	}
 
-	auto lock = Host::GetSettingsLock();
-	SettingsInterface* bsi = GetEditingSettingsInterface(false);
+	const std::unique_lock<std::mutex> lock = Host::GetSettingsLock();
+	SettingsInterface* const bsi = GetEditingSettingsInterface(false);
 
 	BeginMenuButtons();
 
@@ -3214,8 +3767,8 @@ void FullscreenUI::DrawGameListSettingsWindow()
 		OpenFileSelector(FSUI_ICONSTR(ICON_FA_FOLDER_PLUS, "Add Search Directory"), true, [](const std::string& dir) {
 			if (!dir.empty())
 			{
-				auto lock = Host::GetSettingsLock();
-				SettingsInterface* bsi = Host::Internal::GetBaseSettingsLayer();
+				const std::unique_lock<std::mutex> lock = Host::GetSettingsLock();
+				SettingsInterface* const bsi = Host::Internal::GetBaseSettingsLayer();
 
 				bsi->AddToStringList("GameList", "RecursivePaths", dir.c_str());
 				bsi->RemoveFromStringList("GameList", "Paths", dir.c_str());
@@ -3228,7 +3781,7 @@ void FullscreenUI::DrawGameListSettingsWindow()
 		});
 	}
 
-	for (const auto& it : s_game_list_directories_cache)
+	for (const std::pair<std::string, bool>& it : s_game_list_directories_cache)
 	{
 		if (MenuButton(it.first.c_str(), it.second ? FSUI_CSTR("Scanning Subdirectories") : FSUI_CSTR("Not Scanning Subdirectories")))
 		{
@@ -3242,9 +3795,11 @@ void FullscreenUI::DrawGameListSettingsWindow()
 			};
 
 			OpenChoiceDialog(SmallString::from_format(ICON_FA_FOLDER " {}", it.first).c_str(), false, std::move(options),
-				[dir = it.first, recursive = it.second](s32 index, const std::string& title, bool checked) {
+				[dir = it.first, recursive = it.second](const s32 index, const std::string& title, const bool checked) {
 					if (index < 0)
+					{
 						return;
+					}
 
 					if (index == 0)
 					{
@@ -3255,8 +3810,8 @@ void FullscreenUI::DrawGameListSettingsWindow()
 					{
 						// Toggle Subdirectory Scanning.
 						{
-							auto lock = Host::GetSettingsLock();
-							SettingsInterface* bsi = Host::Internal::GetBaseSettingsLayer();
+							const std::unique_lock<std::mutex> lock = Host::GetSettingsLock();
+							SettingsInterface* const bsi = Host::Internal::GetBaseSettingsLayer();
 							if (!recursive)
 							{
 								bsi->RemoveFromStringList("GameList", "Paths", dir.c_str());
@@ -3277,8 +3832,8 @@ void FullscreenUI::DrawGameListSettingsWindow()
 					else if (index == 2)
 					{
 						// Remove From List.
-						auto lock = Host::GetSettingsLock();
-						SettingsInterface* bsi = Host::Internal::GetBaseSettingsLayer();
+						const std::unique_lock<std::mutex> lock = Host::GetSettingsLock();
+						SettingsInterface* const bsi = Host::Internal::GetBaseSettingsLayer();
 						bsi->RemoveFromStringList("GameList", "Paths", dir.c_str());
 						bsi->RemoveFromStringList("GameList", "RecursivePaths", dir.c_str());
 						SetSettingsChanged(bsi);
@@ -3348,18 +3903,37 @@ void FullscreenUI::SwitchToGameList()
 {
 	s_current_main_window = MainWindowType::GameList;
 	s_game_list_needs_sort = true;
-	s_game_list_view = static_cast<GameListView>(Host::GetBaseIntSettingValue("UI", "DefaultFullscreenUIGameView", 0));
+	const int default_view = Host::GetBaseIntSettingValue("UI", "DefaultFullscreenUIGameView", 0);
+	switch (default_view)
 	{
-		auto lock = Host::GetSettingsLock();
+		case 0:
+		{
+			s_game_list_view = GameListView::Grid;
+			break;
+		}
+		case 1:
+		{
+			s_game_list_view = GameListView::List;
+			break;
+		}
+		default:
+		{
+			Console.Warning("Invalid UI/DefaultFullscreenUIGameView value %d; using game grid. Set it to 0 (grid) or 1 (list).", default_view);
+			s_game_list_view = GameListView::Grid;
+			break;
+		}
+	}
+	{
+		const std::unique_lock<std::mutex> lock = Host::GetSettingsLock();
 		PopulateGameListDirectoryCache(Host::Internal::GetBaseSettingsLayer());
 	}
 	QueueResetFocus(FocusResetType::WindowChanged);
 }
 
-GSTexture* FullscreenUI::GetGameListCover(const GameList::Entry* entry)
+GSTexture* FullscreenUI::GetGameListCover(const GameList::Entry* const entry)
 {
 	// lookup and grab cover image
-	auto cover_it = s_cover_image_map.find(entry->path);
+	std::unordered_map<std::string, std::string>::iterator cover_it = s_cover_image_map.find(entry->path);
 	if (cover_it == s_cover_image_map.end())
 	{
 		std::string cover_path(GameList::GetCoverImagePathForEntry(entry));
@@ -3369,24 +3943,28 @@ GSTexture* FullscreenUI::GetGameListCover(const GameList::Entry* entry)
 	return (!cover_it->second.empty()) ? GetCachedTextureAsync(cover_it->second.c_str()) : nullptr;
 }
 
-GSTexture* FullscreenUI::GetTextureForGameListEntryType(GameList::EntryType type, const ImVec2& size, SvgScaling mode)
+GSTexture* FullscreenUI::GetTextureForGameListEntryType(const GameList::EntryType type, const ImVec2& size, const SvgScaling mode)
 {
 	switch (type)
 	{
 		case GameList::EntryType::ELF:
+		{
 			return GetCachedSvgTexture("fullscreenui/applications-system.svg", size, mode);
+		}
 
 		case GameList::EntryType::PS1Disc:
 		case GameList::EntryType::PS2Disc:
 		default:
+		{
 			return GetCachedSvgTexture("fullscreenui/media-cdrom.svg", size, mode);
+		}
 	}
 }
 
-void FullscreenUI::DrawGameCover(const GameList::Entry* entry, const ImVec2& size)
+void FullscreenUI::DrawGameCover(const GameList::Entry* const entry, const ImVec2& size)
 {
 	// Used in DrawGameList (selected preview)
-	const GSTexture* cover_texture = GetGameListCover(entry);
+	const GSTexture* const cover_texture = GetGameListCover(entry);
 
 	pxAssert(ImGui::GetCurrentContext()->Style.ImageBorderSize == 0);
 	const ImVec2 origin = ImGui::GetCursorPos();
@@ -3403,7 +3981,7 @@ void FullscreenUI::DrawGameCover(const GameList::Entry* entry, const ImVec2& siz
 	{
 		const float min_size = std::min(size.x, size.y);
 		const ImVec2 image_square(min_size, min_size);
-		GSTexture* const icon_texture = GetTextureForGameListEntryType(entry->type, image_square);
+		const GSTexture* const icon_texture = GetTextureForGameListEntryType(entry->type, image_square);
 
 		const ImRect image_rect(CenterImage(size, image_square));
 
@@ -3415,10 +3993,10 @@ void FullscreenUI::DrawGameCover(const GameList::Entry* entry, const ImVec2& siz
 	ImGui::Dummy(size);
 }
 
-void FullscreenUI::DrawGameCover(const GameList::Entry* entry, ImDrawList* draw_list, const ImVec2& min, const ImVec2& max)
+void FullscreenUI::DrawGameCover(const GameList::Entry* const entry, ImDrawList* const draw_list, const ImVec2& min, const ImVec2& max)
 {
 	// Used in DrawPauseMenu, DrawGameList (list item), DrawGameGrid
-	const GSTexture* cover_texture = GetGameListCover(entry);
+	const GSTexture* const cover_texture = GetGameListCover(entry);
 
 	if (cover_texture)
 	{
@@ -3447,7 +4025,7 @@ void FullscreenUI::DrawFallbackCover(const ImVec2& size)
 
 	const float min_size = std::min(size.x, size.y);
 	const ImVec2 image_square(min_size, min_size);
-	GSTexture* const icon_texture = GetTextureForGameListEntryType(GameList::EntryType::PS2Disc, image_square);
+	const GSTexture* const icon_texture = GetTextureForGameListEntryType(GameList::EntryType::PS2Disc, image_square);
 
 	const ImRect image_rect(CenterImage(size, image_square));
 
@@ -3459,7 +4037,7 @@ void FullscreenUI::DrawFallbackCover(const ImVec2& size)
 	ImGui::Dummy(size);
 }
 
-void FullscreenUI::DrawFallbackCover(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max)
+void FullscreenUI::DrawFallbackCover(ImDrawList* const draw_list, const ImVec2& min, const ImVec2& max)
 {
 	const float min_size = std::min(max.x - min.x, max.y - min.y);
 	const ImVec2 image_square(min_size, min_size);
@@ -3478,7 +4056,9 @@ void FullscreenUI::ExitFullscreenAndOpenURL(const std::string_view url)
 {
 	Host::RunOnCPUThread([url = std::string(url)]() {
 		if (Host::IsFullscreen())
+		{
 			Host::SetFullscreen(false);
+		}
 
 		Host::OpenURL(url);
 	});
@@ -3487,9 +4067,13 @@ void FullscreenUI::ExitFullscreenAndOpenURL(const std::string_view url)
 void FullscreenUI::CopyTextToClipboard(std::string title, const std::string_view text)
 {
 	if (Host::CopyTextToClipboard(text))
+	{
 		ShowToast(ICON_FA_CLIPBOARD, std::move(title));
+	}
 	else
+	{
 		ShowToast(ICON_FA_TRIANGLE_EXCLAMATION, FSUI_STR("Failed to copy text to clipboard."));
+	}
 }
 
 void FullscreenUI::OpenAboutWindow()
@@ -3507,7 +4091,9 @@ void FullscreenUI::DrawAboutWindow()
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(ImGuiFullscreen::LAYOUT_WINDOW_ROUNDING));
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(30.0f, 30.0f));
 
-	if (ImGui::BeginPopupModal(FSUI_CSTR("About PCSX2"), &s_about_window_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize))
+	constexpr ImGuiWindowFlags popup_flags = static_cast<ImGuiWindowFlags>(
+		static_cast<u32>(ImGuiWindowFlags_NoTitleBar) | static_cast<u32>(ImGuiWindowFlags_NoResize));
+	if (ImGui::BeginPopupModal(FSUI_CSTR("About PCSX2"), &s_about_window_open, popup_flags))
 	{
 		const ImVec2 image_size = LayoutScale(500.0f, 76.0f);
 		const ImRect image_bb(ImGui::GetCursorScreenPos(), ImGui::GetCursorScreenPos() + ImVec2(ImGui::GetCurrentWindow()->WorkRect.GetWidth(), image_size.y));
@@ -3538,16 +4124,24 @@ void FullscreenUI::DrawAboutWindow()
 		BeginMenuButtons();
 
 		if (ActiveButton(FSUI_ICONSTR(ICON_FA_GLOBE, "Website"), false))
+		{
 			ExitFullscreenAndOpenURL(PCSX2_WEBSITE_URL);
+		}
 
 		if (ActiveButton(FSUI_ICONSTR(ICON_FA_PERSON_BOOTH, "Support Forums"), false))
+		{
 			ExitFullscreenAndOpenURL(PCSX2_FORUMS_URL);
+		}
 
 		if (ActiveButton(FSUI_ICONSTR(ICON_FA_BUG, "GitHub Repository"), false))
+		{
 			ExitFullscreenAndOpenURL(PCSX2_GITHUB_URL);
+		}
 
 		if (ActiveButton(FSUI_ICONSTR(ICON_FA_NEWSPAPER, "License"), false))
+		{
 			ExitFullscreenAndOpenURL(PCSX2_LICENSE_URL);
+		}
 
 		if (ActiveButton(FSUI_ICONSTR(ICON_FA_SQUARE_XMARK, "Close"), false) || WantsToCloseMenu())
 		{
@@ -3573,7 +4167,7 @@ void FullscreenUI::OpenCoverDownloaderWindow()
 	s_cover_downloader_open = true;
 	s_cover_downloader_urls_buffer.fill('\0');
 	{
-		std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+		const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 		s_cover_downloader_use_title_filenames = false;
 		s_cover_downloader_downloading = false;
 		s_cover_downloader_has_error = false;
@@ -3586,7 +4180,7 @@ void FullscreenUI::CloseCoverDownloaderWindow()
 	if (s_cover_downloader_thread)
 	{
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			s_cover_downloader_downloading = false;
 		}
 		if (s_cover_downloader_thread->joinable())
@@ -3599,7 +4193,7 @@ void FullscreenUI::CloseCoverDownloaderWindow()
 	s_cover_downloader_open = false;
 	s_cover_downloader_urls_buffer.fill('\0');
 	{
-		std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+		const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 		s_cover_downloader_use_title_filenames = false;
 		s_cover_downloader_has_error = false;
 	}
@@ -3618,7 +4212,7 @@ void FullscreenUI::CoverDownloaderThreadFunc(const std::vector<std::string>& url
 
 		bool IsCancelled() const override
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			return !s_cover_downloader_downloading;
 		}
 
@@ -3637,26 +4231,26 @@ void FullscreenUI::CoverDownloaderThreadFunc(const std::vector<std::string>& url
 
 		void SetStatusText(const char* text) override
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			s_cover_downloader_status = text;
 		}
 
 		void SetProgressRange(u32 range) override
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			s_cover_downloader_progress_max = range;
 			s_cover_downloader_progress_value = 0;
 		}
 
 		void SetProgressValue(u32 value) override
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			s_cover_downloader_progress_value = value;
 		}
 
 		void IncrementProgressValue() override
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			s_cover_downloader_progress_value++;
 		}
 
@@ -3666,21 +4260,21 @@ void FullscreenUI::CoverDownloaderThreadFunc(const std::vector<std::string>& url
 
 		void DisplayError(const char* message) override
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			s_cover_downloader_status = fmt::format(FSUI_FSTR("Error: {}"), message);
 			s_cover_downloader_has_error = true;
 		}
 
 		void DisplayWarning(const char* message) override
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			s_cover_downloader_status = fmt::format(FSUI_FSTR("Warning: {}"), message);
 			s_cover_downloader_has_error = false;
 		}
 
 		void DisplayInformation(const char* message) override
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			s_cover_downloader_status = message;
 			s_cover_downloader_has_error = false;
 		}
@@ -3708,16 +4302,16 @@ void FullscreenUI::CoverDownloaderThreadFunc(const std::vector<std::string>& url
 	CoverDownloaderProgressCallback callback;
 	bool use_title_filenames;
 	{
-		std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+		const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 		use_title_filenames = s_cover_downloader_use_title_filenames;
 	}
 	GameList::DownloadCovers(urls, !use_title_filenames, &callback);
 
 	{
-		std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+		const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 		if (s_cover_downloader_has_error && !s_cover_downloader_status.empty())
 		{
-			std::string error_message = s_cover_downloader_status;
+			const std::string error_message = s_cover_downloader_status;
 			MTGS::RunOnGSThread([error_message]() {
 				ShowToast(FSUI_STR("Download Failed"), error_message, 5.0f);
 			});
@@ -3733,7 +4327,9 @@ void FullscreenUI::CoverDownloaderThreadFunc(const std::vector<std::string>& url
 void FullscreenUI::DrawCoverDownloaderWindow()
 {
 	if (!s_cover_downloader_open)
+	{
 		return;
+	}
 
 	ImGui::SetNextWindowSize(LayoutScale(700.0f, 0.0f));
 	ImGui::SetNextWindowPos(
@@ -3753,7 +4349,9 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 	ImGui::PushStyleColor(ImGuiCol_PopupBg, UIPopupBackgroundColor);
 
 	bool is_open = !WantsToCloseMenu();
-	const u32 flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar;
+	constexpr ImGuiWindowFlags flags = static_cast<ImGuiWindowFlags>(
+		static_cast<u32>(ImGuiWindowFlags_NoCollapse) | static_cast<u32>(ImGuiWindowFlags_NoResize) |
+		static_cast<u32>(ImGuiWindowFlags_NoMove) | static_cast<u32>(ImGuiWindowFlags_NoScrollbar));
 
 	if (ImGui::BeginPopupModal(FSUI_ICONSTR(ICON_FA_DOWNLOAD, "Cover Downloader"), &is_open, flags))
 	{
@@ -3771,7 +4369,7 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 		// URLs input section
 		bool is_downloading;
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			is_downloading = s_cover_downloader_downloading;
 		}
 
@@ -3792,11 +4390,15 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
 
 			if (is_downloading)
+			{
 				ImGui::BeginDisabled();
+			}
 			ImGui::InputTextMultiline("##urls", s_cover_downloader_urls_buffer.data(), s_cover_downloader_urls_buffer.size(),
 				ImVec2(-1.0f, text_box_height), ImGuiInputTextFlags_AllowTabInput);
 			if (is_downloading)
+			{
 				ImGui::EndDisabled();
+			}
 
 			ImGui::PopStyleColor(5);
 			ImGui::PopStyleVar(3);
@@ -3808,7 +4410,7 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 		{
 			bool use_title;
 			{
-				std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+				const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 				use_title = s_cover_downloader_use_title_filenames;
 			}
 
@@ -3816,23 +4418,27 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 					FSUI_CSTR("Saves covers using the game's title instead of serial number."),
 					&use_title, !is_downloading))
 			{
-				std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+				const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 				s_cover_downloader_use_title_filenames = use_title;
 			}
 		}
 
 		// Progress display
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 
 			if (s_cover_downloader_downloading)
 			{
 				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(10.0f));
 
 				if (!s_cover_downloader_status.empty())
+				{
 					ImGui::TextUnformatted(s_cover_downloader_status.c_str());
+				}
 				else
+				{
 					ImGui::TextUnformatted(FSUI_CSTR("Downloading covers..."));
+				}
 
 				if (s_cover_downloader_progress_max > 0)
 				{
@@ -3843,7 +4449,7 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 				}
 				else
 				{
-					const float fraction = std::fmod(ImGui::GetTime(), 2.0f) * 0.5f;
+					const float fraction = static_cast<float>(std::fmod(ImGui::GetTime(), 2.0f) * 0.5f);
 					ImGui::ProgressBar(fraction, ImVec2(-1.0f, LayoutScale(30.0f)));
 				}
 			}
@@ -3854,7 +4460,7 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 		const bool has_urls = (s_cover_downloader_urls_buffer[0] != '\0');
 		bool start_enabled;
 		{
-			std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+			const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 			start_enabled = !s_cover_downloader_downloading && has_urls;
 		}
 
@@ -3863,11 +4469,13 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 			if (ActiveButton(FSUI_ICONSTR(ICON_FA_STOP, "Stop"), false))
 			{
 				{
-					std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+					const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 					s_cover_downloader_downloading = false;
 				}
 				if (s_cover_downloader_thread && s_cover_downloader_thread->joinable())
+				{
 					s_cover_downloader_thread->join();
+				}
 				s_cover_downloader_thread.reset();
 			}
 		}
@@ -3876,11 +4484,13 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 			if (ActiveButton(FSUI_ICONSTR(ICON_FA_PLAY, "Start"), false, start_enabled))
 			{
 				std::vector<std::string> urls;
-				std::string urls_text(s_cover_downloader_urls_buffer.data());
-				for (const auto& line : StringUtil::SplitString(urls_text, '\n', true))
+				const std::string urls_text(s_cover_downloader_urls_buffer.data());
+				for (const std::string_view& line : StringUtil::SplitString(urls_text, '\n', true))
 				{
 					if (!line.empty())
+					{
 						urls.push_back(std::string(line));
+					}
 				}
 
 				if (s_cover_downloader_thread && s_cover_downloader_thread->joinable())
@@ -3891,7 +4501,7 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 
 				bool should_start_download = false;
 				{
-					std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
+					const std::lock_guard<std::mutex> lock(s_cover_downloader_mutex);
 					if (!s_cover_downloader_downloading)
 					{
 						s_cover_downloader_progress_max = 0;
@@ -3904,7 +4514,9 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 				}
 
 				if (should_start_download)
+				{
 					s_cover_downloader_thread = std::make_unique<std::thread>(CoverDownloaderThreadFunc, urls);
+				}
 			}
 		}
 
@@ -3938,11 +4550,15 @@ void FullscreenUI::DrawCoverDownloaderWindow()
 bool FullscreenUI::OpenAchievementsWindow()
 {
 	if (!VMManager::HasValidVM() || !Achievements::IsActive())
+	{
 		return false;
+	}
 
 	MTGS::RunOnGSThread([]() {
 		if (!ImGuiManager::InitializeFullscreenUI())
+		{
 			return;
+		}
 
 		SwitchToAchievementsWindow();
 	});
@@ -3952,13 +4568,25 @@ bool FullscreenUI::OpenAchievementsWindow()
 
 bool FullscreenUI::IsAchievementsWindowOpen()
 {
-	return (s_current_main_window == MainWindowType::Achievements);
+	switch (s_current_main_window)
+	{
+		case MainWindowType::Achievements:
+		{
+			return true;
+		}
+		default:
+		{
+			return false;
+		}
+	}
 }
 
 void FullscreenUI::SwitchToAchievementsWindow()
 {
 	if (!VMManager::HasValidVM())
+	{
 		return;
+	}
 
 	if (!Achievements::HasAchievements())
 	{
@@ -3967,12 +4595,22 @@ void FullscreenUI::SwitchToAchievementsWindow()
 	}
 
 	if (!Achievements::PrepareAchievementsWindow())
-		return;
-
-	if (s_current_main_window != MainWindowType::PauseMenu)
 	{
-		PauseForMenuOpen(false);
-		ForceKeyNavEnabled();
+		return;
+	}
+
+	switch (s_current_main_window)
+	{
+		case MainWindowType::PauseMenu:
+		{
+			break;
+		}
+		default:
+		{
+			PauseForMenuOpen(false);
+			ForceKeyNavEnabled();
+			break;
+		}
 	}
 
 	s_current_main_window = MainWindowType::Achievements;
@@ -3982,11 +4620,15 @@ void FullscreenUI::SwitchToAchievementsWindow()
 bool FullscreenUI::OpenLeaderboardsWindow()
 {
 	if (!VMManager::HasValidVM() || !Achievements::IsActive())
+	{
 		return false;
+	}
 
 	MTGS::RunOnGSThread([]() {
 		if (!ImGuiManager::InitializeFullscreenUI())
+		{
 			return;
+		}
 
 		SwitchToLeaderboardsWindow();
 	});
@@ -3996,13 +4638,25 @@ bool FullscreenUI::OpenLeaderboardsWindow()
 
 bool FullscreenUI::IsLeaderboardsWindowOpen()
 {
-	return (s_current_main_window == MainWindowType::Leaderboards);
+	switch (s_current_main_window)
+	{
+		case MainWindowType::Leaderboards:
+		{
+			return true;
+		}
+		default:
+		{
+			return false;
+		}
+	}
 }
 
 void FullscreenUI::SwitchToLeaderboardsWindow()
 {
 	if (!VMManager::HasValidVM())
+	{
 		return;
+	}
 
 	if (!Achievements::HasLeaderboards())
 	{
@@ -4011,21 +4665,31 @@ void FullscreenUI::SwitchToLeaderboardsWindow()
 	}
 
 	if (!Achievements::PrepareLeaderboardsWindow())
-		return;
-
-	if (s_current_main_window != MainWindowType::PauseMenu)
 	{
-		PauseForMenuOpen(false);
-		ForceKeyNavEnabled();
+		return;
+	}
+
+	switch (s_current_main_window)
+	{
+		case MainWindowType::PauseMenu:
+		{
+			break;
+		}
+		default:
+		{
+			PauseForMenuOpen(false);
+			ForceKeyNavEnabled();
+			break;
+		}
 	}
 
 	s_current_main_window = MainWindowType::Leaderboards;
 	QueueResetFocus(FocusResetType::WindowChanged);
 }
 
-void FullscreenUI::ReportStateLoadError(const std::string& message, std::optional<s32> slot, bool backup)
+void FullscreenUI::ReportStateLoadError(const std::string& message, const std::optional<s32> slot, const bool backup)
 {
-	MTGS::RunOnGSThread([message, slot, backup]() {
+	MTGS::RunOnGSThread([message = std::string(message), slot, backup]() mutable {
 		const bool prompt_on_error = Host::GetBaseBoolSettingValue("UI", "PromptOnStateLoadSaveFailure", true);
 		if (!prompt_on_error || !ImGuiManager::InitializeFullscreenUI())
 		{
@@ -4037,9 +4701,13 @@ void FullscreenUI::ReportStateLoadError(const std::string& message, std::optiona
 		if (slot.has_value())
 		{
 			if (backup)
+			{
 				title = fmt::format(FSUI_FSTR("Failed to Load State From Backup Slot {}"), *slot);
+			}
 			else
+			{
 				title = fmt::format(FSUI_FSTR("Failed to Load State From Slot {}"), *slot);
+			}
 		}
 		else
 		{
@@ -4047,12 +4715,20 @@ void FullscreenUI::ReportStateLoadError(const std::string& message, std::optiona
 		}
 
 		ImGuiFullscreen::InfoMessageDialogCallback callback;
-		if (VMManager::GetState() == VMState::Running)
+		switch (VMManager::GetState())
 		{
-			Host::RunOnCPUThread([]() { VMManager::SetPaused(true); });
-			callback = []() {
-				Host::RunOnCPUThread([]() { VMManager::SetPaused(false); });
-			};
+			case VMState::Running:
+			{
+				Host::RunOnCPUThread([]() { VMManager::SetPaused(true); });
+				callback = []() {
+					Host::RunOnCPUThread([]() { VMManager::SetPaused(false); });
+				};
+				break;
+			}
+			default:
+			{
+				break;
+			}
 		}
 
 		ImGuiFullscreen::OpenInfoMessageDialog(
@@ -4061,9 +4737,9 @@ void FullscreenUI::ReportStateLoadError(const std::string& message, std::optiona
 	});
 }
 
-void FullscreenUI::ReportStateSaveError(const std::string& message, std::optional<s32> slot)
+void FullscreenUI::ReportStateSaveError(const std::string& message, const std::optional<s32> slot)
 {
-	MTGS::RunOnGSThread([message, slot]() {
+	MTGS::RunOnGSThread([message = std::string(message), slot]() mutable {
 		const bool prompt_on_error = Host::GetBaseBoolSettingValue("UI", "PromptOnStateLoadSaveFailure", true);
 		if (!prompt_on_error || !ImGuiManager::InitializeFullscreenUI())
 		{
@@ -4073,17 +4749,29 @@ void FullscreenUI::ReportStateSaveError(const std::string& message, std::optiona
 
 		std::string title;
 		if (slot.has_value())
+		{
 			title = fmt::format(FSUI_FSTR("Failed to Save State To Slot {}"), *slot);
+		}
 		else
+		{
 			title = FSUI_STR("Failed to Save State");
+		}
 
 		ImGuiFullscreen::InfoMessageDialogCallback callback;
-		if (VMManager::GetState() == VMState::Running)
+		switch (VMManager::GetState())
 		{
-			Host::RunOnCPUThread([]() { VMManager::SetPaused(true); });
-			callback = []() {
-				Host::RunOnCPUThread([]() { VMManager::SetPaused(false); });
-			};
+			case VMState::Running:
+			{
+				Host::RunOnCPUThread([]() { VMManager::SetPaused(true); });
+				callback = []() {
+					Host::RunOnCPUThread([]() { VMManager::SetPaused(false); });
+				};
+				break;
+			}
+			default:
+			{
+				break;
+			}
 		}
 
 		ImGuiFullscreen::OpenInfoMessageDialog(

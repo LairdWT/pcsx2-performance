@@ -18,8 +18,8 @@ extern const std::array<u16*, 0x401> regtable;
 //  SPU2 Memory Indexers
 // --------------------------------------------------------------------------------------
 
-#define spu2Rs16(mmem) (*(s16*)((s8*)spu2regs + ((mmem)&0x1fff)))
-#define spu2Ru16(mmem) (*(u16*)((s8*)spu2regs + ((mmem)&0x1fff)))
+#define spu2Rs16(mmem) (*(s16*)((s8*)spu2regs + ((mmem) & 0x1fff)))
+#define spu2Ru16(mmem) (*(u16*)((s8*)spu2regs + ((mmem) & 0x1fff)))
 
 struct StereoOut32
 {
@@ -71,17 +71,17 @@ extern void spu2M_Write(u32 addr, u16 value);
 MULTI_ISA_DEF(void spu2Mix();)
 extern void spu2Output(StereoOut32 out);
 
-static __forceinline s16 SignExtend16(u16 v)
+static PCSX2_FORCE_INLINE s16 SignExtend16(u16 v)
 {
 	return (s16)v;
 }
 
-static __forceinline s32 clamp_mix(s32 x)
+static PCSX2_FORCE_INLINE s32 clamp_mix(s32 x)
 {
 	return std::clamp(x, -0x8000, 0x7fff);
 }
 
-static __forceinline StereoOut32 clamp_mix(StereoOut32 sample)
+static PCSX2_FORCE_INLINE StereoOut32 clamp_mix(StereoOut32 sample)
 {
 	return StereoOut32(clamp_mix(sample.Left), clamp_mix(sample.Right));
 }
@@ -488,7 +488,8 @@ struct V_Core
 		, DMAPtr(nullptr)
 	{
 	}
-	V_Core(int idx) : Index(idx) {};
+	V_Core(int idx)
+		: Index(idx) {};
 
 	void Init(int index);
 	void UpdateEffectsBufferSize();
@@ -523,7 +524,7 @@ struct V_Core
 		return 0x30 + GetDmaIndex();
 	}
 
-	__forceinline u16 DmaRead()
+	PCSX2_FORCE_INLINE u16 DmaRead()
 	{
 		const u16 ret = static_cast<u16>(spu2M_Read(ActiveTSA));
 		++ActiveTSA;
@@ -532,7 +533,7 @@ struct V_Core
 		return ret;
 	}
 
-	__forceinline void DmaWrite(u16 value)
+	PCSX2_FORCE_INLINE void DmaWrite(u16 value)
 	{
 		spu2M_Write(ActiveTSA, value);
 		++ActiveTSA;
@@ -554,8 +555,7 @@ struct V_Core
 
 MULTI_ISA_DEF(
 	StereoOut32 ReverbUpsample(V_Core& core);
-	s32 ReverbDownsample(V_Core& core, bool right);
-)
+	s32 ReverbDownsample(V_Core & core, bool right);)
 
 extern StereoOut32 (*ReverbUpsample)(V_Core& core);
 extern s32 (*ReverbDownsample)(V_Core& core, bool right);

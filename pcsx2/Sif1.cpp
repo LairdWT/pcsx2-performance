@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
-#define _PC_	// disables MIPS opcode macros.
+#define _PC_ // disables MIPS opcode macros.
 
 #include "R3000A.h"
 #include "Common.h"
@@ -13,7 +13,7 @@ _sif sif1;
 static bool done = false;
 static bool sif1_dma_stall = false;
 
-static __fi void Sif1Init()
+static PCSX2_FORCE_INLINE void Sif1Init()
 {
 	SIF_LOG("SIF1 DMA start...");
 	done = false;
@@ -22,14 +22,14 @@ static __fi void Sif1Init()
 }
 
 // Write from the EE to Fifo.
-static __fi bool WriteEEtoFifo()
+static PCSX2_FORCE_INLINE bool WriteEEtoFifo()
 {
 	// There's some data ready to transfer into the fifo..
 
 	SIF_LOG("Sif 1: Write EE to Fifo");
 	const int writeSize = std::min((s32)sif1ch.qwc, sif1.fifo.sif_free() >> 2);
 
-	tDMA_TAG *ptag;
+	tDMA_TAG* ptag;
 
 	ptag = sif1ch.getAddr(sif1ch.madr, DMAC_SIF1, false);
 	if (ptag == NULL)
@@ -42,14 +42,14 @@ static __fi bool WriteEEtoFifo()
 
 	sif1ch.madr += writeSize << 4;
 	hwDmacSrcTadrInc(sif1ch);
-	sif1.ee.cycles += writeSize;		// fixme : BIAS is factored in above
+	sif1.ee.cycles += writeSize; // fixme : BIAS is factored in above
 	sif1ch.qwc -= writeSize;
 
 	return true;
 }
 
 // Read from the fifo and write to IOP
-static __fi bool WriteFifoToIOP()
+static PCSX2_FORCE_INLINE bool WriteFifoToIOP()
 {
 	// If we're reading something, continue to do so.
 
@@ -61,17 +61,17 @@ static __fi bool WriteFifoToIOP()
 	sif1.fifo.read((u32*)iopPhysMem(hw_dma10.madr), readSize);
 	psxCpu->Clear(hw_dma10.madr, readSize);
 	hw_dma10.madr += readSize << 2;
-	sif1.iop.cycles += readSize >> 2;		// fixme: should be >> 4
+	sif1.iop.cycles += readSize >> 2; // fixme: should be >> 4
 	sif1.iop.counter -= readSize;
 
 	return true;
 }
 
 // Get a tag and process it.
-static __fi bool ProcessEETag()
+static PCSX2_FORCE_INLINE bool ProcessEETag()
 {
 	// Chain mode
-	tDMA_TAG *ptag;
+	tDMA_TAG* ptag;
 	SIF_LOG("Sif1: ProcessEETag");
 
 	// Process DMA tag at sif1ch.tadr
@@ -103,7 +103,7 @@ static __fi bool ProcessEETag()
 }
 
 // Write fifo to data, and put it in IOP.
-static __fi bool SIFIOPReadTag()
+static PCSX2_FORCE_INLINE bool SIFIOPReadTag()
 {
 	// Read a tag.
 	sif1.fifo.read((u32*)&sif1.iop.data, 4);
@@ -115,17 +115,19 @@ static __fi bool SIFIOPReadTag()
 	hw_dma10.madr = sif1data & 0xffffff;
 
 
-	if (sif1words > 0xFFFFC) DevCon.Warning("SIF1 Overrun %x", sif1words);
+	if (sif1words > 0xFFFFC)
+		DevCon.Warning("SIF1 Overrun %x", sif1words);
 	//Maximum transfer amount 1mb-16 also masking out top part which is a "Mode" cache stuff, we don't care :)
 	sif1.iop.counter = sif1words & 0xFFFFC;
 
-	if (sif1tag.IRQ  || (sif1tag.ID & 4)) sif1.iop.end = true;
+	if (sif1tag.IRQ || (sif1tag.ID & 4))
+		sif1.iop.end = true;
 
 	return true;
 }
 
 // Stop processing EE, and signal an interrupt.
-static __fi void EndEE()
+static PCSX2_FORCE_INLINE void EndEE()
 {
 	sif1.ee.end = false;
 	sif1.ee.busy = false;
@@ -141,11 +143,11 @@ static __fi void EndEE()
 	}
 
 	CPU_SET_DMASTALL(DMAC_SIF1, false);
-	CPU_INT(DMAC_SIF1, /*std::min((int)(*/sif1.ee.cycles*BIAS/*), 384)*/);
+	CPU_INT(DMAC_SIF1, /*std::min((int)(*/ sif1.ee.cycles * BIAS /*), 384)*/);
 }
 
 // Stop processing IOP, and signal an interrupt.
-static __fi void EndIOP()
+static PCSX2_FORCE_INLINE void EndIOP()
 {
 	sif1data = 0;
 	sif1.iop.end = false;
@@ -162,13 +164,13 @@ static __fi void EndIOP()
 		sif1.iop.cycles = 1;
 	}
 	// iop is 1/8th the clock rate of the EE and psxcycles is in words (not quadwords)
-	PSX_INT(IopEvt_SIF1, /*std::min((*/sif1.iop.cycles/* * 26*//*), 1024)*/);
+	PSX_INT(IopEvt_SIF1, /*std::min((*/ sif1.iop.cycles /* * 26*/ /*), 1024)*/);
 }
 
 // Handle the EE transfer.
-static __fi void HandleEETransfer()
+static PCSX2_FORCE_INLINE void HandleEETransfer()
 {
-	if(!sif1ch.chcr.STR)
+	if (!sif1ch.chcr.STR)
 	{
 		//DevCon.Warning("Replacement for irq prevention hack EE SIF1");
 		sif1.ee.end = false;
@@ -196,7 +198,8 @@ static __fi void HandleEETransfer()
 		else
 		{
 			done = false;
-			if (!ProcessEETag()) return;
+			if (!ProcessEETag())
+				return;
 		}
 	}
 	else
@@ -215,7 +218,7 @@ static __fi void HandleEETransfer()
 					return;
 				}
 			}
-				//DevCon.Warning("SIF1 stall control Not Implemented"); // STD == fromSIF1
+			//DevCon.Warning("SIF1 stall control Not Implemented"); // STD == fromSIF1
 		}
 		if (sif1.fifo.sif_free() > 0)
 		{
@@ -225,7 +228,7 @@ static __fi void HandleEETransfer()
 }
 
 // Handle the IOP transfer.
-static __fi void HandleIOPTransfer()
+static PCSX2_FORCE_INLINE void HandleIOPTransfer()
 {
 	if (sif1.iop.counter > 0)
 	{
@@ -251,7 +254,7 @@ static __fi void HandleIOPTransfer()
 	}
 }
 
-static __fi void Sif1End()
+static PCSX2_FORCE_INLINE void Sif1End()
 {
 	psHu32(SBUS_F240) &= ~0x40;
 	psHu32(SBUS_F240) &= ~0x4000;
@@ -260,7 +263,7 @@ static __fi void Sif1End()
 }
 
 // Transfer EE to IOP, putting data in the fifo as an intermediate step.
-__fi void SIF1Dma()
+PCSX2_FORCE_INLINE void SIF1Dma()
 {
 	int BusyCheck = 0;
 
@@ -281,7 +284,7 @@ __fi void SIF1Dma()
 
 		if (sif1.ee.busy && !sif1_dma_stall)
 		{
-			if(sif1.fifo.sif_free() > 0 || (sif1.ee.end && sif1ch.qwc == 0))
+			if (sif1.fifo.sif_free() > 0 || (sif1.ee.end && sif1ch.qwc == 0))
 			{
 				BusyCheck++;
 				HandleEETransfer();
@@ -290,7 +293,7 @@ __fi void SIF1Dma()
 
 		if (sif1.iop.busy)
 		{
-			if(sif1.fifo.size >= 4 || (sif1.iop.end && sif1.iop.counter == 0))
+			if (sif1.fifo.size >= 4 || (sif1.iop.end && sif1.iop.counter == 0))
 			{
 				BusyCheck++;
 				HandleIOPTransfer();
@@ -302,13 +305,13 @@ __fi void SIF1Dma()
 	Sif1End();
 }
 
-__fi void  sif1Interrupt()
+PCSX2_FORCE_INLINE void sif1Interrupt()
 {
 	HW_DMA10_CHCR &= ~0x01000000; //reset TR flag
 	psxDmaInterrupt2(3);
 }
 
-__fi void  EEsif1Interrupt()
+PCSX2_FORCE_INLINE void EEsif1Interrupt()
 {
 	hwDmacIrq(DMAC_SIF1);
 	sif1ch.chcr.STR = false;
@@ -316,7 +319,7 @@ __fi void  EEsif1Interrupt()
 
 // Do almost exactly the same thing as psxDma10 in IopDma.cpp.
 // Main difference is this checks for iop, where psxDma10 checks for ee.
-__fi void dmaSIF1()
+PCSX2_FORCE_INLINE void dmaSIF1()
 {
 	SIF_LOG("dmaSIF1 %s", sif1ch.cmqt_to_str().c_str());
 
@@ -350,5 +353,4 @@ __fi void dmaSIF1()
 	}
 
 	SIF1Dma();
-
 }

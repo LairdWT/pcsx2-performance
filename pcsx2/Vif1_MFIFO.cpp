@@ -33,7 +33,7 @@ static u32 QWCinVIFMFIFO(u32 DrainADDR, u32 qwc)
 
 	return ret;
 }
-static __fi bool mfifoVIF1rbTransfer()
+static PCSX2_FORCE_INLINE bool mfifoVIF1rbTransfer()
 {
 	const u32 msize = dmacRegs.rbor.ADDR + dmacRegs.rbsr.RMSK + 16;
 	const u32 mfifoqwc = std::min(QWCinVIFMFIFO(vif1ch.madr, vif1ch.qwc), vif1ch.qwc);
@@ -97,7 +97,7 @@ static __fi bool mfifoVIF1rbTransfer()
 	return ret;
 }
 
-static __fi void mfifo_VIF1chain()
+static PCSX2_FORCE_INLINE void mfifo_VIF1chain()
 {
 	/* Is QWC = 0? if so there is nothing to transfer */
 	if (vif1ch.qwc == 0)

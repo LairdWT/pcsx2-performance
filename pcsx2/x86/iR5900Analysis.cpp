@@ -19,7 +19,7 @@ void AnalysisPass::Run(u32 start, u32 end, EEINST* inst_cache)
 }
 
 template <class F>
-void __fi AnalysisPass::ForEachInstruction(u32 start, u32 end, EEINST* inst_cache, const F& func)
+void PCSX2_FORCE_INLINE AnalysisPass::ForEachInstruction(u32 start, u32 end, EEINST* inst_cache, const F& func)
 {
 	EEINST* eeinst = inst_cache;
 	for (u32 apc = start; apc < end; apc += 4, eeinst++)
@@ -31,7 +31,7 @@ void __fi AnalysisPass::ForEachInstruction(u32 start, u32 end, EEINST* inst_cach
 }
 
 template <class F>
-void __fi R5900::AnalysisPass::DumpAnnotatedBlock(u32 start, u32 end, EEINST* inst_cache, const F& func)
+void PCSX2_FORCE_INLINE R5900::AnalysisPass::DumpAnnotatedBlock(u32 start, u32 end, EEINST* inst_cache, const F& func)
 {
 	std::string d;
 	EEINST* eeinst = inst_cache;

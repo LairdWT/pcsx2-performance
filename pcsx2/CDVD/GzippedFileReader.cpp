@@ -107,8 +107,8 @@ static std::string ApplyTemplate(const std::string& name, const std::string& bas
 
 	std::string::size_type first = trimmedTemplate.find(INDEX_TEMPLATE_KEY);
 	if (first == std::string::npos // not found
-		|| first != trimmedTemplate.rfind(INDEX_TEMPLATE_KEY) // more than one instance
-		|| (!canEndWithKey && first == trimmedTemplate.length() - std::strlen(INDEX_TEMPLATE_KEY)))
+	    || first != trimmedTemplate.rfind(INDEX_TEMPLATE_KEY) // more than one instance
+	    || (!canEndWithKey && first == trimmedTemplate.length() - std::strlen(INDEX_TEMPLATE_KEY)))
 	{
 		Error::SetStringFmt(error, "Invalid {} template '{}'.\n"
 								   "Template must contain exactly one '%s' and must not end with it. Aborting.",
@@ -120,7 +120,7 @@ static std::string ApplyTemplate(const std::string& name, const std::string& bas
 	if (first > 0)
 		fname = Path::GetFileName(fname); // without path
 
-	StringUtil::ReplaceAll(&trimmedTemplate, INDEX_TEMPLATE_KEY, fname);
+	StringUtil::ReplaceAll(&trimmedTemplate, StringUtil::StringReplacement{.search = INDEX_TEMPLATE_KEY, .replacement = fname});
 	if (!Path::IsAbsolute(trimmedTemplate))
 		trimmedTemplate = Path::Combine(base, trimmedTemplate); // ignores appRoot if tem is absolute
 

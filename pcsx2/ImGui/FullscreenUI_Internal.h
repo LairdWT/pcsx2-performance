@@ -3,13 +3,37 @@
 
 #pragma once
 
-#include "FullscreenUI.h"
+#include "FullscreenUI.h" // IWYU pragma: export
 #include "ImGuiFullscreen.h"
 
+#include "Achievements.h"
+#include "GameList.h"
+#include "GS/GS.h"
+#include "Host.h"
+#include "INISettingsInterface.h"
+
+#include "common/SmallString.h"
 #include "common/Timer.h"
 #include "Input/InputManager.h"
 
+#include "imgui.h"
+
+#include <array>
+#include <cstddef>
+#include <ctime>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+struct VMBootParameters;
 
 #define TR_CONTEXT "FullscreenUI"
 
@@ -17,19 +41,19 @@ template <size_t L>
 class IconStackString : public SmallStackString<L>
 {
 public:
-	__fi IconStackString(const char* icon, const char* str)
+	PCSX2_FORCE_INLINE IconStackString(const char* const icon, const char* const str)
 	{
 		SmallStackString<L>::format("{} {}", icon, Host::TranslateToStringView(TR_CONTEXT, str));
 	}
-	__fi IconStackString(const char8_t* icon, const char* str)
+	PCSX2_FORCE_INLINE IconStackString(const char8_t* const icon, const char* const str)
 	{
 		SmallStackString<L>::format("{} {}", reinterpret_cast<const char*>(icon), Host::TranslateToStringView(TR_CONTEXT, str));
 	}
-	__fi IconStackString(const char* icon, const char* str, const char* suffix)
+	PCSX2_FORCE_INLINE IconStackString(const char* const icon, const char* const str, const char* const suffix)
 	{
 		SmallStackString<L>::format("{} {}##{}", icon, Host::TranslateToStringView(TR_CONTEXT, str), suffix);
 	}
-	__fi IconStackString(const char8_t* icon, const char* str, const char* suffix)
+	PCSX2_FORCE_INLINE IconStackString(const char8_t* const icon, const char* const str, const char* const suffix)
 	{
 		SmallStackString<L>::format("{} {}##{}", reinterpret_cast<const char*>(icon), Host::TranslateToStringView(TR_CONTEXT, str), suffix);
 	}
@@ -68,11 +92,11 @@ using ImGuiFullscreen::g_large_font;
 using ImGuiFullscreen::g_layout_padding_left;
 using ImGuiFullscreen::g_layout_padding_top;
 using ImGuiFullscreen::g_medium_font;
+using ImGuiFullscreen::GamepadGlyphs;
 using ImGuiFullscreen::GetCachedSvgTexture;
 using ImGuiFullscreen::GetCachedSvgTextureAsync;
 using ImGuiFullscreen::GetCachedTexture;
 using ImGuiFullscreen::GetCachedTextureAsync;
-using ImGuiFullscreen::GamepadGlyphs;
 using ImGuiFullscreen::GetGamepadGlyphs;
 using ImGuiFullscreen::GetLineHeight;
 using ImGuiFullscreen::GetPlaceholderTexture;
@@ -140,7 +164,7 @@ using ImGuiFullscreen::WantsToCloseMenu;
 
 namespace FullscreenUI
 {
-	enum class MainWindowType
+	enum class MainWindowType : u8
 	{
 		None,
 		Landing,
@@ -154,14 +178,14 @@ namespace FullscreenUI
 		Leaderboards,
 	};
 
-	enum class PauseSubMenu
+	enum class PauseSubMenu : u8
 	{
 		None,
 		Exit,
 		Achievements,
 	};
 
-	enum class SettingsPage
+	enum class SettingsPage : u8
 	{
 		Summary,
 		Interface,
@@ -183,14 +207,14 @@ namespace FullscreenUI
 		Count
 	};
 
-	enum class GameListView
+	enum class GameListView : u8
 	{
 		Grid,
 		List,
 		Count
 	};
 
-	enum class IPAddressType
+	enum class IPAddressType : u8
 	{
 		PS2IP,
 		SubnetMask,
@@ -203,12 +227,27 @@ namespace FullscreenUI
 	//////////////////////////////////////////////////////////////////////////
 	// Main
 	//////////////////////////////////////////////////////////////////////////
-	void UpdateGameDetails(std::string path, std::string serial, std::string title, u32 disc_crc, u32 crc);
+	struct GameDetails
+	{
+		std::string path;
+		std::string serial;
+		std::string title;
+		const u32 disc_crc;
+		const u32 crc;
+	};
+
+	struct LandingLayout
+	{
+		const ImVec2 menu_pos;
+		const ImVec2 menu_size;
+	};
+
+	void UpdateGameDetails(GameDetails details);
 	bool AreAnyDialogsOpen();
 	void PauseForMenuOpen(bool set_pause_menu_open);
 	void ClosePauseMenu();
 	void OpenPauseSubMenu(PauseSubMenu submenu);
-	void DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size);
+	[[nodiscard]] LandingLayout DrawLandingTemplate();
 	void DrawLandingWindow();
 	void DrawStartGameWindow();
 	void DrawExitWindow();
@@ -224,10 +263,10 @@ namespace FullscreenUI
 	void GetStandardSelectionFooterText(SmallStringBase& dest, bool back_instead_of_cancel);
 	void ApplyLayoutSettings(const SettingsInterface* bsi = nullptr);
 
-	void DrawSvgTexture(GSTexture* padded_texture, ImVec2 unpadded_size);
+	void DrawSvgTexture(const GSTexture* const padded_texture, const ImVec2 unpadded_size);
 	void DrawCachedSvgTexture(const std::string& path, ImVec2 size, SvgScaling mode);
 	void DrawCachedSvgTextureAsync(const std::string& path, ImVec2 size, SvgScaling mode);
-	void DrawListSvgTexture(ImDrawList* drawList, GSTexture* padded_texture, const ImVec2& p_min, const ImVec2& p_unpadded_max);
+	void DrawListSvgTexture(ImDrawList* const drawList, const GSTexture* const padded_texture, const ImVec2& p_min, const ImVec2& p_unpadded_max);
 
 	inline MainWindowType s_current_main_window = MainWindowType::None;
 	inline PauseSubMenu s_current_pause_submenu = PauseSubMenu::None;
@@ -254,8 +293,8 @@ namespace FullscreenUI
 	inline std::mutex s_cover_downloader_mutex;
 	inline std::string s_cover_downloader_status;
 	inline bool s_cover_downloader_has_error = false;
-	inline s32 s_cover_downloader_progress_max = 0;
-	inline s32 s_cover_downloader_progress_value = 0;
+	inline u32 s_cover_downloader_progress_max = 0;
+	inline u32 s_cover_downloader_progress_value = 0;
 
 	// local copies of the currently-running game
 	inline std::string s_current_game_title;
@@ -320,11 +359,18 @@ namespace FullscreenUI
 		s32 slot;
 	};
 
-	void InitializePlaceholderSaveStateListEntry(SaveStateListEntry* li, s32 slot);
-	bool InitializeSaveStateListEntry(
-		SaveStateListEntry* li, const std::string& title, const std::string& serial, u32 crc, s32 slot, bool backup = false);
+	struct SaveStateListRequest
+	{
+		const std::string& serial;
+		const u32 crc;
+		const s32 slot;
+		const bool backup = false;
+	};
+
+	void InitializePlaceholderSaveStateListEntry(SaveStateListEntry& li, s32 slot);
+	[[nodiscard]] bool InitializeSaveStateListEntry(SaveStateListEntry& li, const SaveStateListRequest& request);
 	void ClearSaveStateEntryList();
-	u32 PopulateSaveStateListEntries(const std::string& title, const std::string& serial, u32 crc);
+	[[nodiscard]] u32 PopulateSaveStateListEntries(const std::string& serial, u32 crc);
 	bool OpenLoadStateSelectorForGame(const std::string& game_path);
 	bool OpenSaveStateSelector(bool is_loading);
 	void CloseSaveStateSelector();
